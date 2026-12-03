@@ -1,3 +1,4 @@
+import glob
 import json
 import hashlib
 import subprocess
@@ -365,6 +366,79 @@ class EvidenceFields:
         return lists
 
 
+class WatchedAnswerReader:
+    """Reads graph evidence in the `watched` answer format 2: one group per unit, named by the unit id, with its
+    verdict and `closure`, the files code outside the group runs, and `graph`, each group's imported groups.
+
+    The answer must describe exactly the tree the plan is for. `dirty` true means scanned files differ from `head`,
+    so the closure may name files the tree no longer has, or miss files it gained. Anything less than a clean, complete
+    answer reads as unknown, which widens the plan.
+    """
+
+    def __init__(self, file: str, data: dict[str, Any]) -> None:
+        self.file = file
+        self.data = data
+
+    def _unknown(self, reason: str) -> GraphEvidence:
+        return GraphEvidence(False, False, reason, GlobSet([]), frozenset(), {}, {})
+
+    def _problem(self) -> str:
+        """Why the answer cannot describe this tree, or "" when it can."""
+        # The reader compares the head stamp with the plan's revision. A null head means the producer saw no commit,
+        # so nothing ties the answer to any revision.
+        if not isinstance(self.data.get("head"), str):
+            return f"{self.file} names no head revision"
+        if self.data.get("dirty") is not False:
+            return f"{self.file} does not say its scanned files match its head (dirty is {self.data.get('dirty')!r})"
+        if self.data.get("complete") is not True:
+            problems = self.data.get("problems")
+            listed = "; ".join(str(problem) for problem in problems) if isinstance(problems, list) else ""
+            return f"{self.file} says it is incomplete" + (f": {listed}" if listed else "")
+        return ""
+
+    def graph(self) -> GraphEvidence:
+        problem = self._problem()
+        if problem:
+            return self._unknown(problem)
+        try:
+            fields = EvidenceFields(self.data, self.file)
+            fields.require("groups")
+            fields.require("graph")
+            groups = {
+                group: EvidenceFields(entry, f"{self.file} group {group}")
+                for group, entry in fields.table("groups").items()
+            }
+            watched: dict[str, frozenset[str]] = {}
+            isolated: set[str] = set()
+            for group, entry in groups.items():
+                # An empty closure would read as "no contract file changed" for an isolated unit, so it must be named.
+                entry.require("closure")
+                watched[group] = frozenset(entry.strings("closure"))
+                claimed = entry.data.get("claimed")
+                if claimed is not None and not isinstance(claimed, str):
+                    raise MalformedEvidence(f"{self.file} group {group} claimed is not a path or null")
+                if claimed is not None and entry.flag("passes"):
+                    isolated.add(group)
+            imports = {
+                group: frozenset(imported) for group, imported in fields.string_lists("graph").items() if imported
+            }
+        except MalformedEvidence as error:
+            return self._unknown(f"malformed: {error}")
+        # The answer has no covers field. It scans every Python source and every closure file, so a change to either
+        # is one its graph accounts for. The closure paths are literal, so glob characters in a name are escaped.
+        closure_files = sorted({file for files in watched.values() for file in files})
+        covers = GlobSet(["**/*.py", *(glob.escape(file) for file in closure_files)])
+        return GraphEvidence(
+            present=True,
+            complete=True,
+            reason="",
+            covers=covers,
+            isolated=frozenset(isolated),
+            watched=watched,
+            imports=imports,
+        )
+
+
 class EvidenceReader:
     """Reads evidence files. A missing or malformed file reads as unknown, which widens the plan.
 
@@ -373,6 +447,8 @@ class EvidenceReader:
     """
 
     FORMAT = 1
+    # The `watched` answer of an import-graph tool that names each group's closure and the group graph itself.
+    WATCHED_FORMAT = 2
 
     def __init__(
         self,
@@ -437,7 +513,9 @@ class EvidenceReader:
                 return f"{file} describes {key} {stamp}, not {expected}"
         return ""
 
-    def _load(self, file: str, reads_base: bool = False) -> tuple[dict[str, Any] | None, str]:
+    def _load(
+        self, file: str, formats: tuple[int, ...] = (FORMAT,), reads_base: bool = False
+    ) -> tuple[dict[str, Any] | None, str]:
         path, reason = self._path(file)
         if path is None:
             return None, reason
@@ -452,8 +530,8 @@ class EvidenceReader:
             data = json.loads(raw)
         except (ValueError, RecursionError) as error:
             return None, f"{file} is unreadable: {error}"
-        if not isinstance(data, dict) or data.get("format") != self.FORMAT:
-            return None, f"{file} is not format {self.FORMAT}"
+        if not isinstance(data, dict) or data.get("format") not in formats:
+            return None, f"{file} is not format {' or '.join(str(number) for number in formats)}"
         reason = self._stamp_problem(file, data, reads_base)
         if reason:
             return None, reason
@@ -464,10 +542,12 @@ class EvidenceReader:
         unknown = GraphEvidence(False, False, "no graph evidence is configured", GlobSet([]), frozenset(), {}, {})
         if not sources:
             return unknown
-        data, reason = self._load(sources[0].file)
+        data, reason = self._load(sources[0].file, (self.FORMAT, self.WATCHED_FORMAT))
         if data is None:
             return GraphEvidence(False, False, reason, GlobSet([]), frozenset(), {}, {})
         file = sources[0].file
+        if data["format"] == self.WATCHED_FORMAT:
+            return WatchedAnswerReader(file, data).graph()
         complete = data.get("complete") is True
         try:
             fields = EvidenceFields(data, file)

@@ -614,3 +614,86 @@ def test_core_names_no_repo_and_no_stage() -> None:
         text = source.read_text()
         assert not forbidden.search(text), f"{source.name} names a repo or CI system"
         assert not stage_literal.search(text), f"{source.name} names a stage"
+
+
+def watched_answer(graph: dict[str, Any]) -> dict[str, Any]:
+    """The format 2 answer that states what a format 1 graph states: each isolated unit claims the level and passes."""
+    groups = {
+        unit: {
+            "claimed": f"{unit}/product.yaml" if entry["isolated"] else None,
+            "passes": entry["isolated"],
+            "closure": entry["watched"],
+        }
+        for unit, entry in graph["units"].items()
+    }
+    return {
+        "format": 2,
+        "head": "0" * 40,
+        "dirty": False,
+        "inputs": "1" * 64,
+        "complete": True,
+        "problems": [],
+        "groups": groups,
+        "graph": graph["imports"],
+    }
+
+
+def translatable(graph: Any) -> bool:
+    """A complete, well-formed format 1 graph whose covers are every Python file, which format 2 always covers."""
+    if not isinstance(graph, dict) or graph.get("complete") is not True or graph.get("covers") != ["**/*.py"]:
+        return False
+    units = graph.get("units")
+    if not isinstance(units, dict) or not isinstance(graph.get("imports"), dict):
+        return False
+    return all(
+        isinstance(entry.get("watched"), list) and isinstance(entry.get("isolated"), bool) for entry in units.values()
+    )
+
+
+TRANSLATABLE = [
+    name
+    for name in sorted(CASES)
+    if translatable({**DEFAULT_EVIDENCE, **CASES[name].get("evidence", {})}["graph.json"])
+]
+
+
+@pytest.mark.parametrize("name", TRANSLATABLE)
+def test_watched_answer_plans_like_the_graph_it_states(name: str, tmp_path: Path) -> None:
+    run = CaseRun(CASES[name], tmp_path / "format1")
+    graph = {**DEFAULT_EVIDENCE, **run.case.get("evidence", {})}["graph.json"]
+    translated = {**run.case, "evidence": {**run.case.get("evidence", {}), "graph.json": watched_answer(graph)}}
+
+    expected, _ = run.pick()
+    plan, _ = CaseRun(translated, tmp_path / "format2").pick()
+
+    for entry in (expected, plan):
+        entry["evidence"]["imports"].pop("sha256")
+    assert plan == expected
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"dirty": True},
+        {"dirty": None},
+        {"head": None},
+        {"complete": False, "problems": ["inputs: cannot read apps/gamma/api.py"]},
+        {"graph": {"beta": "alpha"}},
+        {"groups": {"gamma": {"claimed": "gamma/product.yaml", "passes": True}}},
+    ],
+    ids=["dirty", "dirty-null", "head-null", "incomplete", "graph-not-lists", "closure-omitted"],
+)
+def test_watched_answer_that_cannot_describe_the_tree_reads_as_unknown(change: dict[str, Any], tmp_path: Path) -> None:
+    answer = {**watched_answer(DEFAULT_EVIDENCE["graph.json"]), **change}
+    case = {"stage": "review", "diff": ["M\tapps/gamma/internal.py"], "evidence": {"graph.json": answer}}
+    plan, _ = CaseRun(case, tmp_path / "run").pick()
+    assert plan["evidence"]["imports"]["present"] is False
+    assert all(entry["verdict"] == "run" for unit, entry in plan["targets"].items() if unit != "fast")
+
+
+def test_watched_answer_counts_a_passing_unit_without_a_claim_as_not_isolated(tmp_path: Path) -> None:
+    answer = watched_answer(DEFAULT_EVIDENCE["graph.json"])
+    answer["groups"]["gamma"]["claimed"] = None
+    case = {"stage": "review", "diff": ["M\tapps/gamma/internal.py"], "evidence": {"graph.json": answer}}
+    plan, _ = CaseRun(case, tmp_path / "run").pick()
+    assert {"kind": "dependent", "witness": ["apps/gamma/internal.py"]} in plan["targets"]["beta"]["obligations"]
