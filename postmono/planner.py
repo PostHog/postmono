@@ -567,9 +567,6 @@ class Planner:
         for target in self.facts.skips:
             if target not in self.inventory.ids and target not in [suite.id for suite in self.config.suites]:
                 raise InputError(f"facts skip {target!r}, which is no unit or suite")
-        unknown_testless = sorted(set(self.config.testless) - set(self.inventory.ids))
-        if unknown_testless:
-            raise InputError(f"[units] testless names {', '.join(unknown_testless)}, which is no unit directory")
         builder = ObligationBuilder(self.config, self.inventory, self.changes, self.evidence)
         obligations = builder.build()
         started = stage.everything or builder.started
@@ -596,7 +593,8 @@ class Planner:
             "evidence": self._evidence_summary(builder),
             "admission": {"started": started, "uncertain": builder.unclaimed},
             "reached": reached,
-            "testless": list(self.config.testless),
+            # A name with no unit directory drops out: it can take no job away.
+            "testless": [unit for unit in self.config.testless if unit in self.inventory.ids],
             "targets": targets,
             "decisions": applier.decisions(),
         }
