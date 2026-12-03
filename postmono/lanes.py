@@ -1,0 +1,441 @@
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
+from postmono.lane_facts import LaneFacts
+from postmono.lanes_model import DOMAIN_PREFIX, SEGMENT_TEMPLATE, UNIT_TEMPLATE, Domain, LaneModel, LaneRule
+
+# Internal marks, never part of an answer. A domain whose crate radius only the closure answer can state claims
+# CLOSURE, which the end of the run resolves.
+CLOSURE = "\0closure"
+
+
+class Outcome:
+    """What one file did to the run. WIDEN ends it: the answer becomes the universe, or unknown without one."""
+
+    DONE = "done"
+    INERT = "inert"
+    WIDEN = "widen"
+    NEXT = "next"
+
+
+class LaneRun:
+    """The state of one run: the lanes claimed so far, the units whose importers the cascade names, and how many
+    files were inert."""
+
+    def __init__(self, deleted: frozenset[str]) -> None:
+        self.deleted = deleted
+        self.targets: set[str] = set()
+        self.seeds: set[str] = set()
+        self.inert = 0
+
+
+@dataclass(frozen=True)
+class LaneAnswer:
+    """The targets of a change, or None when the change widens to every lane."""
+
+    targets: tuple[str, ...] | None
+    reason: str
+
+
+class LaneEngine:
+    """Maps changed files to lanes: two changes may run in parallel only when their lanes are disjoint.
+
+    Every rule leans towards claiming more. A file no rule claims, a lane that cannot be named, and evidence that is
+    unknown all widen, never narrow.
+    """
+
+    def __init__(self, model: LaneModel, facts: LaneFacts) -> None:
+        self.model = model
+        self.facts = facts
+        self.unit_ids = frozenset(facts.units())
+
+    # --- Inventories and refs ---
+
+    def _members(self, family: str) -> frozenset[str] | None:
+        name = self.model.families[family]
+        if name == self.model.units_evidence:
+            return self.unit_ids
+        kind = self.model.evidence[name].kind
+        if kind == "crates":
+            crates = self.facts.crates(name)
+            return None if crates is None else frozenset(crate.name for crate in crates)
+        names = self.facts.names(name)
+        return None if names is None else frozenset(names)
+
+    def _present(self, target: str) -> bool:
+        conditional = self.model.conditional(target)
+        return conditional is not None and conditional.requires_unit in self.unit_ids
+
+    def universe(self) -> list[str] | None:
+        """Every target a rule can claim, or None when an inventory that names targets is unknown."""
+        targets = set(self.model.targets)
+        targets.update(target.name for target in self.model.conditional_targets if self._present(target.name))
+        for family in self.model.families:
+            members = self._members(family)
+            if members is None:
+                return None
+            targets.update(family + member for member in members)
+        return sorted(targets)
+
+    def _resolve_all(self, refs: tuple[str, ...], file: str) -> set[str] | None:
+        lanes: set[str] = set()
+        for ref in refs:
+            resolved = self._resolve(ref, file)
+            if resolved is None:
+                return None
+            lanes |= resolved
+        return lanes
+
+    def _resolve(self, ref: str, file: str) -> set[str] | None:
+        """The lanes a ref names for this file, or None when they cannot be named in full."""
+        if ref.startswith(DOMAIN_PREFIX):
+            return self._domain(self.model.domains[ref[len(DOMAIN_PREFIX) :]], file)
+        if SEGMENT_TEMPLATE.search(ref):
+            return self._segment_lane(ref, file)
+        if ref.endswith("*") and ref[:-1] in self.model.families:
+            members = self._members(ref[:-1])
+            return None if members is None else {ref[:-1] + member for member in members}
+        if ref in self.model.targets:
+            return {ref}
+        if self.model.conditional(ref) is not None:
+            return {ref} if self._present(ref) else set()
+        family = self.model.family_of(ref)
+        members = None if family is None else self._members(family)
+        # A family member the inventory does not hold names a lane no other change can claim.
+        if members is None or ref[len(family or "") :] not in members:
+            return None
+        return {ref}
+
+    def _segment_lane(self, ref: str, file: str) -> set[str] | None:
+        segments = file.split("/")
+        indexes = [int(match.group(1)) for match in SEGMENT_TEMPLATE.finditer(ref)]
+        if any(index >= len(segments) for index in indexes):
+            return None
+        return {SEGMENT_TEMPLATE.sub(lambda match: segments[int(match.group(1))], ref)}
+
+    # --- Domains ---
+
+    def _domain(self, domain: Domain, file: str) -> set[str] | None:
+        if domain.kind == "widen":
+            return None
+        if domain.kind == "universe":
+            universe = self.universe()
+            return None if universe is None else self._without(set(universe), domain, file)
+        if domain.kind == "crate-closure":
+            return None if self.facts.crates(self.model.crates.evidence) is None else {CLOSURE}
+        if domain.kind == "trees":
+            return self._trees(file)
+        if domain.kind == "languages":
+            return self._languages(domain, file)
+        lanes = self._resolve_all(domain.lanes, file)
+        if lanes is None:
+            return None
+        if domain.kind == "narrow":
+            return self._narrow(domain, lanes, file)
+        return self._without(lanes, domain, file)
+
+    def _without(self, lanes: set[str], domain: Domain, file: str) -> set[str] | None:
+        excluded = self._resolve_all(domain.exclude, file)
+        return None if excluded is None else lanes - excluded
+
+    def _narrow(self, domain: Domain, lanes: set[str], file: str) -> set[str] | None:
+        """Drops each narrowable lane the evidence did not reach. Unknown evidence narrows nothing."""
+        reached = self.facts.reached(domain.evidence or "")
+        if reached is None:
+            return lanes
+        narrowable = self._resolve_all(domain.narrowable, file)
+        if narrowable is None:
+            return None
+        return lanes - (narrowable - reached)
+
+    def _trees(self, file: str) -> set[str] | None:
+        """A file inside one tree claims that tree's lanes. A file directly in the root, or outside it, claims every
+        tree's. A tree the model does not name has unknown readers and widens."""
+        segments = file.split("/")
+        if segments[0] != self.model.trees_root or len(segments) == 2:
+            names = list(self.model.trees)
+        else:
+            names = [segments[1]] if segments[1] in self.model.trees else []
+        if not names or self.facts.crates(self.model.crates.evidence) is None:
+            return None
+        lanes: set[str] = set()
+        for name in names:
+            resolved = self._resolve_all(self.model.trees[name].lanes, file)
+            if resolved is None:
+                return None
+            lanes |= resolved
+        return lanes
+
+    def _languages(self, domain: Domain, file: str) -> set[str] | None:
+        """A rule file holds to one domain only when every language it declares maps to that same domain."""
+        files = self.facts.languages(domain.evidence or "")
+        languages = None if files is None else files.get(file)
+        if not languages:
+            return None
+        refs = set()
+        for language in languages:
+            if language not in domain.mapping:
+                return None
+            refs.add(domain.mapping[language])
+        if len(refs) != 1:
+            return None
+        return self._resolve(refs.pop(), file)
+
+    # --- Rules ---
+
+    def _tripwire(self, file: str) -> LaneRule | None:
+        canonical = self.model.canonical(file)
+        for rule in self.model.tripwires:
+            if rule.paths.match(canonical):
+                return rule
+        return None
+
+    def _applies(self, rule: LaneRule, file: str) -> bool:
+        if not rule.paths.match(file):
+            return False
+        if rule.if_target is not None and not self._present(rule.if_target):
+            return False
+        if rule.evidence is None or rule.kind not in ("claim", "add"):
+            return True
+        files = self.facts.files(rule.evidence)
+        if files is None:
+            return rule.fallback_paths is not None and rule.fallback_paths.match(file)
+        return file in files
+
+    def _apply(self, rule: LaneRule, file: str, run: LaneRun) -> str:
+        if rule.kind == "inert":
+            return Outcome.INERT
+        if rule.kind == "linked":
+            run.targets |= self._linked(rule, file)
+            return Outcome.NEXT
+        if rule.kind == "partition":
+            run.targets |= self._partition(file, run.deleted)
+            return Outcome.DONE
+        if rule.kind == "crate":
+            return self._crate(file, run)
+        if rule.kind == "unit":
+            return self._unit(file, run)
+        claimed = self._resolve_all(rule.lanes, file)
+        if claimed is None:
+            return Outcome.NEXT if rule.unavailable == "next" else Outcome.WIDEN
+        run.targets |= claimed
+        return Outcome.NEXT if rule.kind == "add" else Outcome.DONE
+
+    def _file(self, file: str, run: LaneRun) -> str:
+        tripwire = self._tripwire(file)
+        if tripwire is not None and tripwire.kind == "claim":
+            claimed = self._resolve_all(tripwire.lanes, file)
+            if claimed is None:
+                return Outcome.WIDEN
+            run.targets |= claimed
+            return Outcome.DONE
+        for rule in self.model.rules:
+            if not self._applies(rule, file):
+                continue
+            outcome = self._apply(rule, file, run)
+            if outcome != Outcome.NEXT:
+                return outcome
+        # A file no rule claimed would read as "parallel with everything", which is how conflicts land together.
+        return Outcome.WIDEN
+
+    # --- Partition and linked packages ---
+
+    def _package_lanes(self, name: str) -> set[str]:
+        lane_map = self.facts.lane_map(self.model.partition.evidence)
+        lanes = None if lane_map is None else lane_map.packages.get(name)
+        return set(self.model.partition.lanes) if lanes is None else set(lanes)
+
+    def _linked(self, rule: LaneRule, file: str) -> set[str]:
+        """A file in a package the partition's importer links claims the lanes whose files import that package."""
+        dirs = self.facts.linked(rule.evidence or "")
+        if dirs is None:
+            fallback = rule.fallback_paths
+            return set(self.model.partition.lanes) if fallback is not None and fallback.match(file) else set()
+        lanes: set[str] = set()
+        for directory, names in dirs.items():
+            if file.startswith(f"{directory}/"):
+                for name in names:
+                    lanes |= self._package_lanes(name)
+        return lanes
+
+    def _owner(self, file: str) -> str | None:
+        for owner in self.model.partition.owners:
+            if owner.paths.match(file):
+                return owner.lane
+        return None
+
+    def _partition(self, file: str, deleted: frozenset[str]) -> set[str]:
+        """A source file claims the lanes whose owned files import it. Everything the map cannot place claims all."""
+        partition = self.model.partition
+        every = set(partition.lanes)
+        lane_map = self.facts.lane_map(partition.evidence)
+        if lane_map is None or not file.startswith(f"{partition.root}/") or partition.unmapped.match(file):
+            return every
+        if file in deleted:
+            return every
+        owner = self._owner(file)
+        if owner is None:
+            return every
+        lanes = lane_map.files.get(file)
+        return {owner} if lanes is None else set(lanes)
+
+    # --- Crates ---
+
+    def _crate(self, file: str, run: LaneRun) -> str:
+        crates = self.facts.crates(self.model.crates.evidence)
+        if crates is None:
+            return Outcome.WIDEN
+        root = self.model.crates.root
+        for crate in sorted(crates, key=lambda crate: len(crate.dir), reverse=True):
+            if file.startswith(f"{root}/{crate.dir}/") or file == f"{root}/{crate.dir}":
+                run.targets.add(self.model.crates.family + crate.name)
+                return Outcome.DONE
+        return Outcome.NEXT
+
+    def _affected(self, names: list[str]) -> tuple[str, ...] | None:
+        """The closure answer, or None when it is missing or names a crate the inventory does not hold."""
+        answer = self.facts.crates_affected(self.model.crates.affected)
+        if answer is None or any(name not in names for name in answer):
+            return None
+        return answer
+
+    def _close_crates(self, run: LaneRun) -> str:
+        """Claimed crates are seeds; the closure answer names what they reach. A missing answer, or one that omits a
+        seed, claims every crate."""
+        family = self.model.crates.family
+        needs_closure = CLOSURE in run.targets
+        run.targets.discard(CLOSURE)
+        seeds = [target[len(family) :] for target in run.targets if target.startswith(family)]
+        if not needs_closure and not seeds:
+            return Outcome.DONE
+        crates = self.facts.crates(self.model.crates.evidence)
+        if crates is None:
+            return Outcome.WIDEN
+        names = [crate.name for crate in crates]
+        answer = self._affected(names)
+        affected = list(answer) if answer and all(seed in answer for seed in seeds) else names
+        run.targets.update(family + name for name in affected)
+        bindings = {crate.name for crate in crates if crate.binding}
+        if bindings & set(affected):
+            lanes = self._resolve_all(self.model.crates.binding_lanes, "")
+            if lanes is None:
+                return Outcome.WIDEN
+            run.targets |= lanes
+        return Outcome.DONE
+
+    # --- Units ---
+
+    def _in_workspace(self, unit: str, relative: str) -> bool:
+        workspaces = self.facts.globs(self.model.units.workspace_evidence)
+        globs = None if workspaces is None else workspaces.get(unit)
+        if globs is None or not globs.include:
+            return False
+        if relative in self.model.units.workspace_own_files:
+            return True
+        segments = relative.split("/")
+        for depth in range(1, len(segments)):
+            directory = PurePosixPath("/".join(segments[:depth]))
+            included = any(directory.full_match(glob) for glob in globs.include)
+            if included and not any(directory.full_match(glob) for glob in globs.exclude):
+                return True
+        return False
+
+    def _touches_contract(self, unit: str, file: str, relative: str) -> bool:
+        if relative in self.model.units.contract:
+            return True
+        watched = self.facts.graph(self.model.units.graph).watched
+        files = None if watched is None else watched.watched.get(unit)
+        return files is None or file in files
+
+    def _detached(self, unit: str) -> bool:
+        """No suite covers the unit and no module imports it: it is ignored by the suite and absent from the graph."""
+        imports = self.facts.graph(self.model.units.graph).imports
+        if imports is None:
+            return False
+        ignored = self.facts.files(self.model.units.detached)
+        return ignored is not None and f"{self.model.units.root}/{unit}" in ignored and unit not in imports
+
+    def _backend_claim(self, unit: str, file: str, relative: str, is_backend: bool, run: LaneRun) -> str:
+        units = self.model.units
+        lane = units.backend_lane.replace(UNIT_TEMPLATE, unit)
+        for ref in units.extra_backend.get(unit, ()):
+            resolved = self._resolve(ref, file)
+            if resolved is None:
+                return Outcome.WIDEN
+            run.targets |= resolved
+        if is_backend and file in run.deleted:
+            # The graph is read from the head tree, so a deleted file's importers are unknown.
+            return self._claim_all_backend(file, run)
+        graph = self.facts.graph(units.graph)
+        if graph.watched is not None and unit in graph.watched.isolated:
+            run.targets.add(lane)
+            if self._touches_contract(unit, file, relative):
+                run.seeds.add(unit)
+            return Outcome.DONE
+        if self._detached(unit):
+            run.targets.add(lane)
+            return Outcome.DONE
+        if relative in units.contract or (graph.imports is not None and unit in graph.imports):
+            run.targets.add(lane)
+            run.seeds.add(unit)
+            return Outcome.DONE
+        return self._claim_all_backend(file, run)
+
+    def _claim_all_backend(self, file: str, run: LaneRun) -> str:
+        lanes = self._resolve(self.model.units.all_backend, file)
+        if lanes is None:
+            return Outcome.WIDEN
+        run.targets |= lanes
+        return Outcome.DONE
+
+    def _unit(self, file: str, run: LaneRun) -> str:
+        """A unit file claims its own lanes. A backend change also seeds the cascade to the unit's direct importers,
+        unless the unit is isolated and the file is outside its contract."""
+        units = self.model.units
+        segments = file.split("/")
+        unit = segments[1]
+        if unit not in self.unit_ids:
+            return Outcome.WIDEN
+        relative = file[len(f"{units.root}/{unit}/") :]
+        is_backend = units.backend.match(file)
+        is_frontend = units.frontend.match(file)
+        neither = not is_backend and not is_frontend
+        is_workspace_only = neither and self._in_workspace(unit, relative)
+        is_markdown = units.markdown.match(file)
+        if is_frontend or (neither and not is_markdown):
+            run.targets.add(units.frontend_lane.replace(UNIT_TEMPLATE, unit))
+        if is_backend or (neither and not is_workspace_only):
+            return self._backend_claim(unit, file, relative, is_backend, run)
+        return Outcome.DONE
+
+    def _cascade(self, run: LaneRun) -> str:
+        """Names the direct importers of every seed. Only a direct importer can reference the changed symbols."""
+        if not run.seeds:
+            return Outcome.DONE
+        imports = self.facts.graph(self.model.units.graph).imports
+        if imports is None:
+            return self._claim_all_backend("", run)
+        lane = self.model.units.backend_lane
+        for unit, imported in imports.items():
+            if unit not in run.seeds and set(imported) & run.seeds:
+                run.targets.add(lane.replace(UNIT_TEMPLATE, unit))
+        return Outcome.DONE
+
+    # --- The run ---
+
+    def answer(self, files: list[str], deleted: frozenset[str]) -> LaneAnswer:
+        run = LaneRun(deleted=deleted)
+        for file in files:
+            outcome = self._file(file, run)
+            if outcome == Outcome.WIDEN:
+                return LaneAnswer(None, f"{file} widens")
+            if outcome == Outcome.INERT:
+                run.inert += 1
+        if self._cascade(run) == Outcome.WIDEN or self._close_crates(run) == Outcome.WIDEN:
+            return LaneAnswer(None, "a claimed lane cannot be named")
+        if not run.targets:
+            # Only a change of nothing but inert files may claim the inert lane alone.
+            if run.inert == len(files):
+                return LaneAnswer((self.model.only_inert,), "")
+            return LaneAnswer(None, "no lane claimed")
+        return LaneAnswer(tuple(sorted(run.targets)), "")

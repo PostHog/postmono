@@ -52,6 +52,9 @@ postmono pick --diff-file diff.txt --evidence-dir <dir> --stage <name> --out pla
 
 # Check the policy file.
 postmono check --root .
+
+# The merge-queue lanes a change claims. See Lanes.
+postmono lanes --root . --files changed.txt --evidence-dir <dir> --out lanes.json
 ```
 
 `pick` and `check` read the policy from `<root>/postmono.toml` (`--root` defaults to `.`), or from the file that `--config` names.
@@ -322,6 +325,48 @@ The plan lists every unit and suite with a verdict: `run`, `deferred` (with `lat
 - The `evidence` summary has one entry per evidence source, with the reason the source was not used, if any. It also has `sha256`, the hex digest of the file's bytes, for every file `pick` read, so a recorded artifact can be checked against what the plan used.
 
 The same inputs give the same bytes.
+
+## Lanes
+
+`postmono lanes` maps a change to merge-queue lanes: two changes may run in parallel only when their lane sets are disjoint.
+It reads the `[lanes]` table of the policy file, the changed paths (one per line) and lane fact files, and writes `lanes.json`.
+It refuses the table as `pick` refuses the rest of the policy: an unknown key, a value of the wrong type, or a path, glob, root or alias that is no relative path inside the repo exits 2.
+
+```sh
+postmono lanes --root . --files changed.txt --evidence-dir lane-facts/ --out lanes.json [--per-file]
+```
+
+Every rule leans towards claiming more.
+A file no rule claims, a lane a rule cannot name in full, and unknown evidence all widen the change to every lane.
+`tests/model_monorepo/lanes.toml` shows each part of the table:
+
+- **`targets`, `conditional_targets` and `families`.** The lanes a rule can claim. A family (`"svc:" = "services"`) has one lane per member of an inventory fact. A conditional target exists only while its unit does.
+- **`tripwires`.** Tried first, in order, on the path after `[lanes.aliases]`; the first match decides. Kind `pass` sends the file on to `paths`.
+- **`paths`.** Tried in order on the path as changed. Kinds: `claim` (the default), `inert` (counts towards `only_inert`), `add` (claims and goes on), `linked`, `partition`, `crate` and `unit`, each configured in its own table. `from` limits a rule to the files an evidence fact lists, and `fallback_paths` says which files it decides when that fact is unknown. `unavailable = "next"` hands a file to the next rule when a lane cannot be named, where the default widens.
+- **Lane refs.** A target, a family member (`"svc:api"`, which must exist), a family wildcard (`"svc:*"`), a path segment (`"svc:{1}"`, not checked against the inventory) or a domain (`"domain:back"`).
+- **`[lanes.domains]`.** Named lane sets. Kinds: `lanes` (with `exclude`), `widen`, `universe`, `crate-closure`, `trees`, `languages` (one domain per rule file, from the languages it declares) and `narrow` (drops each `narrowable` lane the evidence did not reach).
+- **`[lanes.crates]`.** Claimed crates are seeds. The `affected` fact names what they reach; a missing answer, or one that omits a seed, claims every crate.
+- **`[lanes.units]`.** A unit file is backend, frontend or neither. A backend change claims the unit's own lane and cascades one hop to its direct importers from the graph fact, unless the unit is isolated and the file is outside its watched set and contract declarations.
+
+When the change widens, `lanes.json` claims the universe. When the universe cannot be enumerated (an inventory fact is unknown), `status` is `unknown` and `targets` is null, which is a different statement from "every lane".
+A missing or unreadable file list, or a unit fact that is missing, writes no file and exits 2.
+
+**Lane facts** share one envelope, and a missing file, another `format` or `kind`, `complete` not true, or a `head` or `base` stamp other than `--head` or `--base` reads as unknown:
+
+```json
+{
+  "format": 1,
+  "kind": "crates",
+  "producer": "...",
+  "head": "<sha>",
+  "base": null,
+  "complete": true,
+  "problems": [],
+  "data": { "crates": [{ "name": "core-lib", "dir": "core", "binding": true }] }
+}
+```
+
+`data` per kind: `units` `{"units": [...]}`; `names` `{"names": [...]}`; `crates` as above; `lane_map` `{"files": {path: [lanes]}, "packages": {name: [lanes]}}`; `linked` `{"dirs": {dir: [packages]}}`; `globs` `{"units": {unit: {"include": [...], "exclude": [...]}}}`; `languages` `{"files": {path: [languages]}}`; `files` `{"files": [...]}`; `reached` `{"lanes": [...]}`; `crates_affected` `{"crates": [...]}`; `graph` `{"imports": {unit: [units]} | null, "watched": {"isolated": [...], "files": {unit: [paths]}} | null}`.
 
 ## Checking the policy
 

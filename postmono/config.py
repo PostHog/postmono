@@ -29,7 +29,8 @@ UNITS_GROUP = "units"
 EVIDENCE_KINDS = ("graph", "selector", "reach", "links")
 FULL_PASS_FACT = "full_pass"
 MODEL_KEYS = ("builder",)
-TOP_LEVEL_KEYS = ("admit", "units", "suites", "shared", "run_all", "inputs", "evidence", "stages")
+# [lanes] is LaneModelReader's, which checks it as strictly when `postmono lanes` reads it.
+TOP_LEVEL_KEYS = ("admit", "units", "suites", "shared", "run_all", "inputs", "evidence", "stages", "lanes")
 ADMIT_KEYS = ("paths", "start_only", "runtime", "joins", "joins_always", "joins_with_shared")
 UNITS_KEYS = ("glob", "tests", "models", "data", "tests_beside", "subset_from", "testless")
 SUITE_KEYS = ("variants", "subset_from", "empty_ok", "empty_ok_beside", "subset_needs")

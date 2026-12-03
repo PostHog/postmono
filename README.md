@@ -9,7 +9,7 @@ This repository is the generic core: it names no repo and no CI system.
 A repo that uses PostMono keeps its policy file and its wiring, such as how CI runs PostMono and how to force a full run, in its own adapter and docs.
 
 This file explains PostMono to a developer who meets it in CI, and holds the rules for changing it.
-[REFERENCE.md](REFERENCE.md) is the full reference: the glossary, the policy, evidence, facts and plan formats, the edge cases, and how to write an adapter.
+[REFERENCE.md](REFERENCE.md) is the full reference: the glossary, the policy, evidence, facts and plan formats, the lanes, the edge cases, and how to write an adapter.
 
 ## Install
 
@@ -133,6 +133,13 @@ Stages have no order of their own: each deferral names the `later` stage that ta
 
 `postmono check` refuses a policy in which a deferral does not land in a stage that runs it.
 The row conditions, the verdict rules and the check are in [the reference](REFERENCE.md#4-stage).
+
+## Merge-queue lanes
+
+`postmono lanes` answers a second question for a merge queue that runs changes in parallel: which lanes a change claims.
+Two changes run side by side only when their lane sets do not overlap.
+The rules sit in the policy's `[lanes]` table, and the same safety rule holds: a file no rule claims, or evidence it cannot read, claims every lane.
+[Lanes](REFERENCE.md#lanes) in the reference has the table, the lane facts and `lanes.json`.
 
 ## Changing PostMono
 
