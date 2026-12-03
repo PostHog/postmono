@@ -1,3 +1,4 @@
+import json
 import hashlib
 import tomllib
 import itertools
@@ -27,6 +28,7 @@ ALL_OTHER_KINDS = "*"
 UNITS_GROUP = "units"
 EVIDENCE_KINDS = ("graph", "selector", "reach", "links")
 FULL_PASS_FACT = "full_pass"
+MODEL_KEYS = ("builder",)
 TOP_LEVEL_KEYS = ("admit", "units", "suites", "shared", "run_all", "inputs", "evidence", "stages")
 ADMIT_KEYS = ("paths", "start_only", "runtime", "joins", "joins_always", "joins_with_shared")
 UNITS_KEYS = ("glob", "tests", "models", "data", "tests_beside", "subset_from")
@@ -195,7 +197,11 @@ class Config:
 
 
 class ConfigReader:
-    """Reads postmono.toml and refuses any policy the planner could not honor.
+    """Reads the policy, postmono.toml or a model built from it, and refuses any policy the planner could not honor.
+
+    A model is the same tables as JSON. A repo whose policy file holds only decisions, with the rest read from the
+    repo, names the command that builds the model in a `[model]` table, and `read` refuses that file: planning from
+    it would leave every derived list empty.
 
     A key the reader does not know is refused too. A misspelled key would read as absent, and an absent rule or row
     condition narrows the plan.
@@ -204,15 +210,38 @@ class ConfigReader:
     def __init__(self, path: Path) -> None:
         self.path = path
 
-    def read(self) -> Config:
+    def _raw(self) -> bytes:
         try:
-            raw = self.path.read_bytes()
+            return self.path.read_bytes()
         except OSError as error:
             raise ConfigError(f"cannot read {self.path}: {error}") from error
+
+    def read(self) -> Config:
+        raw = self._raw()
         try:
             data = tomllib.loads(raw.decode())
         except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
             raise ConfigError(f"{self.path} is not valid TOML: {error}") from error
+        if "model" in data:
+            model = self._table(data, "model", "[model]")
+            self._keys(model, MODEL_KEYS, "[model]")
+            builder = self._optional_name(model, "builder", "[model]") or "its model builder"
+            raise ConfigError(f"{self.path} holds decisions only: build the model with `{builder}` and pass --model")
+        return self._checked(data, raw)
+
+    def read_model(self) -> Config:
+        raw = self._raw()
+        try:
+            data = json.loads(raw)
+        except (ValueError, UnicodeDecodeError) as error:
+            raise ConfigError(f"{self.path} is not valid JSON: {error}") from error
+        if not isinstance(data, dict):
+            raise ConfigError(f"{self.path} is not a JSON object")
+        if "model" in data:
+            raise ConfigError(f"{self.path} still names a model builder, so it is a policy file, not a built model")
+        return self._checked(data, raw)
+
+    def _checked(self, data: dict[str, Any], raw: bytes) -> Config:
         config = self._build(data, "sha256:" + hashlib.sha256(raw).hexdigest())
         ConfigChecker(config).check()
         return config

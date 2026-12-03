@@ -50,10 +50,17 @@ DEFAULT_EVIDENCE: dict[str, Any] = {
 
 
 class CaseRun:
-    def __init__(self, case: dict[str, Any], workdir: Path, config: Path = MODEL_REPO / "postmono.toml") -> None:
+    def __init__(
+        self,
+        case: dict[str, Any],
+        workdir: Path,
+        config: Path = MODEL_REPO / "postmono.toml",
+        model_path: Path | None = None,
+    ) -> None:
         self.case = case
         self.workdir = workdir
         self.config = config
+        self.model_path = model_path
         workdir.mkdir(parents=True, exist_ok=True)
         evidence = {**DEFAULT_EVIDENCE, **self.case.get("evidence", {})}
         for name, content in evidence.items():
@@ -75,7 +82,8 @@ class CaseRun:
         facts_file = self.workdir / f"facts-{facts['stage']}-{facts['full_pass']}.json"
         facts_file.write_text(json.dumps(facts))
         out = self.workdir / f"plan-{facts['stage']}-{facts['full_pass']}.json"
-        argv = ["pick", "--root", str(MODEL_REPO), "--config", str(self.config), "--evidence-dir", str(self.workdir)]
+        policy = ["--model", str(self.model_path)] if self.model_path else ["--config", str(self.config)]
+        argv = ["pick", "--root", str(MODEL_REPO), *policy, "--evidence-dir", str(self.workdir)]
         argv += ["--diff-file", str(self.workdir / "diff.txt"), "--facts", str(facts_file), "--out", str(out)]
         assert Cli().run(argv) == 0
         raw = out.read_bytes()
@@ -697,3 +705,26 @@ def test_watched_answer_counts_a_passing_unit_without_a_claim_as_not_isolated(tm
     case = {"stage": "review", "diff": ["M\tapps/gamma/internal.py"], "evidence": {"graph.json": answer}}
     plan, _ = CaseRun(case, tmp_path / "run").pick()
     assert {"kind": "dependent", "witness": ["apps/gamma/internal.py"]} in plan["targets"]["beta"]["obligations"]
+
+
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_model_plans_like_the_policy_it_was_built_from(name: str, tmp_path: Path) -> None:
+    model = tmp_path / "model.json"
+    model.write_text(json.dumps(tomllib.loads((MODEL_REPO / "postmono.toml").read_text())))
+    from_policy, _ = CaseRun(CASES[name], tmp_path / "policy").pick()
+    from_model, _ = CaseRun(CASES[name], tmp_path / "model", model_path=model).pick()
+
+    for plan in (from_policy, from_model):
+        plan["inputs"].pop("config")
+    assert from_model == from_policy
+
+
+def test_policy_that_names_a_model_builder_writes_no_plan(tmp_path: Path) -> None:
+    config = tmp_path / "postmono.toml"
+    config.write_text((MODEL_REPO / "postmono.toml").read_text() + '\n[model]\nbuilder = "build-model"\n')
+    out = tmp_path / "plan.json"
+    argv = ["pick", "--root", str(MODEL_REPO), "--config", str(config), "--stage", "review"]
+    argv += ["--diff-file", str(tmp_path / "diff.txt"), "--out", str(out)]
+    (tmp_path / "diff.txt").write_text("M\tshared/core.py\n")
+    assert Cli().run(argv) == EXIT_NO_PLAN
+    assert not out.exists()

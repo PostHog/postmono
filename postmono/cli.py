@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from postmono.config import ConfigChecker, ConfigError, ConfigReader
+from postmono.config import Config, ConfigChecker, ConfigError, ConfigReader
 from postmono.inputs import ChangeReader, EvidenceReader, FactsReader, InputError, Inventory, RevisionReader, Revisions
 from postmono.planner import Planner
 
@@ -61,7 +61,7 @@ class Cli:
         commands = parser.add_subparsers(dest="command", required=True)
         pick = commands.add_parser("pick", help="write the test plan for a change")
         pick.add_argument("--root", type=Path, default=Path("."), help="repository root (default: .)")
-        pick.add_argument("--config", type=Path, help="policy file (default: <root>/postmono.toml)")
+        self._policy_arguments(pick)
         pick.add_argument(
             "--evidence-dir",
             type=Path,
@@ -83,15 +83,24 @@ class Cli:
         pick.add_argument("--explain", action="store_true", help="print the written plan")
         check = commands.add_parser("check", help="check the policy file")
         check.add_argument("--root", type=Path, help="repository root; also checks every [[inputs]] unit exists")
-        check.add_argument("--config", type=Path, help="policy file (default: <root>/postmono.toml)")
+        self._policy_arguments(check)
         return parser
 
+    def _policy_arguments(self, command: argparse.ArgumentParser) -> None:
+        policy = command.add_mutually_exclusive_group()
+        policy.add_argument("--config", type=Path, help="policy file (default: <root>/postmono.toml)")
+        policy.add_argument("--model", type=Path, help="a model built from the policy file, as JSON")
+
+    def _config(self, args: argparse.Namespace) -> Config:
+        if args.model is not None:
+            return ConfigReader(args.model).read_model()
+        return ConfigReader(args.config or (args.root or Path(".")) / "postmono.toml").read()
+
     def _check(self, args: argparse.Namespace) -> int:
-        config_path = args.config or (args.root or Path(".")) / "postmono.toml"
-        config = ConfigReader(config_path).read()
+        config = self._config(args)
         if args.root is not None:
             ConfigChecker(config).check_units(Inventory.scan(args.root, config).ids)
-        sys.stdout.write(f"{config_path}: ok\n")
+        sys.stdout.write(f"{args.model or args.config or (args.root or Path('.')) / 'postmono.toml'}: ok\n")
         return 0
 
     def run(self, argv: list[str]) -> int:
@@ -108,7 +117,7 @@ class Cli:
         root: Path = args.root
         if args.require_stamps and args.base is None:
             raise InputError("--require-stamps needs --base and --head, since a diff file names no revision")
-        config = ConfigReader(args.config or root / "postmono.toml").read()
+        config = self._config(args)
         revisions = Revisions(base=None, head=None)
         if args.base is not None:
             if args.head is None:
