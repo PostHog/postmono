@@ -31,7 +31,7 @@ FULL_PASS_FACT = "full_pass"
 MODEL_KEYS = ("builder",)
 TOP_LEVEL_KEYS = ("admit", "units", "suites", "shared", "run_all", "inputs", "evidence", "stages")
 ADMIT_KEYS = ("paths", "start_only", "runtime", "joins", "joins_always", "joins_with_shared")
-UNITS_KEYS = ("glob", "tests", "models", "data", "tests_beside", "subset_from")
+UNITS_KEYS = ("glob", "tests", "models", "data", "tests_beside", "subset_from", "testless")
 SUITE_KEYS = ("variants", "subset_from", "empty_ok", "empty_ok_beside", "subset_needs")
 PATHS_KEYS = ("paths",)
 INPUT_KEYS = ("path", "units")
@@ -158,6 +158,8 @@ class Config:
     data: GlobSet
     tests_beside: GlobSet
     units_subset_from: str | None
+    # Units whose directory holds no test module, so a runner gives them no job.
+    testless: tuple[str, ...]
     suites: tuple[Suite, ...]
     shared: GlobSet
     run_all: GlobSet
@@ -272,6 +274,7 @@ class ConfigReader:
             data=GlobSet(self._globs(units, "data", "[units]")),
             tests_beside=GlobSet(self._globs(units, "tests_beside", "[units]")),
             units_subset_from=self._optional_name(units, "subset_from", "[units]"),
+            testless=tuple(sorted(set(self._strings(units, "testless", "[units]")))),
             suites=tuple(self._suite(suite_id, suites[suite_id]) for suite_id in sorted(suites)),
             shared=GlobSet(self._globs(shared, "paths", "[shared]")),
             run_all=GlobSet(self._globs(run_all, "paths", "[run_all]")),

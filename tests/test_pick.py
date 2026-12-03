@@ -123,8 +123,9 @@ def test_invariants_hold_on_every_stage(name: str, tmp_path: Path) -> None:
         stage = by_stage[name]
         targets = plan["targets"]
         if stage.get("everything"):
-            for target in targets.values():
-                assert target["verdict"] == "run"
+            skips = run.facts().get("skips", {})
+            for target_id, target in targets.items():
+                assert target["verdict"] == ("skipped" if target_id in skips else "run")
                 assert all(variant == {"run": "full"} for variant in target.get("variants", {}).values())
         if not stage.get("defer") and not stage.get("after_full_pass"):
             for target in targets.values():

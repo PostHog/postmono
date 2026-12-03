@@ -444,12 +444,13 @@ class StageApplier:
 
     def unit(self, unit: str, obligations: Obligations) -> dict[str, Any]:
         entry = self._base(unit, obligations)
+        # A skip holds on every stage, `everything` ones included: an operator skips a unit to stop running it.
+        if unit in self.facts.skips and (self.stage.everything or obligations.kinds(unit)):
+            return {**entry, "verdict": "skipped", "reason": self.facts.skips[unit]}
         if self.stage.everything:
             return {**entry, "verdict": "run", "decisions": [self._everything_decision()]}
         if not obligations.kinds(unit):
             return {"verdict": "unaffected"}
-        if unit in self.facts.skips:
-            return {**entry, "verdict": "skipped", "reason": self.facts.skips[unit]}
         kept, rows = self._split(UNITS_GROUP, obligations.kinds(unit))
         decisions = sorted(row.id for row in rows)
         if not kept:
@@ -459,13 +460,13 @@ class StageApplier:
     def suite(self, suite: Suite, obligations: Obligations) -> dict[str, Any]:
         entry = self._base(suite.id, obligations)
         full_variants = {variant: {"run": "full"} for variant in suite.variants}
+        if suite.id in self.facts.skips and (self.stage.everything or obligations.kinds(suite.id)):
+            return {**entry, "verdict": "skipped", "reason": self.facts.skips[suite.id]}
         if self.stage.everything:
             decisions = [self._everything_decision()]
             return {**entry, "verdict": "run", "full": True, "variants": full_variants, "decisions": decisions}
         if not obligations.kinds(suite.id):
             return {"verdict": "unaffected"}
-        if suite.id in self.facts.skips:
-            return {**entry, "verdict": "skipped", "reason": self.facts.skips[suite.id]}
         kept, rows = self._split(suite.id, obligations.kinds(suite.id))
         decisions = sorted(row.id for row in rows)
         laters = self._laters(rows)
@@ -566,6 +567,9 @@ class Planner:
         for target in self.facts.skips:
             if target not in self.inventory.ids and target not in [suite.id for suite in self.config.suites]:
                 raise InputError(f"facts skip {target!r}, which is no unit or suite")
+        unknown_testless = sorted(set(self.config.testless) - set(self.inventory.ids))
+        if unknown_testless:
+            raise InputError(f"[units] testless names {', '.join(unknown_testless)}, which is no unit directory")
         builder = ObligationBuilder(self.config, self.inventory, self.changes, self.evidence)
         obligations = builder.build()
         started = stage.everything or builder.started
@@ -592,6 +596,7 @@ class Planner:
             "evidence": self._evidence_summary(builder),
             "admission": {"started": started, "uncertain": builder.unclaimed},
             "reached": reached,
+            "testless": list(self.config.testless),
             "targets": targets,
             "decisions": applier.decisions(),
         }
