@@ -20,8 +20,6 @@ MODEL_REPO = TESTS / "model_monorepo"
 CASES_FILE = TESTS / "cases.json"
 EXPECTED_FILE = TESTS / "expected.json"
 CASES: dict[str, dict[str, Any]] = json.loads(CASES_FILE.read_text())
-# The repo's JSON formatter owns expected.json's layout, so the update mode runs it and a rerun writes the same bytes.
-OXFMT = TESTS.parents[2] / "node_modules" / ".bin" / "oxfmt"
 CORE = TESTS.parent / "postmono"
 
 # A case names only the evidence it changes. Every other file takes this default, and null removes it.
@@ -99,7 +97,6 @@ def update_expected(name: str, plan: dict[str, Any]) -> None:
     expected = json.loads(EXPECTED_FILE.read_text())
     expected[name] = plan
     EXPECTED_FILE.write_text(json.dumps(dict(sorted(expected.items())), indent=4) + "\n")
-    subprocess.run([str(OXFMT), str(EXPECTED_FILE)], check=True, capture_output=True)
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
