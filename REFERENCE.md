@@ -44,14 +44,14 @@ Start with the [README](README.md) to learn what PostMono does and why a change 
 
 ```sh
 # The plan for a CI run: two revisions, the evidence directory and the facts file.
-uv run --no-project tools/postmono/run.py pick --base <sha> --head <sha> --evidence-dir <dir> --facts facts.json --out plan.json [--require-stamps] [--explain]
+postmono pick --base <sha> --head <sha> --evidence-dir <dir> --facts facts.json --out plan.json [--require-stamps] [--explain]
 
 # A local run: a saved diff and a stage name. full_pass is false and no unit is skipped.
 git diff --name-status --no-renames <base>...<head> > diff.txt
-uv run --no-project tools/postmono/run.py pick --diff-file diff.txt --evidence-dir <dir> --stage <name> --out plan.json --explain
+postmono pick --diff-file diff.txt --evidence-dir <dir> --stage <name> --out plan.json --explain
 
 # Check the policy file.
-uv run --no-project tools/postmono/run.py check --root .
+postmono check --root .
 ```
 
 `pick` and `check` read the policy from `<root>/postmono.toml` (`--root` defaults to `.`), or from the file that `--config` names.
@@ -395,7 +395,7 @@ A suite counts only the files under its own variants, so a selector that several
 
 The core owns the planning rules. Everything that knows a particular repo lives in that repo:
 
-| Concern                                                               | The core (`tools/postmono/`) | The repo (its `postmono.toml`, producers and CI)       |
+| Concern                                                               | The core (this package)      | The repo (its `postmono.toml`, producers and CI)       |
 | --------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------ |
 | Obligation kinds, the trust rule, stage deferral, the plan format     | yes                          | no                                                     |
 | The config check (every deferral lands in a stage that runs it)       | yes                          | no                                                     |
@@ -409,7 +409,7 @@ A repo that adopts PostMono:
 1. Writes `postmono.toml`, and runs `postmono check` on it in CI, so a broken policy fails its own change.
 2. Writes one producer per evidence source, in the formats above, into a fresh directory outside the checkout. A producer that fails writes no file, so the plan widens.
 3. Writes `facts.json` from the job that knows the stage.
-4. Runs `pick`, and runs everything when `pick` exits nonzero or writes no plan. PostHog's adapter README shows one such job in [How it runs in CI](../postmono-posthog/README.md#how-it-runs-in-ci).
+4. Runs `pick`, and runs everything when `pick` exits nonzero or writes no plan. PostHog's adapter README shows one such job in [How it runs in CI](https://github.com/PostHog/posthog/blob/master/tools/postmono-posthog/README.md#how-it-runs-in-ci).
 5. Schedules the plan's work, and makes sure that each `later` stage really runs.
 
 ### Policies built from the repo
@@ -420,4 +420,4 @@ A repo can keep only its decisions in `postmono.toml`, add a `[model]` table wit
 They refuse such a policy file without `--model` and name the builder, because its derived lists would read as empty and the plan would run nothing.
 
 The builder is the adapter.
-PostHog's is [`tools/postmono-posthog`](../postmono-posthog/README.md), which also fills `[units] testless`.
+PostHog's adapter, [`tools/postmono-posthog`](https://github.com/PostHog/posthog/tree/master/tools/postmono-posthog), is one example; it also fills `[units] testless`.

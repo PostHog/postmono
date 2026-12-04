@@ -5,11 +5,24 @@ Running every test on every change is slow, and picking tests by hand misses thi
 PostMono reads the changed files, the repo's test policy and some facts about the code, such as which module imports which.
 It writes a plan: what runs now, what waits for a later stage such as the merge queue, and why.
 
-This directory is the generic core: it names no repo and no CI system.
+This repository is the generic core: it names no repo and no CI system.
 A repo that uses PostMono keeps its policy file and its wiring, such as how CI runs PostMono and how to force a full run, in its own adapter and docs.
 
 This file explains PostMono to a developer who meets it in CI, and holds the rules for changing it.
 [REFERENCE.md](REFERENCE.md) is the full reference: the glossary, the policy, evidence, facts and plan formats, the edge cases, and how to write an adapter.
+
+## Install
+
+PostMono needs Python 3.13 or newer and has no dependencies.
+It is not on PyPI, so a repo pins a commit of this repository, for example in a dependency group of its own:
+
+```sh
+uv add --group postmono git+https://github.com/PostHog/postmono --rev <commit>
+uv run --only-group postmono postmono check --root .
+```
+
+`python -m postmono` runs the same command line.
+[Writing an adapter](REFERENCE.md#writing-an-adapter) says what a repo writes around it.
 
 ## The safety rule
 
@@ -40,7 +53,7 @@ A verdict is one of these:
 The plan's `--explain` output names the rule and the file behind each verdict; [A worked example](#a-worked-example) shows how to read it.
 The full list of obligation kinds is in [the reference](REFERENCE.md#2-obligations).
 The repo that uses PostMono says in its own docs where the plan of a CI run is, and how to force a full run.
-In PostHog, the later stage is the merge queue, and [My PR ran unexpected tests](../postmono-posthog/README.md#my-pr-ran-unexpected-tests) in the adapter's README says where the plan of your pull request is, how to force a full run, and who owns PostMono.
+In PostHog, the later stage is the merge queue, and [My PR ran unexpected tests](https://github.com/PostHog/posthog/blob/master/tools/postmono-posthog/README.md#my-pr-ran-unexpected-tests) in PostHog's adapter README says where the plan of your pull request is, how to force a full run, and who owns PostMono.
 
 ## How it works
 
@@ -126,14 +139,24 @@ The row conditions, the verdict rules and the check are in [the reference](REFER
 These rules hold for every change to the core:
 
 - **The core names no repo, CI system, merge queue or stage.** `tests/test_pick.py::test_core_names_no_repo_and_no_stage` checks the Python sources. A repo specific belongs in the repo's `postmono.toml` or in a producer.
-- **The core uses the standard library only.** It runs with `uv run --no-project`, so a dependency would need a project environment in CI.
+- **The core uses the standard library only.** A repo installs it next to its own pinned tools, so a dependency could clash with the repo's pins and would slow every CI job that installs PostMono.
 - **Missing or bad evidence widens the plan, and a bad policy, facts or diff writes no plan.** The caller treats a missing plan as "run everything".
 - **A new behavior gets a case in `tests/cases.json` with a reviewed plan in `tests/expected.json`, both keyed by the case name.** The case runs against the model monorepo. `POSTMONO_UPDATE_EXPECTED=1` rewrites the expected plans; read the diff before you commit it. A plan that now runs less needs a reason, the same as in the replay gate.
-- **A change that can move a plan runs the replay gate**, and its pull request states the numbers. See [`tools/postmono-replay`](../postmono-replay/README.md).
+- **A change that can move a plan runs a replay gate against a real repo's history**, and its pull request states the numbers. PostHog's replay gate, [`tools/postmono-replay`](https://github.com/PostHog/posthog/tree/master/tools/postmono-replay), is one example.
 - **Every addition names the caller that acts on its answer and the decision it replaces.** Evidence production, architecture enforcement, scheduling and outcome scoring stay with their owners.
 
 Run the tests:
 
 ```sh
-cd tools/postmono && uv run --group test pytest
+uv run --group test pytest
+uv run ruff check .
+uv run ruff format --check .
 ```
+
+CI runs the same checks on every pull request and on `main`.
+
+## Releasing
+
+- A release is one commit, `chore(release): set the version to <version>`, that sets the version in `pyproject.toml` and `uv.lock` and adds a `## <version>` section on top of `CHANGELOG.md`.
+- The section has one entry per change a repo notices: a bold lead line, then a short paragraph on what changed, why, and any policy key, flag or format a repo must act on.
+- The owner tags that commit `v<version>`. A repo pins the tagged commit.
