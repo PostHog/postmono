@@ -381,14 +381,21 @@ class WatchedAnswerReader:
     def _unknown(self, reason: str) -> GraphEvidence:
         return GraphEvidence(False, False, reason, GlobSet([]), frozenset(), {}, {})
 
-    def _problem(self) -> str:
-        """Why the answer cannot describe this tree, or "" when it can."""
+    def _stamp_problem(self) -> str:
+        """Why the answer cannot describe any one revision, or "" when it can."""
         # The reader compares the head stamp with the plan's revision. A null head means the producer saw no commit,
         # so nothing ties the answer to any revision.
         if not isinstance(self.data.get("head"), str):
             return f"{self.file} names no head revision"
         if self.data.get("dirty") is not False:
             return f"{self.file} does not say its scanned files match its head (dirty is {self.data.get('dirty')!r})"
+        return ""
+
+    def _problem(self) -> str:
+        """Why the answer cannot describe this tree, or "" when it can."""
+        stamp_problem = self._stamp_problem()
+        if stamp_problem:
+            return stamp_problem
         if self.data.get("complete") is not True:
             problems = self.data.get("problems")
             listed = "; ".join(str(problem) for problem in problems) if isinstance(problems, list) else ""
@@ -438,6 +445,59 @@ class WatchedAnswerReader:
             watched=watched,
             imports=imports,
         )
+
+    def halves(self) -> "WatchedHalves":
+        """Reads the group graph and the watched sets apart, so a fault in one leaves the other, as the merge-queue
+        lanes read the answer.
+
+        An incomplete answer, or a group without a readable closure, has no watched sets, which means no unit is
+        isolated, while its graph still names every importer. Every graph key is kept, an empty import list included,
+        because a key says the unit was walked.
+        """
+        groups = self.data.get("groups")
+        if self._stamp_problem() or not isinstance(groups, dict):
+            return WatchedHalves(imports=None, sets=None)
+        return WatchedHalves(imports=self._graph_half(), sets=self._sets_half(groups))
+
+    def _graph_half(self) -> dict[str, frozenset[str]] | None:
+        graph = self.data.get("graph")
+        if not isinstance(graph, dict):
+            return None
+        if not all(
+            isinstance(imported, list) and all(isinstance(item, str) for item in imported)
+            for imported in graph.values()
+        ):
+            return None
+        return {group: frozenset(imported) for group, imported in graph.items()}
+
+    def _sets_half(self, groups: dict[str, Any]) -> "WatchedSets | None":
+        if self.data.get("complete") is not True:
+            return None
+        isolated: set[str] = set()
+        closures: dict[str, frozenset[str]] = {}
+        for group, entry in groups.items():
+            closure = entry.get("closure") if isinstance(entry, dict) else None
+            # An empty closure would read as "no contract file changed" for an isolated unit, so it must be named.
+            if not isinstance(closure, list) or not all(isinstance(item, str) for item in closure):
+                return None
+            closures[group] = frozenset(closure)
+            if entry.get("passes") is True:
+                isolated.add(group)
+        return WatchedSets(isolated=frozenset(isolated), closures=closures)
+
+
+@dataclass(frozen=True)
+class WatchedSets:
+    isolated: frozenset[str]
+    closures: dict[str, frozenset[str]]
+
+
+@dataclass(frozen=True)
+class WatchedHalves:
+    """A watched answer read as two halves. Each is None when it cannot be read."""
+
+    imports: dict[str, frozenset[str]] | None
+    sets: WatchedSets | None
 
 
 class EvidenceReader:
