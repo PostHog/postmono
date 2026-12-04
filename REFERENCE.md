@@ -35,7 +35,7 @@ Start with the [README](README.md) to learn what PostMono does and why a change 
 | full pass      | A full run of every test already passed for this change. Stage rows under `after_full_pass` can then defer more.                                                                                                                                       |
 | verdict        | What the plan says for a target: `run`, `deferred` (waits for a later stage), `skipped` (an operator skip from the facts) or `unaffected` (nothing asks for it).                                                                                       |
 | `uncertain`    | The obligation kind for "PostMono cannot tell": evidence is missing or broken, or no rule claims an admitted file. A stage row can defer it to a later stage, but nothing narrows it.                                                                  |
-| adapter        | The repo's own code that builds or checks the policy from its sources and writes the evidence. See [Writing an adapter](#writing-an-adapter).                                                                                                          |
+| adapter        | The repo's own code that builds or checks the policy from its sources and writes the evidence. It is the `[model] builder` when the policy is built from the repo. See [Writing an adapter](#writing-an-adapter).                                      |
 | model monorepo | The invented repo in `tests/model_monorepo/` that the tests and the examples plan against. Its unit, suite and stage names differ from any real repo's on purpose.                                                                                     |
 | `chooser`      | The model monorepo's selector evidence source. Its units and its `core` suite take their subsets from it.                                                                                                                                              |
 | `gate`         | The model monorepo's stage that stands for a merge queue. It has no rows, so it defers nothing, and the `local` and `review` stages defer cascades to it.                                                                                              |
@@ -54,7 +54,9 @@ uv run --no-project tools/postmono/run.py pick --diff-file diff.txt --evidence-d
 uv run --no-project tools/postmono/run.py check --root .
 ```
 
-`pick` reads the policy from `<root>/postmono.toml` (`--root` defaults to `.`), or from the file that `--config` names.
+`pick` and `check` read the policy from `<root>/postmono.toml` (`--root` defaults to `.`), or from the file that `--config` names.
+`--model <file>` takes the policy as JSON instead, a model built from the policy file: the same tables, read through the same checks.
+See [Policies built from the repo](#policies-built-from-the-repo).
 `--explain` prints the written plan: one line per target that is not `unaffected`, then its obligations with their witnesses, then the stage rows that deferred any of them.
 The evidence directory must lie outside `--root`; see [Where evidence is read from](#where-evidence-is-read-from).
 Without `--evidence-dir`, every evidence source reads as missing, so the plan widens.
@@ -71,16 +73,17 @@ So a rename line from a diff without `--no-renames` is refused, with exit 2.
 
 The policy file has these tables:
 
-| Table           | What it holds                                                                                                                      |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `[admit]`       | Which changed files start a plan and which are admitted. See [Admission](#1-admission).                                            |
-| `[units]`       | `glob` finds the units. `tests`, `models`, `data` and `tests_beside` sort the files inside them. `subset_from` names a selector.   |
-| `[suites.<id>]` | One suite: its `variants`, its selector (`subset_from`), and `empty_ok`, `empty_ok_beside` and `subset_needs` for empty subsets.   |
-| `[shared]`      | `paths`: code outside the units that any unit can import, so a change to it walks the graph and asks the selector.                 |
-| `[run_all]`     | `paths`: files whose change runs every target, such as lock files or the policy itself.                                            |
-| `[[inputs]]`    | One row per data path, with the `units` that read it, for readers that the import graph cannot see.                                |
-| `[evidence]`    | One entry per evidence source: its `kind` (`graph`, `selector`, `reach` or `links`), its `file` name, and `triggers` for a reach.  |
-| `[[stages]]`    | One entry per stage: its `name`, `everything = true` for a stage that runs everything, and its `defer` and `after_full_pass` rows. |
+| Table           | What it holds                                                                                                                                                                                 |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[admit]`       | Which changed files start a plan and which are admitted. See [Admission](#1-admission).                                                                                                       |
+| `[units]`       | `glob` finds the units. `tests`, `models`, `data` and `tests_beside` sort the files inside them. `subset_from` names a selector. `testless` lists units whose directory holds no test module. |
+| `[suites.<id>]` | One suite: its `variants`, its selector (`subset_from`), and `empty_ok`, `empty_ok_beside` and `subset_needs` for empty subsets.                                                              |
+| `[shared]`      | `paths`: code outside the units that any unit can import, so a change to it walks the graph and asks the selector.                                                                            |
+| `[run_all]`     | `paths`: files whose change runs every target, such as lock files or the policy itself.                                                                                                       |
+| `[[inputs]]`    | One row per data path, with the `units` that read it, for readers that the import graph cannot see.                                                                                           |
+| `[evidence]`    | One entry per evidence source: its `kind` (`graph`, `selector`, `reach` or `links`), its `file` name, and `triggers` for a reach.                                                             |
+| `[model]`       | `builder`: the command that builds the full policy from this file and the repo. See [Policies built from the repo](#policies-built-from-the-repo).                                            |
+| `[[stages]]`    | One entry per stage: its `name`, `everything = true` for a stage that runs everything, and its `defer` and `after_full_pass` rows.                                                            |
 
 Every path list is a list of globs.
 `**` spans directories, and the last pattern that matches a path decides.
@@ -162,7 +165,7 @@ Then each target gets its verdict:
 
 - A target with no obligation is `unaffected`.
 - A target whose obligations are all removed is `deferred`, with its `later` stages.
-- A target that the facts skip is `skipped`, whatever its obligations, unless the stage runs everything.
+- A target that the facts skip is `skipped` on every stage, also one that runs everything, once it has an obligation or the stage runs everything.
   A skip on the `later` stage also counts as running what was deferred there: the skip is the operator's call, and that stage's plan shows it with its reason.
 - A suite whose only remaining kind is `selected` runs the selector's subset per variant, and the rest of each variant at the `later` stages.
 - An `everything = true` stage runs every unit and every variant.
@@ -214,6 +217,33 @@ The file needs a `units` table with `isolated` true or false on every entry, a `
 Without them the graph reads as malformed, which widens the plan.
 A graph whose `units` or `imports` names a unit with no directory, as a key or an imported unit, is unusable: every cascade it would decide is `uncertain`, and the plan's evidence entry names the unit.
 A changed file under a unit the `units` table leaves out, when `covers` matches it, makes every unit and suite `uncertain`, since nothing says whether that unit is isolated.
+
+The graph file may instead be a `watched` answer in format 2.
+Hoglint's `hoglint watched --level <level>` is one producer that writes it:
+
+```json
+{
+  "format": 2,
+  "head": "<full sha>",
+  "dirty": false,
+  "complete": true,
+  "problems": [],
+  "groups": {
+    "alpha": { "claimed": null, "passes": false, "closure": [] },
+    "gamma": { "claimed": null, "passes": true, "closure": ["apps/gamma/api.py"] }
+  },
+  "graph": { "beta": ["alpha", "gamma"] }
+}
+```
+
+- Each group is the unit of the same id, and its `closure` is the unit's watched list.
+- A unit is isolated when the answer is complete and the group's `passes` is true.
+- `claimed` is the file that claims the level for the group, or null when nothing claims it. It does not decide isolation, but a value that is neither a path nor null makes the answer unknown.
+- `graph` is the `imports` table.
+- The answer has no `covers`: it covers every Python file and every closure file.
+
+It reads as unknown when `head` is not a string, `dirty` is not exactly `false`, `complete` is not exactly `true` (the reason lists `problems`), a group has no `closure` list, or a group's `passes` is not exactly true or false.
+Its `head` stamp is compared like any evidence file's. It has no `base`, since it describes the head tree only.
 
 ### Selector evidence
 
@@ -288,6 +318,7 @@ The plan lists every unit and suite with a verdict: `run`, `deferred` (with `lat
 - `admission` says whether anything `started` the plan, and lists under `uncertain` the admitted files that no rule claims.
 - `reached` lists the units with a `changed`, `input`, `dependent` or `transitive_dependent` obligation.
 - `inputs` holds the digests of the policy and the facts.
+- `testless` repeats `[units] testless`, less names with no unit directory: units whose directory holds no test module, which a runner gives no job whatever their verdict.
 - The `evidence` summary has one entry per evidence source, with the reason the source was not used, if any. It also has `sha256`, the hex digest of the file's bytes, for every file `pick` read, so a recorded artifact can be checked against what the plan used.
 
 The same inputs give the same bytes.
@@ -378,5 +409,15 @@ A repo that adopts PostMono:
 1. Writes `postmono.toml`, and runs `postmono check` on it in CI, so a broken policy fails its own change.
 2. Writes one producer per evidence source, in the formats above, into a fresh directory outside the checkout. A producer that fails writes no file, so the plan widens.
 3. Writes `facts.json` from the job that knows the stage.
-4. Runs `pick`, and runs everything when `pick` exits nonzero or writes no plan.
+4. Runs `pick`, and runs everything when `pick` exits nonzero or writes no plan. PostHog's adapter README shows one such job in [How it runs in CI](../postmono-posthog/README.md#how-it-runs-in-ci).
 5. Schedules the plan's work, and makes sure that each `later` stage really runs.
+
+### Policies built from the repo
+
+Some lists in a policy repeat what the repo already states elsewhere, such as the paths that a CI filter starts jobs for, or the test file names in a pytest config.
+A repo can keep only its decisions in `postmono.toml`, add a `[model]` table with `builder = "<command>"`, and let that command write the full policy as JSON, the model.
+`pick` and `check` then take `--model <file>`.
+They refuse such a policy file without `--model` and name the builder, because its derived lists would read as empty and the plan would run nothing.
+
+The builder is the adapter.
+PostHog's is [`tools/postmono-posthog`](../postmono-posthog/README.md), which also fills `[units] testless`.
