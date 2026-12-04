@@ -1,19 +1,90 @@
-# A standalone uv project, not a member of the root workspace. The core runs on the standard library alone.
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
 [project]
 name = "postmono"
-version = "0.0.0"
+version = "0.1.0"
 description = "Applies a monorepo's test policy to the evidence about one change and writes the plan of suites to run"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+# The globs use PurePosixPath.full_match, which Python 3.13 added.
 requires-python = ">=3.13"
+authors = [{ name = "PostHog" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Operating System :: OS Independent",
+    "Topic :: Software Development :: Testing",
+]
+# The core runs on the standard library alone, so a repo installs it next to its own pins without a conflict.
 dependencies = []
+
+[project.scripts]
+postmono = "postmono.cli:main"
+
+[project.urls]
+Repository = "https://github.com/PostHog/postmono"
 
 [dependency-groups]
 test = ["pytest==9.1.1"]
+dev = [
+    { include-group = "test" },
+    "ruff==0.15.20",
+]
 
 [tool.uv]
+# Wait a week before resolving a newly published version, so a malicious or broken release has time to be pulled.
 exclude-newer = "7 days"
-package = false
+
+[tool.uv.build-backend]
+# The package sits at the repo root, not under src/.
+module-root = ""
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-p no:cacheprovider"
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+force-exclude = true
+
+[tool.ruff.lint]
+# The rule set of the PostHog monorepo, where the core was written, so the code stays lint-clean under both.
+select = [
+    "B",
+    "C4",
+    "C9",
+    "E",
+    "F",
+    "I",
+    "PLC0415",
+    "RUF005",
+    "RUF013",
+    "RUF015",
+    "RUF019",
+    "T100",
+    "T2",
+    "TRY201",
+    "TRY400",
+    "UP",
+    "W",
+]
+ignore = ["B905", "E501"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+force-wrap-aliases = true
+length-sort-straight = true
+split-on-trailing-comma = false
+section-order = ["future", "standard-library", "testing", "third-party", "first-party", "local-folder"]
+
+[tool.ruff.lint.isort.sections]
+"testing" = ["pytest", "unittest"]
