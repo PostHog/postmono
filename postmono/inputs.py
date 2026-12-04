@@ -1,4 +1,3 @@
-import glob
 import json
 import hashlib
 import subprocess
@@ -427,9 +426,9 @@ class WatchedAnswerReader:
         except MalformedEvidence as error:
             return self._unknown(f"malformed: {error}")
         # The answer has no covers field. It scans every Python source and every closure file, so a change to either
-        # is one its graph accounts for. The closure paths are literal, so glob characters in a name are escaped.
-        closure_files = sorted({file for files in watched.values() for file in files})
-        covers = GlobSet(["**/*.py", *(glob.escape(file) for file in closure_files)])
+        # is one its graph accounts for.
+        closure_files = {file for files in watched.values() for file in files}
+        covers = GlobSet(["**/*.py"], literal_paths=closure_files)
         return GraphEvidence(
             present=True,
             complete=True,

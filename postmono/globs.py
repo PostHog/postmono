@@ -1,20 +1,42 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from functools import cache
 from pathlib import PurePosixPath
 
 WILDCARDS = ("*", "?", "[")
 
 
+def is_literal(pattern: str) -> bool:
+    return not any(wildcard in pattern for wildcard in WILDCARDS)
+
+
 class GlobSet:
     """Repo-relative path globs. `**` spans directories, and the last pattern that matches a path decides, as in
-    .gitignore: a `!` pattern removes what earlier ones matched, and a later plain pattern adds it back."""
+    .gitignore: a `!` pattern removes what earlier ones matched, and a later plain pattern adds it back.
 
-    def __init__(self, patterns: list[str] | tuple[str, ...]) -> None:
+    `literal_paths` are paths, not globs: each matches only itself, even with glob characters in its name, and they
+    count as coming after every pattern, so no `!` pattern removes them.
+    """
+
+    def __init__(self, patterns: list[str] | tuple[str, ...], literal_paths: Iterable[str] = ()) -> None:
         self.patterns = tuple(patterns)
         self.include = tuple(pattern for pattern in self.patterns if not pattern.startswith("!"))
+        self.literal_paths = frozenset(str(PurePosixPath(path)) for path in literal_paths)
+        # Matching every pattern is slow for thousands of literal paths. Without a `!` pattern the order of the
+        # patterns cannot change the answer, so literal patterns become a set lookup and only wildcards are matched.
+        self.ordered = len(self.include) < len(self.patterns)
+        self.literal_patterns = frozenset(
+            str(PurePosixPath(pattern)) for pattern in self.include if is_literal(pattern)
+        )
+        self.wildcard_patterns = tuple(pattern for pattern in self.include if not is_literal(pattern))
 
     def match(self, path: str) -> bool:
         candidate = PurePosixPath(path)
+        if str(candidate) in self.literal_paths:
+            return True
+        if not self.ordered:
+            if str(candidate) in self.literal_patterns:
+                return True
+            return any(candidate.full_match(pattern) for pattern in self.wildcard_patterns)
         matched = False
         for pattern in self.patterns:
             if pattern.startswith("!"):
@@ -25,11 +47,7 @@ class GlobSet:
         return matched
 
     def __bool__(self) -> bool:
-        return bool(self.include)
-
-
-def is_literal(pattern: str) -> bool:
-    return not any(wildcard in pattern for wildcard in WILDCARDS)
+        return bool(self.include or self.literal_paths)
 
 
 class GlobOverlap:

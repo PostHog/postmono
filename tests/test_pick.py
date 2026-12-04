@@ -12,6 +12,7 @@ import pytest
 
 from postmono.cli import EXIT_NO_PLAN, Cli
 from postmono.config import ConfigError, ConfigReader
+from postmono.globs import GlobSet
 from postmono.inputs import ChangeReader, ChangeSet
 
 TESTS = Path(__file__).parent
@@ -707,6 +708,31 @@ def test_watched_answer_counts_a_claiming_unit_that_fails_as_not_isolated(tmp_pa
     case = {"stage": "review", "diff": ["M\tapps/gamma/internal.py"], "evidence": {"graph.json": answer}}
     plan, _ = CaseRun(case, tmp_path / "run").pick()
     assert {"kind": "dependent", "witness": ["apps/gamma/internal.py"]} in plan["targets"]["beta"]["obligations"]
+
+
+@pytest.mark.parametrize(
+    "globs,path,expected",
+    [
+        (GlobSet([], literal_paths=["apps/gamma/[ab]*.txt"]), "apps/gamma/[ab]*.txt", True),
+        (GlobSet([], literal_paths=["apps/gamma/[ab]*.txt"]), "apps/gamma/a1.txt", False),
+        (GlobSet(["apps/*/api.py", "apps/beta/notes.txt"]), "apps/beta/notes.txt", True),
+        (GlobSet(["apps/*/api.py", "apps/beta/notes.txt"]), "apps/beta/other.txt", False),
+        (GlobSet(["apps/**", "!apps/beta/**", "apps/beta/api.py"]), "apps/beta/api.py", True),
+        (GlobSet(["apps/beta/api.py", "!apps/beta/**"]), "apps/beta/api.py", False),
+        (GlobSet(["!apps/beta/**"], literal_paths=["apps/beta/api.py"]), "apps/beta/api.py", True),
+    ],
+    ids=[
+        "literal-path-matches-itself",
+        "literal-path-is-no-glob",
+        "literal-pattern",
+        "literal-pattern-only-itself",
+        "later-pattern-adds-back",
+        "later-exclude-removes",
+        "exclude-never-removes-a-literal-path",
+    ],
+)
+def test_glob_set_matches(globs: GlobSet, path: str, expected: bool) -> None:
+    assert globs.match(path) is expected
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
