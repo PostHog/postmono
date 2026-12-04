@@ -40,6 +40,7 @@ A verdict is one of these:
 The plan's `--explain` output names the rule and the file behind each verdict; [A worked example](#a-worked-example) shows how to read it.
 The full list of obligation kinds is in [the reference](REFERENCE.md#2-obligations).
 The repo that uses PostMono says in its own docs where the plan of a CI run is, and how to force a full run.
+In PostHog, the later stage is the merge queue, and [My PR ran unexpected tests](../postmono-posthog/README.md#my-pr-ran-unexpected-tests) in the adapter's README says where the plan of your pull request is, how to force a full run, and who owns PostMono.
 
 ## How it works
 
