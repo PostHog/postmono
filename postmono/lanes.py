@@ -7,6 +7,8 @@ from postmono.lanes_model import DOMAIN_PREFIX, SEGMENT_TEMPLATE, UNIT_TEMPLATE,
 # Internal marks, never part of an answer. A domain whose crate radius only the closure answer can state claims
 # CLOSURE, which the end of the run resolves.
 CLOSURE = "\0closure"
+# How tripwire_claim spells a languages domain that names no single ref for the file.
+WIDENING_REF = "widen"
 
 
 class Outcome:
@@ -166,8 +168,8 @@ class LaneEngine:
             lanes |= resolved
         return lanes
 
-    def _languages(self, domain: Domain, file: str) -> set[str] | None:
-        """A rule file holds to one domain only when every language it declares maps to that same domain."""
+    def _language_ref(self, domain: Domain, file: str) -> str | None:
+        """The one ref a rule file's languages map to, or None when it declares none, an unmapped one, or two refs."""
         files = self.facts.languages(domain.evidence or "")
         languages = None if files is None else files.get(file)
         if not languages:
@@ -179,7 +181,12 @@ class LaneEngine:
             refs.add(domain.mapping[language])
         if len(refs) != 1:
             return None
-        return self._resolve(refs.pop(), file)
+        return refs.pop()
+
+    def _languages(self, domain: Domain, file: str) -> set[str] | None:
+        """A rule file holds to one domain only when every language it declares maps to that same domain."""
+        ref = self._language_ref(domain, file)
+        return None if ref is None else self._resolve(ref, file)
 
     # --- Rules ---
 
@@ -189,6 +196,21 @@ class LaneEngine:
             if rule.paths.match(canonical):
                 return rule
         return None
+
+    def tripwire_claim(self, file: str) -> tuple[str, ...] | None:
+        """The refs of the tripwire that claims the file, or None when no tripwire does. A languages domain is replaced
+        by the ref the file's languages map to, or by WIDENING_REF when they map to none."""
+        rule = self._tripwire(file)
+        if rule is None or rule.kind != "claim":
+            return None
+        refs = []
+        for ref in rule.lanes:
+            domain = self.model.domains.get(ref[len(DOMAIN_PREFIX) :]) if ref.startswith(DOMAIN_PREFIX) else None
+            if domain is not None and domain.kind == "languages":
+                refs.append(self._language_ref(domain, file) or WIDENING_REF)
+            else:
+                refs.append(ref)
+        return tuple(refs)
 
     def _applies(self, rule: LaneRule, file: str) -> bool:
         if not rule.paths.match(file):

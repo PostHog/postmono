@@ -58,7 +58,7 @@ extra_files = { file = "extra-files.json", kind = "files" }
 ignores = { file = "ignores.json", kind = "files" }
 reached = { file = "reached.json", kind = "reached" }
 affected = { file = "affected.json", kind = "crates_affected" }
-graph = { file = "graph.json", kind = "graph" }
+graph = { file = "graph.json", kind = "watched" }
 
 [lanes.domains]
 all = { kind = "widen" }

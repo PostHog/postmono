@@ -8,7 +8,7 @@ from postmono.config import Config, ConfigChecker, ConfigError, ConfigReader
 from postmono.inputs import ChangeReader, EvidenceReader, FactsReader, InputError, Inventory, RevisionReader, Revisions
 from postmono.lane_facts import LaneFacts
 from postmono.lanes import LaneEngine
-from postmono.lanes_model import LaneModelReader
+from postmono.lanes_model import LaneModel, LaneModelReader
 from postmono.planner import Planner
 
 # A failure writes no plan, so the caller falls back to its full run.
@@ -69,8 +69,6 @@ def read_changed_files(path: Path) -> list[str]:
 class LanesReport:
     """Builds lanes.json: the same inputs give the same bytes."""
 
-    MAX_PER_FILE = 1000
-
     def __init__(self, engine: LaneEngine, facts: LaneFacts, head: str | None, digest: str) -> None:
         self.engine = engine
         self.facts = facts
@@ -79,6 +77,8 @@ class LanesReport:
 
     def build(self, files: list[str], deleted: frozenset[str], per_file: bool) -> dict[str, Any]:
         answer = self.engine.answer(files, deleted)
+        # The evidence the change itself consulted, before the per-file runs consult more.
+        read, missing = sorted(self.facts.read), sorted(self.facts.missing)
         universe = self.engine.universe()
         # A widened answer claims the universe. Without a universe it is unknown, which is not the same claim.
         targets = list(answer.targets) if answer.targets is not None else universe
@@ -91,17 +91,31 @@ class LanesReport:
             "universe": universe,
             "widened": answer.targets is None,
             "unknown_reason": None if targets is not None else f"{answer.reason}; the universe cannot be enumerated",
-            "evidence_read": sorted(self.facts.read),
-            "evidence_missing": sorted(self.facts.missing),
+            "evidence_read": read,
+            "evidence_missing": missing,
+            "tripwires": self._tripwires(files),
         }
         if per_file:
-            report["files"] = [self._claim(file, deleted) for file in files[: self.MAX_PER_FILE]]
+            report["files"] = [self._claim(file, deleted, universe) for file in files]
+            report["per_file_evidence_missing"] = sorted(self.facts.missing)
         return report
 
-    def _claim(self, file: str, deleted: frozenset[str]) -> dict[str, Any]:
+    def _tripwires(self, files: list[str]) -> list[dict[str, Any]]:
+        claims = []
+        for file in files:
+            claim = self.engine.tripwire_claim(file)
+            if claim is not None:
+                claims.append({"file": file, "claim": list(claim)})
+        return claims
+
+    def _claim(self, file: str, deleted: frozenset[str], universe: list[str] | None) -> dict[str, Any]:
         answer = self.engine.answer([file], deleted)
-        claim: list[str] | str = list(answer.targets) if answer.targets is not None else "widened"
-        return {"file": file, "claim": claim}
+        claim: list[str] | str
+        if answer.targets is not None:
+            claim = list(answer.targets)
+        else:
+            claim = universe if universe is not None else "unknown"
+        return {"file": file, "claim": claim, "widened": answer.targets is None}
 
 
 class Cli:
@@ -135,9 +149,7 @@ class Cli:
         pick.add_argument("--explain", action="store_true", help="print the written plan")
         lanes = commands.add_parser("lanes", help="write the merge-queue lanes a change claims")
         lanes.add_argument("--root", type=Path, default=Path("."), help="repository root (default: .)")
-        lanes.add_argument(
-            "--config", type=Path, help="policy file with a [lanes] table (default: <root>/postmono.toml)"
-        )
+        self._policy_arguments(lanes)
         lanes.add_argument("--files", type=Path, required=True, help="changed paths, one per line")
         lanes.add_argument("--evidence-dir", type=Path, help="where the lane fact files sit")
         lanes.add_argument("--head", help="read a fact stamped with another head as unknown")
@@ -159,8 +171,18 @@ class Cli:
             return ConfigReader(args.model).read_model()
         return ConfigReader(args.config or (args.root or Path(".")) / "postmono.toml").read()
 
+    def _lane_model(self, args: argparse.Namespace) -> LaneModel | None:
+        """The [lanes] table, or None when the policy has none."""
+        if args.model is not None:
+            reader = LaneModelReader(args.model)
+            return reader.read_model() if reader.declares_lanes(model=True) else None
+        reader = LaneModelReader(args.config or (args.root or Path(".")) / "postmono.toml")
+        return reader.read() if reader.declares_lanes(model=False) else None
+
     def _check(self, args: argparse.Namespace) -> int:
         config = self._config(args)
+        # A broken [lanes] table makes `lanes` exit 2 and the merge queue claim every lane, so check refuses it here.
+        self._lane_model(args)
         if args.root is not None:
             ConfigChecker(config).check_units(Inventory.scan(args.root, config).ids)
         sys.stdout.write(f"{args.model or args.config or (args.root or Path('.')) / 'postmono.toml'}: ok\n")
@@ -180,7 +202,9 @@ class Cli:
 
     def _lanes(self, args: argparse.Namespace) -> int:
         root: Path = args.root
-        model = LaneModelReader(args.config or root / "postmono.toml").read()
+        model = self._lane_model(args)
+        if model is None:
+            raise ConfigError("the policy has no [lanes] table")
         files = read_changed_files(args.files)
         facts = LaneFacts(model, args.evidence_dir, args.head, args.base)
         engine = LaneEngine(model, facts)

@@ -1,4 +1,5 @@
 import json
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,16 @@ CRATES = {"crate:events-proto", "crate:users-proto", "crate:core-lib", "crate:co
 BACK = BACK_ALL | {"extra", "tool:lint"}
 FRONT = FRONT_ALL | {"svc:api"} | QUEUE
 ALL_TARGETS = BACK | FRONT | {"notes"} | CRATES
+
+
+def watched_answer(graph: Any, isolated: dict[str, list[str]], **change: Any) -> tuple[str, dict[str, Any]]:
+    """Hoglint's format 2 answer: every unit in the graph is a group, and each key of `isolated` passes the level with
+    that closure."""
+    units = sorted({*(graph if isinstance(graph, dict) else {}), *isolated})
+    groups = {unit: {"claimed": None, "passes": unit in isolated, "closure": isolated.get(unit, [])} for unit in units}
+    answer = {"format": 2, "head": "0" * 40, "dirty": False, "complete": True, "problems": [], "groups": groups}
+    return "watched", {**answer, "graph": graph, **change}
+
 
 # A case names only the facts it changes. Every other file takes this default, and null makes it unknown.
 DEFAULT_FACTS: dict[str, tuple[str, Any]] = {
@@ -59,12 +70,9 @@ DEFAULT_FACTS: dict[str, tuple[str, Any]] = {
     ),
     "extra-files.json": ("files", {"files": ["shared/registry.json"]}),
     "ignores.json": ("files", {"files": ["apps/epsilon"]}),
-    "graph.json": (
-        "graph",
-        {
-            "imports": {"alpha": ["delta"], "beta": ["alpha", "gamma"], "gamma": [], "delta": []},
-            "watched": {"isolated": ["gamma"], "files": {"gamma": ["apps/gamma/server/api.py"]}},
-        },
+    "graph.json": watched_answer(
+        {"alpha": ["delta"], "beta": ["alpha", "gamma"], "gamma": [], "delta": []},
+        {"gamma": ["apps/gamma/server/api.py"]},
     ),
 }
 WITHOUT_GAMMA = {"units.json": ("units", {"units": [unit for unit in UNITS if unit != "gamma"]})}
@@ -77,7 +85,7 @@ def write_facts(directory: Path, overrides: dict[str, Any]) -> None:
             continue
         kind, data = entry
         envelope = {"format": 1, "kind": kind, "head": None, "base": None, "complete": True, "data": data}
-        (directory / file).write_text(json.dumps(envelope))
+        (directory / file).write_text(json.dumps(data if kind == "watched" else envelope))
 
 
 def answer(tmp_path: Path, files: list[str], deleted: list[str], overrides: dict[str, Any]) -> Any:
@@ -198,11 +206,26 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
         {"front:gamma", "back:gamma", "back:beta", "extra"},
     ),
     (
-        "isolated-unit-without-watched-set-cascades",
+        "isolated-unit-outside-its-closure-keeps-own-lane",
         ["apps/gamma/server/internal.py"],
         [],
-        {"graph.json": ("graph", {"imports": {"beta": ["gamma"]}, "watched": {"isolated": ["gamma"], "files": {}}})},
+        {},
+        {"back:gamma", "extra"},
+    ),
+    ("isolated-unit-closure-file-cascades", ["apps/gamma/server/api.py"], [], {}, {"back:gamma", "back:beta", "extra"}),
+    (
+        "incomplete-answer-isolates-nothing-and-keeps-the-graph",
+        ["apps/gamma/server/internal.py"],
+        [],
+        {"graph.json": watched_answer({"beta": ["gamma"], "gamma": []}, {"gamma": []}, complete=False)},
         {"back:gamma", "back:beta", "extra"},
+    ),
+    (
+        "dirty-answer-reads-as-no-graph",
+        ["apps/alpha/server/a.py"],
+        [],
+        {"graph.json": watched_answer({"alpha": []}, {}, dirty=True)},
+        BACK_ALL,
     ),
     ("detached-unit-keeps-own-lane", ["apps/epsilon/server/a.py"], [], {}, {"back:epsilon"}),
     ("unmapped-unit-claims-all-backend", ["apps/zeta/server/a.py"], [], {}, BACK_ALL),
@@ -212,7 +235,7 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
         "seeded-cascade-without-imports-claims-all-backend",
         ["apps/gamma/server/api.py"],
         [],
-        {"graph.json": ("graph", {"imports": None, "watched": {"isolated": ["gamma"], "files": {}}})},
+        {"graph.json": watched_answer({"beta": "gamma"}, {"gamma": ["apps/gamma/server/api.py"]})},
         BACK_ALL | {"extra"},
     ),
     ("unknown-unit-widens", ["apps/omega/a.py"], [], {}, UNIVERSE),
@@ -272,9 +295,48 @@ def test_lanes_json_writes_per_file_claims_and_reads_deletions_from_the_tree(tmp
     assert report["status"] == "enumerated"
     # x.ts is absent from the tree, so it reads as deleted and claims every queue lane.
     assert report["files"] == [
-        {"file": "queue/src/a/shared.ts", "claim": ["q:a", "q:b"]},
-        {"file": "queue/src/a/x.ts", "claim": ["q:a", "q:b"]},
+        {"file": "queue/src/a/shared.ts", "claim": ["q:a", "q:b"], "widened": False},
+        {"file": "queue/src/a/x.ts", "claim": ["q:a", "q:b"], "widened": False},
     ]
+
+
+def test_lanes_json_keeps_evidence_only_the_per_file_claims_read_apart(tmp_path: Path) -> None:
+    # The tripwire widens the change before the unit file is read, so only its claim alone consults the graph.
+    (tmp_path / "apps" / "alpha" / "server").mkdir(parents=True)
+    (tmp_path / "apps" / "alpha" / "server" / "a.py").write_text("")
+    code, out = run_lanes(tmp_path, ["ci/policy.toml", "apps/alpha/server/a.py"], {"graph.json": None}, ["--per-file"])
+    assert code == 0
+    report = json.loads(out.read_text())
+    assert report["evidence_missing"] == []
+    assert report["per_file_evidence_missing"] == ["graph"]
+    assert [entry["widened"] for entry in report["files"]] == [True, False]
+
+
+def test_lanes_json_names_each_tripwire_claim_with_languages_resolved(tmp_path: Path) -> None:
+    files = ["ci/checks/py.yaml", "ci/checks/odd.yaml", "ci/full.yml", "ci/notes.md", "web/a.js"]
+    code, out = run_lanes(tmp_path, files, {})
+    assert code == 0
+    assert json.loads(out.read_text())["tripwires"] == [
+        {"file": "ci/checks/py.yaml", "claim": ["domain:back"]},
+        {"file": "ci/checks/odd.yaml", "claim": ["widen"]},
+        {"file": "ci/full.yml", "claim": ["domain:back", "domain:front"]},
+    ]
+
+
+@pytest.mark.parametrize("as_model", [False, True], ids=["policy", "model"])
+@pytest.mark.parametrize("broken", [False, True], ids=["sound", "broken"])
+def test_check_refuses_a_broken_lanes_table(tmp_path: Path, as_model: bool, broken: bool) -> None:
+    policy_text = (LANES_TOML.parent / "postmono.toml").read_text() + "\n" + LANES_TOML.read_text()
+    if broken:
+        policy_text = policy_text.replace('lanes = ["domain:back-all"] }', 'lanes = ["domain:nowhere"] }', 1)
+    policy = tmp_path / "postmono.toml"
+    policy.write_text(policy_text)
+    argv = ["check", "--config", str(policy)]
+    if as_model:
+        model = tmp_path / "model.json"
+        model.write_text(json.dumps(tomllib.loads(policy_text)))
+        argv = ["check", "--model", str(model)]
+    assert Cli().run(argv) == (EXIT_NO_PLAN if broken else 0)
 
 
 def test_stale_head_stamp_reads_as_unknown(tmp_path: Path) -> None:

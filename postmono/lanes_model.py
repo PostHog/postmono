@@ -68,7 +68,8 @@ EVIDENCE_KINDS = (
     "files",
     "reached",
     "crates_affected",
-    "graph",
+    # Hoglint's format 2 `watched` answer, read as it is written rather than in a lane fact envelope.
+    "watched",
 )
 
 
@@ -210,10 +211,33 @@ class LaneModelReader:
 
     def read(self) -> LaneModel:
         try:
-            raw = self.path.read_bytes()
-            data = tomllib.loads(raw.decode())
+            data = tomllib.loads(self.path.read_bytes().decode())
         except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
             raise ConfigError(f"cannot read {self.path}: {error}") from error
+        return self._from(data)
+
+    def declares_lanes(self, model: bool) -> bool:
+        """Whether the file has a [lanes] table at all. An unreadable file counts as declaring one, so the read that
+        follows reports why."""
+        try:
+            raw = self.path.read_bytes()
+            data = json.loads(raw) if model else tomllib.loads(raw.decode())
+        except (OSError, ValueError, UnicodeDecodeError, RecursionError):
+            return True
+        return not isinstance(data, dict) or "lanes" in data
+
+    def read_model(self) -> LaneModel:
+        """Reads the [lanes] table a built model carries over from the policy file. The digest is the same either way,
+        since both are the normalized table."""
+        try:
+            data = json.loads(self.path.read_bytes())
+        except (OSError, ValueError, UnicodeDecodeError, RecursionError) as error:
+            raise ConfigError(f"cannot read {self.path}: {error}") from error
+        if not isinstance(data, dict):
+            raise ConfigError(f"{self.path} is not a JSON object")
+        return self._from(data)
+
+    def _from(self, data: dict[str, Any]) -> LaneModel:
         lanes = data.get("lanes")
         if not isinstance(lanes, dict):
             raise ConfigError(f"{self.path} has no [lanes] table")
@@ -455,6 +479,8 @@ class LaneModelChecker:
         units = self.model.units
         for name in (units.workspace_evidence, units.graph, units.detached, self.model.units_evidence):
             self._check_evidence_name(name, "[lanes.units]")
+        if self.model.evidence[units.graph].kind != "watched":
+            raise ConfigError(f"[lanes.units] graph reads {units.graph!r}, which is not of kind 'watched'")
         self._check_refs((units.all_backend,), "[lanes.units] all_backend")
         for lanes in units.extra_backend.values():
             self._check_refs(lanes, "[lanes.units] extra_backend")

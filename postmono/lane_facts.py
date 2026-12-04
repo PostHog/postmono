@@ -3,10 +3,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from postmono.inputs import InputError
+from postmono.inputs import InputError, WatchedAnswerReader
 from postmono.lanes_model import LaneModel
 
 FORMAT = 1
+# Hoglint's own `watched` answer, which pick reads too.
+WATCHED_FORMAT = 2
 
 
 @dataclass(frozen=True)
@@ -88,17 +90,19 @@ class LaneFacts:
         self.problems: dict[str, str] = {}
         self._cache: dict[str, Any] = {}
 
-    def _envelope(self, name: str) -> Any:
-        evidence = self.model.evidence[name]
+    def _json(self, file: str) -> Any:
         if self.directory is None:
             raise BadFact("no --evidence-dir given")
-        path = self.directory / evidence.file
         try:
-            raw = json.loads(path.read_bytes())
+            return json.loads((self.directory / file).read_bytes())
         except FileNotFoundError:
-            raise BadFact(f"{evidence.file} is missing") from None
-        except (OSError, ValueError) as error:
-            raise BadFact(f"{evidence.file} is unreadable: {error}") from error
+            raise BadFact(f"{file} is missing") from None
+        except (OSError, ValueError, RecursionError) as error:
+            raise BadFact(f"{file} is unreadable: {error}") from error
+
+    def _envelope(self, name: str) -> Any:
+        evidence = self.model.evidence[name]
+        raw = self._json(evidence.file)
         if not isinstance(raw, dict) or raw.get("format") != FORMAT:
             raise BadFact(f"{evidence.file} is not format {FORMAT}")
         if raw.get("kind") != evidence.kind:
@@ -186,26 +190,33 @@ class LaneFacts:
         return self._get(name, lambda data: data.strings("crates"))
 
     def graph(self, name: str) -> Graph:
-        def parse(data: FactData) -> Graph:
-            return Graph(imports=self._imports(data), watched=self._watched(data))
-
-        graph = self._get(name, parse)
-        return graph if graph is not None else Graph(imports=None, watched=None)
-
-    def _imports(self, data: FactData) -> dict[str, tuple[str, ...]] | None:
-        if data.data.get("imports") is None:
-            return None
+        """The graph and the watched sets of Hoglint's answer, each None when unknown. The evidence counts as missing
+        only when neither half could be read."""
+        if name in self._cache:
+            return self._cache[name]
+        self.read.add(name)
         try:
-            return {unit: tuple(imported) for unit, imported in data.string_sets("imports").items()}
-        except BadFact:
-            return None
+            graph = self._watched_answer(self.model.evidence[name].file)
+        except BadFact as error:
+            self.problems[name] = str(error)
+            graph = Graph(imports=None, watched=None)
+        if graph.imports is None and graph.watched is None:
+            self.missing.add(name)
+        self._cache[name] = graph
+        return graph
 
-    def _watched(self, data: FactData) -> Watched | None:
-        watched = data.data.get("watched")
-        if watched is None:
-            return None
-        try:
-            fields = FactData(watched, f"{data.where} watched")
-            return Watched(isolated=frozenset(fields.strings("isolated")), watched=fields.string_sets("files"))
-        except BadFact:
-            return None
+    def _watched_answer(self, file: str) -> Graph:
+        raw = self._json(file)
+        if not isinstance(raw, dict) or raw.get("format") != WATCHED_FORMAT:
+            raise BadFact(f"{file} is not format {WATCHED_FORMAT}")
+        stamp = raw.get("head")
+        if self.head is not None and isinstance(stamp, str) and stamp != self.head:
+            raise BadFact(f"{file} describes head {stamp}, not {self.head}")
+        halves = WatchedAnswerReader(file, raw).halves()
+        imports = None
+        if halves.imports is not None:
+            imports = {unit: tuple(sorted(imported)) for unit, imported in halves.imports.items()}
+        watched = None
+        if halves.sets is not None:
+            watched = Watched(isolated=halves.sets.isolated, watched=halves.sets.closures)
+        return Graph(imports=imports, watched=watched)

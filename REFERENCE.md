@@ -333,7 +333,7 @@ It reads the `[lanes]` table of the policy file, the changed paths (one per line
 It refuses the table as `pick` refuses the rest of the policy: an unknown key, a value of the wrong type, or a path, glob, root or alias that is no relative path inside the repo exits 2.
 
 ```sh
-postmono lanes --root . --files changed.txt --evidence-dir lane-facts/ --out lanes.json [--per-file]
+postmono lanes --root . --model model.json --files changed.txt --evidence-dir lane-facts/ --out lanes.json [--per-file]
 ```
 
 Every rule leans towards claiming more.
@@ -349,9 +349,18 @@ A file no rule claims, a lane a rule cannot name in full, and unknown evidence a
 - **`[lanes.units]`.** A unit file is backend, frontend or neither. A backend change claims the unit's own lane and cascades one hop to its direct importers from the graph fact, unless the unit is isolated and the file is outside its watched set and contract declarations.
 
 When the change widens, `lanes.json` claims the universe. When the universe cannot be enumerated (an inventory fact is unknown), `status` is `unknown` and `targets` is null, which is a different statement from "every lane".
-A missing or unreadable file list, or a unit fact that is missing, writes no file and exits 2.
+A missing or unreadable file list, a policy without a valid `[lanes]` table, or a unit fact that is missing, writes no file and exits 2.
+`postmono check` reads the `[lanes]` table too, so a table `lanes` would refuse fails its own pull request.
 
-**Lane facts** share one envelope, and a missing file, another `format` or `kind`, `complete` not true, or a `head` or `base` stamp other than `--head` or `--base` reads as unknown:
+`lanes.json` also carries:
+
+- `evidence_read` and `evidence_missing`: the evidence the change's answer consulted, and the part of it that was unknown. A caller that can produce a missing fact runs the producer and `lanes` again.
+- `tripwires`: each file a tripwire claims, with the refs it claims. A `languages` domain shows as the ref the file maps to, or `widen`.
+- With `--per-file`, `files`: each file's claim alone (the universe when it widens, `unknown` without one), and `per_file_evidence_missing`, the evidence those single-file runs found unknown as well.
+
+The `watched` evidence is Hoglint's format 2 `watched` answer as it writes it, read with pick's reader (`WatchedAnswerReader`) in its lane reading: a missing head, `dirty` not false, or a head other than `--head` reads as unknown; an incomplete answer, or a group without a closure, isolates no unit but keeps the graph; an unreadable graph keeps the isolated units.
+
+Every other **lane fact** shares one envelope, and a missing file, another `format` or `kind`, `complete` not true, or a `head` or `base` stamp other than `--head` or `--base` reads as unknown:
 
 ```json
 {
@@ -366,7 +375,7 @@ A missing or unreadable file list, or a unit fact that is missing, writes no fil
 }
 ```
 
-`data` per kind: `units` `{"units": [...]}`; `names` `{"names": [...]}`; `crates` as above; `lane_map` `{"files": {path: [lanes]}, "packages": {name: [lanes]}}`; `linked` `{"dirs": {dir: [packages]}}`; `globs` `{"units": {unit: {"include": [...], "exclude": [...]}}}`; `languages` `{"files": {path: [languages]}}`; `files` `{"files": [...]}`; `reached` `{"lanes": [...]}`; `crates_affected` `{"crates": [...]}`; `graph` `{"imports": {unit: [units]} | null, "watched": {"isolated": [...], "files": {unit: [paths]}} | null}`.
+`data` per kind: `units` `{"units": [...]}`; `names` `{"names": [...]}`; `crates` as above; `lane_map` `{"files": {path: [lanes]}, "packages": {name: [lanes]}}`; `linked` `{"dirs": {dir: [packages]}}`; `globs` `{"units": {unit: {"include": [...], "exclude": [...]}}}`; `languages` `{"files": {path: [languages]}}`; `files` `{"files": [...]}`; `reached` `{"lanes": [...]}`; `crates_affected` `{"crates": [...]}`.
 
 ## Checking the policy
 
