@@ -626,10 +626,10 @@ def test_core_names_no_repo_and_no_stage() -> None:
 
 
 def watched_answer(graph: dict[str, Any]) -> dict[str, Any]:
-    """The format 2 answer that states what a format 1 graph states: each isolated unit claims the level and passes."""
+    """The format 2 answer that states what a format 1 graph states: each isolated unit passes a level no unit claims."""
     groups = {
         unit: {
-            "claimed": f"{unit}/product.yaml" if entry["isolated"] else None,
+            "claimed": None,
             "passes": entry["isolated"],
             "closure": entry["watched"],
         }
@@ -700,9 +700,10 @@ def test_watched_answer_that_cannot_describe_the_tree_reads_as_unknown(change: d
     assert all(entry["verdict"] == "run" for unit, entry in plan["targets"].items() if unit != "fast")
 
 
-def test_watched_answer_counts_a_passing_unit_without_a_claim_as_not_isolated(tmp_path: Path) -> None:
+def test_watched_answer_counts_a_claiming_unit_that_fails_as_not_isolated(tmp_path: Path) -> None:
     answer = watched_answer(DEFAULT_EVIDENCE["graph.json"])
-    answer["groups"]["gamma"]["claimed"] = None
+    answer["groups"]["gamma"]["claimed"] = "gamma/product.yaml"
+    answer["groups"]["gamma"]["passes"] = False
     case = {"stage": "review", "diff": ["M\tapps/gamma/internal.py"], "evidence": {"graph.json": answer}}
     plan, _ = CaseRun(case, tmp_path / "run").pick()
     assert {"kind": "dependent", "witness": ["apps/gamma/internal.py"]} in plan["targets"]["beta"]["obligations"]

@@ -417,7 +417,9 @@ class WatchedAnswerReader:
                 claimed = entry.data.get("claimed")
                 if claimed is not None and not isinstance(claimed, str):
                     raise MalformedEvidence(f"{self.file} group {group} claimed is not a path or null")
-                if claimed is not None and entry.flag("passes"):
+                # Isolation is passing the level. A level that no unit claims gives every group a null claimed,
+                # so the claim cannot be a condition.
+                if entry.flag("passes"):
                     isolated.add(group)
             imports = {
                 group: frozenset(imported) for group, imported in fields.string_lists("graph").items() if imported
