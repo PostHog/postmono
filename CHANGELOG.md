@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**Merge-queue lanes.** `postmono lanes` writes `lanes.json`, the merge-queue lanes a change claims, from a new
+`[lanes]` table in the policy file and a set of lane fact files. Two changes may run in parallel only when their
+lane sets do not overlap. A file no rule claims, and unknown evidence, claim every lane. The lanes read the
+graph from the same format 2 `watched` answer that `pick` reads. `postmono check` now reads `[lanes]` too, and
+`lanes` and `check` take `--model`. A policy without a `[lanes]` table is unaffected. See
+[Lanes](REFERENCE.md#lanes).
+
 ## 0.1.0
 
 **PostMono is a package of its own.** The planner core that lived in the PostHog monorepo under
