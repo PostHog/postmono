@@ -64,7 +64,7 @@ Without `--evidence-dir`, every evidence source reads as missing, so the plan wi
 **Exit codes.**
 
 - `0`: `pick` wrote the plan, or `check` found the policy valid.
-- `2`: no plan was written. The policy, the facts or the diff could not be read, the facts name another head than `--head`, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything.
+- `2`: no plan was written. The policy, the facts or the diff could not be read, the facts name another head than `--head`, the facts carry no `head` under `--require-stamps`, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything.
 
 A diff line must have the status `A`, `M`, `D` or `T` and one path, relative and with no empty, `.` or `..` segment.
 So a rename line from a diff without `--no-renames` is refused, with exit 2.
@@ -302,7 +302,13 @@ A missing or malformed links file, one without a `links` list or with a path spe
 The job that resolves the stage writes it:
 
 ```json
-{ "stage": "ready", "full_pass": false, "skips": { "some_unit": "quarantined" }, "stage_source": "pull_request" }
+{
+  "stage": "ready",
+  "full_pass": false,
+  "skips": { "some_unit": "quarantined" },
+  "stage_source": "pull_request",
+  "head": "<full sha>"
+}
 ```
 
 `skips` maps a unit to the reason an operator skips it.
