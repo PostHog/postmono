@@ -277,6 +277,7 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
     ),
     ("detached-unit-keeps-own-lane", ["apps/epsilon/server/a.py"], [], {}, {"back:epsilon"}),
     ("unmapped-unit-claims-all-backend", ["apps/zeta/server/a.py"], [], {}, BACK_ALL),
+    ("unmapped-unit-contract-claims-all-backend", ["apps/zeta/build.json"], [], {}, BACK_ALL | {"front:zeta"}),
     ("deleted-backend-file-claims-all-backend", ["apps/alpha/server/a.py"], ["apps/alpha/server/a.py"], {}, BACK_ALL),
     ("unknown-graph-claims-all-backend", ["apps/alpha/server/a.py"], [], {"graph.json": None}, BACK_ALL),
     (

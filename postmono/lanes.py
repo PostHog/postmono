@@ -400,7 +400,8 @@ class LaneEngine:
         if self._detached(unit):
             run.targets.add(lane)
             return Outcome.DONE
-        if relative in units.contract or (graph.imports is not None and unit in graph.imports):
+        # A unit the graph leaves out has unknown importers, even for a change to its contract.
+        if graph.imports is not None and unit in graph.imports:
             run.targets.add(lane)
             run.seeds.add(unit)
             return Outcome.DONE
