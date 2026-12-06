@@ -404,6 +404,26 @@ So does a `subset` entry that is no repo path, such as an empty name, since it w
 A trusted answer whose `units` names a unit with no directory reads as `failed`, since it may have meant a unit it left out.
 A suite counts only the files under its own variants, so a selector that several suites share can leave one of them with an empty selection.
 
+## Rules kept from a replaced planner
+
+Several rules above match the planner that a policy replaced, so that a replay against that planner can prove the policy runs at least what it ran.
+Parity alone is no reason to keep a rule once that planner is gone.
+Each rule below has the reason it holds on its own, or the condition under which it has to be decided again.
+A rule that widens is safe by the trust rule and only costs runs. A rule that narrows rests on the reason in the table.
+
+| Rule                                                                                                                | Effect  | Reason it holds without parity                                                                                                   | Decide again when                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| A link outside an isolated unit's `watched` list makes the unit `changed` and nothing more                           | narrows | The graph says code outside an isolated unit reads only its `watched` files, so no other unit reads the link                      | The graph producer stops listing links it follows in `watched`                                         |
+| Beside a `[shared]` change, test files cascade as `test_cascade` without the whole-diff check                         | narrows | Weak. Another unit's code does not import test files, and a selector that sees cascades follows the tests that do                  | The replaced planner is retired: apply the whole-diff check with or without a `[shared]` change        |
+| An empty selection counts as complete when every changed file is `empty_ok`, a unit file or `empty_ok_beside`         | narrows | The selector follows imports out of each `empty_ok` file, so an empty answer means no test imports one                            | A selector stops following imports for those paths                                                    |
+| A `[shared]` change walks the importers of every changed unit file, and of no unit when it reached none              | widens  | Safe; costs runs                                                                                                                 | The policy wants to narrow the walk to declared inputs, as a decision of its own                       |
+| A start-only file stops an empty selection from counting as complete                                                 | widens  | Safe; costs runs                                                                                                                 | Same                                                                                                  |
+| A deleted unit file, or a changed `watched` test file, counts as a contract change of an isolated unit              | widens  | The graph describes the head tree, so it cannot clear a deleted file, and a `watched` test file is read from outside the unit     | Never: holds on its own                                                                               |
+| A missing or failed selection keeps every cascade `uncertain`, after a full pass too                                 | widens  | An answer that is not there narrows nothing                                                                                      | Never                                                                                                 |
+| A unit cascade whose trusted subset is empty for `subset_needs` becomes `uncertain`                                  | widens  | An empty subset can come from a selector that read no changed file, so it says nothing about the cascade                          | Never                                                                                                 |
+| A `[shared]` change without a usable graph makes every unit `uncertain`                                              | widens  | Only the graph says which units the change reaches                                                                               | Never                                                                                                 |
+| `[units] data` does not stop the cascade of a link's path                                                            | widens  | A link's target can be read as code from where the link sits                                                                     | Never                                                                                                 |
+
 ## Writing an adapter
 
 The core owns the planning rules. Everything that knows a particular repo lives in that repo:
