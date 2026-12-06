@@ -405,7 +405,7 @@ class LaneEngine:
         return Outcome.DONE
 
     def _unit(self, file: str, run: LaneRun) -> str:
-        """A unit file claims its own lanes. A backend change also seeds the cascade to the unit's direct importers,
+        """A unit file claims its own lanes. A backend change also seeds the cascade to the units that import the unit,
         unless the unit is isolated and the file is outside its contract."""
         units = self.model.units
         segments = file.split("/")
@@ -425,16 +425,25 @@ class LaneEngine:
         return Outcome.DONE
 
     def _cascade(self, run: LaneRun) -> str:
-        """Names the direct importers of every seed. Only a direct importer can reference the changed symbols."""
+        """Names every unit that imports a seed, directly or through other units.
+
+        A changed unit can change what an importer does without the importer naming any changed symbol, and that
+        change reaches the importer's own importers in turn. Two changes whose claims miss such a chain are tested
+        apart and merged together untested, so the claim covers the whole chain.
+        """
         if not run.seeds:
             return Outcome.DONE
         imports = self.facts.graph(self.model.units.graph).imports
         if imports is None:
             return self._claim_all_backend("", run)
         lane = self.model.units.backend_lane
-        for unit, imported in imports.items():
-            if unit not in run.seeds and set(imported) & run.seeds:
-                run.targets.add(lane.replace(UNIT_TEMPLATE, unit))
+        reached = set(run.seeds)
+        frontier = set(run.seeds)
+        while frontier:
+            frontier = {unit for unit, imported in imports.items() if unit not in reached and set(imported) & frontier}
+            reached |= frontier
+        for unit in reached - run.seeds:
+            run.targets.add(lane.replace(UNIT_TEMPLATE, unit))
         return Outcome.DONE
 
     # --- The run ---

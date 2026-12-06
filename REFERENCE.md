@@ -347,7 +347,8 @@ A file no rule claims, a lane a rule cannot name in full, and unknown evidence a
 - **Lane refs.** A target, a family member (`"svc:api"`, which must exist), a family wildcard (`"svc:*"`), a path segment (`"svc:{1}"`, not checked against the inventory) or a domain (`"domain:back"`).
 - **`[lanes.domains]`.** Named lane sets. Kinds: `lanes` (with `exclude`), `widen`, `universe`, `crate-closure`, `trees`, `languages` (one domain per rule file, from the languages it declares) and `narrow` (drops each `narrowable` lane the evidence did not reach).
 - **`[lanes.crates]`.** Claimed crates are seeds. The `affected` fact names what they reach; a missing answer, or one that omits a seed, claims every crate.
-- **`[lanes.units]`.** A unit file is backend, frontend or neither. A backend change claims the unit's own lane and cascades one hop to its direct importers from the graph fact, unless the unit is isolated and the file is outside its watched set and contract declarations.
+- **`[lanes.units]`.** A unit file is backend, frontend or neither. A backend change claims the unit's own lane and the lanes of every unit that imports it, directly or through other units, from the graph fact, unless the unit is isolated and the file is outside its watched set and contract declarations.
+  The whole chain counts because a change can alter what an importer does without the importer naming a changed symbol, and that reaches the importer's own importers. Lanes serve only the merge queue, so the wider claim costs queue parallelism and runs no test on the pull request.
 
 When the change widens, `lanes.json` claims the universe. When the universe cannot be enumerated (an inventory fact is unknown), `status` is `unknown` and `targets` is null, which is a different statement from "every lane".
 A missing or unreadable file list, a policy without a valid `[lanes]` table, or a unit fact that is missing, writes no file and exits 2.
