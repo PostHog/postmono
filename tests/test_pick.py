@@ -48,6 +48,18 @@ DEFAULT_EVIDENCE: dict[str, Any] = {
 }
 
 
+def edited_policy(config: Path, edits: list[list[str]], workdir: Path) -> Path:
+    """A copy of the policy with each `[old, new]` edit applied once. A case that needs a policy key the model policy
+    lacks edits a copy, since any change to the model policy itself moves the config digest of every reviewed plan."""
+    text = config.read_text()
+    for old, new in edits:
+        assert old in text, f"policy edit finds no {old!r}"
+        text = text.replace(old, new, 1)
+    edited = workdir / "postmono.toml"
+    edited.write_text(text)
+    return edited
+
+
 class CaseRun:
     def __init__(
         self,
@@ -58,9 +70,9 @@ class CaseRun:
     ) -> None:
         self.case = case
         self.workdir = workdir
-        self.config = config
         self.model_path = model_path
         workdir.mkdir(parents=True, exist_ok=True)
+        self.config = edited_policy(config, case["policy_edits"], workdir) if "policy_edits" in case else config
         evidence = {**DEFAULT_EVIDENCE, **self.case.get("evidence", {})}
         for name, content in evidence.items():
             if content is not None:
@@ -852,9 +864,10 @@ def test_glob_set_matches(globs: GlobSet, path: str, expected: bool) -> None:
 
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_model_plans_like_the_policy_it_was_built_from(name: str, tmp_path: Path) -> None:
+    policy_run = CaseRun(CASES[name], tmp_path / "policy")
     model = tmp_path / "model.json"
-    model.write_text(json.dumps(tomllib.loads((MODEL_REPO / "postmono.toml").read_text())))
-    from_policy, _ = CaseRun(CASES[name], tmp_path / "policy").pick()
+    model.write_text(json.dumps(tomllib.loads(policy_run.config.read_text())))
+    from_policy, _ = policy_run.pick()
     from_model, _ = CaseRun(CASES[name], tmp_path / "model", model_path=model).pick()
 
     for plan in (from_policy, from_model):
