@@ -101,6 +101,14 @@ class Diagnostics:
             records.append(record)
         return records
 
+    def by_path(self) -> dict[str, set[str]]:
+        """The targets each path widened, from the records whose source is a changed path."""
+        widened_by_path: dict[str, set[str]] = {}
+        for (code, source, _, _), targets in self.widened.items():
+            if code in Cause.FROM_A_PATH:
+                widened_by_path.setdefault(source, set()).update(targets)
+        return widened_by_path
+
 
 class ObligationBuilder:
     """Builds the full plan's obligations from the diff, the policy and the evidence."""
@@ -538,6 +546,8 @@ class FileReport:
         self.builder = builder
         self.config = builder.config
         self.started = started
+        # Indexed once: scanning every record for every file is quadratic on a large diff.
+        self.widened_by_path = builder.diagnostics.by_path()
 
     def admitted_by(self, file: str) -> str | None:
         """The `[admit]` key that let the changed file in, or how the plan placed it without one, or None."""
@@ -556,10 +566,7 @@ class FileReport:
             return set()
         builder = self.builder
         targets = builder.obligations.witnessed_by({file, *builder.links_of.get(file, ())})
-        for (code, source, _, _), widened in builder.diagnostics.widened.items():
-            if code in Cause.FROM_A_PATH and source == file:
-                targets |= widened
-        return targets
+        return targets | self.widened_by_path.get(file, set())
 
     def ignored(self) -> list[str]:
         """The changed files that play no part: not let in, not placed, and behind no target's obligation."""
