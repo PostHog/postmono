@@ -13,8 +13,7 @@
 
 **Stage rows can carry an `id`.** A `[[stages.defer]]` or `[[stages.after_full_pass]]` row with `id = "name"` is `<stage>.name` in the plan and in `--explain`. Rows without one keep `<stage>.defer[<n>]` and `<stage>.after_full_pass[<n>]`. An `id` must be lowercase letters, digits, `-` or `_`, starting with a letter, and unique in its stage.
 
-- `postmono check --root` warns about each policy glob that matches no tracked file, such as a path a rename
-  left behind. It still exits 0.
+**`check --root` warns about stale globs.** It lists each policy glob that matches no tracked file, such as a path a rename left behind, on standard error. It still exits 0.
 
 ## 0.1.0
 
