@@ -119,25 +119,16 @@ class ObligationBuilder:
         """Places each changed `[admit] joins` or `joins_always` file like an admitted one, once another file started
         the plan.
 
-        With a `[shared]` change, the planner this policy replaced reaches units through their declared inputs, the
-        selector and the import graph, and runs the unit of a changed file under the paths `[admit] joins_with_shared`
-        names, with no cascade. So such a joining file makes its owner `changed`, and any other `joins` file counts for
-        nothing. A `joins_always` file is a declared input of that planner, so it is placed with a `[shared]` change too.
+        A `[shared]` change in the diff does not stop the placement. If it did, a diff that adds a `[shared]` file to
+        a joining file would run less than the same diff without it.
         """
         if not self.started:
             return
         for file in self.changes.files:
             if file in self.admitted:
                 continue
-            always = self.config.joins_always.match(file)
-            if not (always or self.config.joins.match(file)):
-                continue
-            if always or not shared_files:
+            if self.config.joins.match(file) or self.config.joins_always.match(file):
                 self._place(file, unit_files, shared_files, data_applies=True)
-                continue
-            owner = self.inventory.owner_of(file)
-            if owner is not None and self.config.joins_with_shared.match(file):
-                self.obligations.add(owner, "changed", [file])
 
     def _links(self, unit_files: dict[str, list[str]], shared_files: list[str]) -> None:
         """Places each changed path that a tracked link runs through as a change at the link's own path.
@@ -275,11 +266,10 @@ class ObligationBuilder:
 
         The graph describes the head tree, where a deleted module has no importer edges left. A unit that imported
         only that module looks unaffected, yet its tests are the ones that fail on the missing import. This holds for
-        a deleted file that `[admit]` leaves out or that counts for nothing beside a `[shared]` change, because
-        admitted code can import it. So every deleted file under a unit directory counts, placed or not, the
-        directory of a deleted unit included. A plan that walks no importers asks nothing of them, so a deletion
-        widens nothing there. Only the unit importers are unknown, so the suites keep the obligations the change
-        gives them.
+        a deleted file that `[admit]` leaves out, because admitted code can import it. So every deleted file under a
+        unit directory counts, placed or not, the directory of a deleted unit included. A plan that walks no importers
+        asks nothing of them, so a deletion widens nothing there. Only the unit importers are unknown, so the suites
+        keep the obligations the change gives them.
         """
         graph = self.evidence.graph
         if not (self.importers_walked and graph.usable()):
