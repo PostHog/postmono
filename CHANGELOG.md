@@ -20,6 +20,10 @@ and exits 2 when `--root` has not checked out `--head`.
 is no target, and an owner lane outside the partition lanes. A change that claims every lane would not overlap
 such a lane, so the two could merge together untested.
 
+**`lanes --files` reads paths as written.** A path is no longer trimmed, git's quoting is decoded, and a path
+that is no relative repo path (`./a`, `web/../ci/x`, `/a`) or holds a control character exits 2, as a `pick`
+diff file does.
+
 ## 0.1.0
 
 **PostMono is a package of its own.** The planner core that lived in the PostHog monorepo under
