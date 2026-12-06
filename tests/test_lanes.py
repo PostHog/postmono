@@ -250,6 +250,13 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
         {},
         {"back:delta", "back:alpha", "back:beta"},
     ),
+    (
+        "importer-outside-the-units-claims-all-backend",
+        ["apps/delta/server/a.py"],
+        [],
+        {"graph.json": watched_answer({"alpha": ["delta"], "omega": ["delta"], "delta": []}, {})},
+        BACK_ALL,
+    ),
     ("unit-other-file-claims-both", ["apps/alpha/data.bin"], [], {}, {"front:alpha", "back:alpha", "back:beta"}),
     ("isolated-internal-file-keeps-own-lane", ["apps/gamma/server/internal.py"], [], {}, {"back:gamma", "extra"}),
     ("isolated-watched-file-cascades", ["apps/gamma/server/api.py"], [], {}, {"back:gamma", "back:beta", "extra"}),

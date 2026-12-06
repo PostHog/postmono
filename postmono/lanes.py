@@ -464,6 +464,9 @@ class LaneEngine:
         while frontier:
             frontier = {unit for unit, imported in imports.items() if unit not in reached and set(imported) & frontier}
             reached |= frontier
+        # A graph that names a unit the inventory lacks disagrees with it, so it is read as no graph.
+        if not reached <= self.unit_ids:
+            return self._claim_all_backend("", run)
         for unit in reached - run.seeds:
             run.targets.add(lane.replace(UNIT_TEMPLATE, unit))
         return Outcome.DONE
