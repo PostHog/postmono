@@ -64,7 +64,7 @@ Without `--evidence-dir`, every evidence source reads as missing, so the plan wi
 **Exit codes.**
 
 - `0`: `pick` wrote the plan, or `check` found the policy valid.
-- `2`: no plan was written. The policy, the facts or the diff could not be read, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything.
+- `2`: no plan was written. The policy, the facts or the diff could not be read, the facts name another head than `--head`, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything.
 
 A diff line must have the status `A`, `M`, `D` or `T` and one path, relative and with no empty, `.` or `..` segment.
 So a rename line from a diff without `--no-renames` is refused, with exit 2.
@@ -307,6 +307,11 @@ The job that resolves the stage writes it:
 
 `skips` maps a unit to the reason an operator skips it.
 `stage_source` says what decided the stage, and the plan repeats it.
+`head` is the optional full SHA the job resolved the stage for.
+With `--base` and `--head`, facts with a `head` other than `--head` write no plan, so the stage and the skips never reach another commit.
+With `--require-stamps`, facts without a `head` write no plan either.
+A diff file names no revision, so with `--diff-file` the `head` is not compared.
+`full_pass` is not bound to the head: it may describe earlier heads of the same change.
 In a local run, `--stage <name>` stands in for the file, with `full_pass` false and no skips.
 
 ## plan.json
@@ -317,7 +322,7 @@ The plan lists every unit and suite with a verdict: `run`, `deferred` (with `lat
 - A suite entry has `full` and, per variant, `{"run": "full"}`, `{"run": "subset", "files": [...], "rest_later": [...]}` or `{"run": "deferred", "later": [...]}`.
 - `admission` says whether anything `started` the plan, and lists under `uncertain` the admitted files that no rule claims.
 - `reached` lists the units with a `changed`, `input`, `dependent` or `transitive_dependent` obligation.
-- `inputs` holds the digests of the policy and the facts.
+- `inputs` holds the digests of the policy and the facts, and `facts_head` when the facts carry a `head`.
 - `testless` repeats `[units] testless`, less names with no unit directory: units whose directory holds no test module, which a runner gives no job whatever their verdict.
 - The `evidence` summary has one entry per evidence source, with the reason the source was not used, if any. It also has `sha256`, the hex digest of the file's bytes, for every file `pick` read, so a recorded artifact can be checked against what the plan used.
 

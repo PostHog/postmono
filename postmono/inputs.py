@@ -140,6 +140,7 @@ class Facts:
     skips: dict[str, str]
     stage_source: str
     digest: str
+    head: str | None = None
 
 
 class FactsReader:
@@ -161,19 +162,37 @@ class FactsReader:
         stage = data.get("stage")
         full_pass = data.get("full_pass", False)
         skips = data.get("skips", {})
+        head = data.get("head")
         if not isinstance(stage, str):
             raise InputError("facts name no stage")
         if not isinstance(full_pass, bool):
             raise InputError("facts full_pass must be true or false")
         if not isinstance(skips, dict) or not all(isinstance(value, str) for value in skips.values()):
             raise InputError("facts skips must map a target to its reason")
+        if head is not None and not isinstance(head, str):
+            raise InputError("facts head must be a commit SHA")
         return Facts(
             stage=stage,
             full_pass=full_pass,
             skips=dict(skips),
             stage_source=str(data.get("stage_source", "")),
             digest="sha256:" + hashlib.sha256(raw).hexdigest(),
+            head=head,
         )
+
+    def check_head(self, facts: Facts, revisions: Revisions, require_stamps: bool) -> None:
+        """Refuses facts written for another head. The stage and the skips were resolved for one commit, so a plan for
+        another commit must not take them. `full_pass` may still describe earlier heads of the same change.
+
+        A diff file names no revision, so it is not compared. The caller skips `--stage` facts, which carry no head."""
+        if revisions.head is None:
+            return
+        if facts.head is None:
+            if require_stamps:
+                raise InputError("facts have no head stamp")
+            return
+        if facts.head != revisions.head:
+            raise InputError(f"facts describe head {facts.head}, not {revisions.head}")
 
 
 @dataclass(frozen=True)

@@ -132,7 +132,11 @@ class Cli:
             revisions = Revisions(base=base, head=head)
         else:
             changes = ChangeReader().from_file(args.diff_file)
-        facts = FactsReader().from_file(args.facts) if args.facts else FactsReader().for_stage(args.stage)
+        if args.facts:
+            facts = FactsReader().from_file(args.facts)
+            FactsReader().check_head(facts, revisions, args.require_stamps)
+        else:
+            facts = FactsReader().for_stage(args.stage)
         reader = EvidenceReader(args.evidence_dir, root, revisions, args.require_stamps)
         evidence = reader.read(config, changes)
         plan = Planner(config, Inventory.scan(root, config), changes, evidence, facts).plan()

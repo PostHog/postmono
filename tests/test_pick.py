@@ -610,6 +610,58 @@ def test_require_stamps_with_another_commit_checked_out_writes_no_plan(tmp_path:
     assert not out.exists()
 
 
+def facts_run(tmp_path: Path, facts_head: str | None, require: bool, diff_file: bool = False) -> tuple[int, Path]:
+    root = committed_repo(tmp_path)
+    head = git(root, "rev-parse", "HEAD")
+    write_evidence(tmp_path / "evidence", {"base": git(root, "rev-parse", "HEAD~1"), "head": head})
+    facts = {"stage": "review", "full_pass": False, "skips": {}}
+    if facts_head is not None:
+        facts["head"] = head if facts_head == "HEAD" else facts_head
+    facts_file = tmp_path / "facts.json"
+    facts_file.write_text(json.dumps(facts))
+    out = tmp_path / "plan.json"
+    argv = ["pick", "--root", str(root), "--evidence-dir", str(tmp_path / "evidence")]
+    if diff_file:
+        (tmp_path / "diff.txt").write_text("M\tapps/alpha/api.py\n")
+        argv += ["--diff-file", str(tmp_path / "diff.txt")]
+    else:
+        argv += ["--base", "HEAD~1", "--head", "HEAD"]
+    argv += ["--facts", str(facts_file), "--out", str(out)]
+    return Cli().run([*argv, "--require-stamps"] if require else argv), out
+
+
+@pytest.mark.parametrize("require", [False, True])
+def test_facts_head_of_another_commit_writes_no_plan(require: bool, tmp_path: Path) -> None:
+    code, out = facts_run(tmp_path, "1" * 40, require)
+    assert code == EXIT_NO_PLAN
+    assert not out.exists()
+
+
+def test_facts_head_that_is_not_a_string_writes_no_plan(tmp_path: Path) -> None:
+    facts_file = tmp_path / "facts.json"
+    facts_file.write_text(json.dumps({"stage": "review", "head": 7}))
+    (tmp_path / "diff.txt").write_text("M\tapps/alpha/api.py\n")
+    argv = ["pick", "--root", str(MODEL_REPO), "--diff-file", str(tmp_path / "diff.txt")]
+    assert Cli().run([*argv, "--facts", str(facts_file), "--out", str(tmp_path / "plan.json")]) == EXIT_NO_PLAN
+
+
+def test_facts_without_a_head_write_no_plan_only_under_require_stamps(tmp_path: Path) -> None:
+    assert facts_run(tmp_path / "strict", None, True)[0] == EXIT_NO_PLAN
+    code, out = facts_run(tmp_path / "loose", None, False)
+    assert code == 0
+    assert "facts_head" not in json.loads(out.read_text())["inputs"]
+
+
+def test_facts_head_of_this_commit_is_recorded_in_the_plan(tmp_path: Path) -> None:
+    code, out = facts_run(tmp_path, "HEAD", True)
+    assert code == 0
+    assert json.loads(out.read_text())["inputs"]["facts_head"] == git(tmp_path / "repo", "rev-parse", "HEAD")
+
+
+def test_a_diff_file_names_no_revision_so_facts_head_is_not_compared(tmp_path: Path) -> None:
+    assert facts_run(tmp_path, "1" * 40, False, diff_file=True)[0] == 0
+
+
 def test_check_with_root_refuses_an_inputs_unit_with_no_directory(tmp_path: Path) -> None:
     text = (MODEL_REPO / "postmono.toml").read_text()
     config = tmp_path / "postmono.toml"
