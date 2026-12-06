@@ -544,6 +544,11 @@ def test_model_checks_shared_domains_once(tmp_path: Path) -> None:
         ('"!apps/**/guides/**"', '"!../apps/**/guides/**"', "no relative path inside the repo"),
         ('root = "apps"', 'root = "/apps"', "no relative path inside the repo"),
         ('"mirror/" = "ci/"', '"mirror/" = "../ci/"', "no directory prefix inside the repo"),
+        ('backend_lane = "back:{unit}"', 'backend_lane = "bak:{unit}"', "backend_lane"),
+        ('frontend_lane = "front:{unit}"', 'frontend_lane = "front:{unit}:x"', "frontend_lane"),
+        ('backend_lane = "back:{unit}"', 'backend_lane = "svc:{unit}"', "backend_lane"),
+        ('lane = "q:b" }', 'lane = "q:c" }', "outside the partition"),
+        ('lanes = ["q:a", "q:b"]\nroot', 'lanes = ["q:a", "q:z"]\nroot', "no target"),
     ],
     ids=[
         "undefined-domain",
@@ -554,6 +559,11 @@ def test_model_checks_shared_domains_once(tmp_path: Path) -> None:
         "glob-outside-repo",
         "root-outside-repo",
         "alias-outside-repo",
+        "backend-lane-outside-the-unit-families",
+        "frontend-lane-with-text-after-the-unit",
+        "backend-lane-in-a-family-of-other-members",
+        "owner-lane-outside-the-partition",
+        "partition-lane-that-is-no-target",
     ],
 )
 def test_model_refuses_names_it_cannot_resolve(tmp_path: Path, old: str, new: str, message: str) -> None:

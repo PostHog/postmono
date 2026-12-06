@@ -15,6 +15,11 @@ owned file without its owner lane reads as unknown, so every partition file clai
 without a base stamp, as unknown, as `pick --require-stamps` does. It needs `--head` and `--base`, resolves both,
 and exits 2 when `--root` has not checked out `--head`.
 
+**A lane the universe leaves out is refused.** `postmono check` and `postmono lanes` refuse a `backend_lane` or
+`frontend_lane` that is not a family prefix over the units followed by `{unit}`, a `[lanes.partition]` lane that
+is no target, and an owner lane outside the partition lanes. A change that claims every lane would not overlap
+such a lane, so the two could merge together untested.
+
 ## 0.1.0
 
 **PostMono is a package of its own.** The planner core that lived in the PostHog monorepo under

@@ -491,6 +491,9 @@ class LaneModelChecker:
         self._check_refs((units.all_backend,), "[lanes.units] all_backend")
         for lanes in units.extra_backend.values():
             self._check_refs(lanes, "[lanes.units] extra_backend")
+        self._check_unit_lane(units.backend_lane, "[lanes.units] backend_lane")
+        self._check_unit_lane(units.frontend_lane, "[lanes.units] frontend_lane")
+        self._check_partition()
         self._check_domain_cycles()
 
     def _check_evidence(self) -> None:
@@ -547,6 +550,26 @@ class LaneModelChecker:
             if model.family_of(ref) is not None:
                 continue
             raise ConfigError(f"{where} names undefined target {ref!r}")
+
+    def _check_unit_lane(self, lane: str, where: str) -> None:
+        """A unit's lane must be a member of a family over the units. Any other lane is one the universe leaves out,
+        so a change that claims every lane would not overlap it."""
+        family = lane.removesuffix(UNIT_TEMPLATE)
+        if family == lane or UNIT_TEMPLATE in family or self.model.families.get(family) != self.model.units_evidence:
+            raise ConfigError(
+                f"{where} {lane!r} is not a family prefix followed by {UNIT_TEMPLATE}, for a family that reads "
+                f"{self.model.units_evidence!r}"
+            )
+
+    def _check_partition(self) -> None:
+        """The partition claims its lanes and owner lanes as written, so each must be a target the universe holds."""
+        partition = self.model.partition
+        for lane in partition.lanes:
+            if lane not in self.model.targets:
+                raise ConfigError(f"[lanes.partition] lanes names {lane!r}, which is no target")
+        for owner in partition.owners:
+            if owner.lane is not None and owner.lane not in partition.lanes:
+                raise ConfigError(f"[lanes.partition] owner lane {owner.lane!r} is outside the partition lanes")
 
     def _check_domain_cycles(self) -> None:
         # A domain checked once has no cycle below it. Walking it again for each domain that names it takes
