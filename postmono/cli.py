@@ -77,9 +77,9 @@ class LanesReport:
 
     def build(self, files: list[str], deleted: frozenset[str], per_file: bool) -> dict[str, Any]:
         answer = self.engine.answer(files, deleted)
-        # The evidence the change itself consulted, before the per-file runs consult more.
-        read, missing = sorted(self.facts.read), sorted(self.facts.missing)
         universe = self.engine.universe()
+        # The evidence the change and its universe consulted, before the per-file runs consult more.
+        read, missing = sorted(self.facts.read), sorted(self.facts.missing)
         # A widened answer claims the universe. Without a universe it is unknown, which is not the same claim.
         targets = list(answer.targets) if answer.targets is not None else universe
         report: dict[str, Any] = {

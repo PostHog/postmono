@@ -340,6 +340,15 @@ def test_lanes_json_names_unknown_and_the_evidence_it_missed(tmp_path: Path) -> 
     assert report["evidence_missing"] == ["crates", "graph"]
 
 
+def test_lanes_json_names_the_evidence_the_universe_missed(tmp_path: Path) -> None:
+    # The tripwire widens without reading a fact, so only the universe finds the crate inventory missing.
+    code, out = run_lanes(tmp_path, ["ci/policy.toml"], {"crates.json": None})
+    assert code == 0
+    report = json.loads(out.read_text())
+    assert report["status"] == "unknown"
+    assert report["evidence_missing"] == ["crates"]
+
+
 def test_lanes_json_writes_per_file_claims_and_reads_deletions_from_the_tree(tmp_path: Path) -> None:
     (tmp_path / "queue" / "src" / "a").mkdir(parents=True)
     (tmp_path / "queue" / "src" / "a" / "shared.ts").write_text("")

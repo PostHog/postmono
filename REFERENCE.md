@@ -357,7 +357,7 @@ With `--require-stamps`, a missing `--base` or `--head`, a revision `git rev-par
 
 `lanes.json` also carries:
 
-- `evidence_read` and `evidence_missing`: the evidence the change's answer consulted, and the part of it that was unknown. A caller that can produce a missing fact runs the producer and `lanes` again.
+- `evidence_read` and `evidence_missing`: the evidence the change's answer and the universe consulted, and the part of it that was unknown. A caller that can produce a missing fact runs the producer and `lanes` again.
 - `tripwires`: each file a tripwire claims, with the refs it claims. A `languages` domain shows as the ref the file maps to, or `widen`.
 - With `--per-file`, `files`: each file's claim alone (the universe when it widens, `unknown` without one), and `per_file_evidence_missing`, the evidence those single-file runs found unknown as well.
 
