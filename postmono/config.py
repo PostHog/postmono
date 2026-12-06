@@ -404,17 +404,19 @@ class ConfigReader:
             self._row(name, self._row_id(name, "after_full_pass", index, row), row, FULL_PASS_FACT)
             for index, row in enumerate(after_full_pass)
         ]
-        ids = [row.id for row in rows]
-        for row_id in sorted({row_id for row_id in ids if ids.count(row_id) > 1}):
-            raise ConfigError(f"stage {name!r} has more than one row with the id {row_id!r}")
+        seen: set[str] = set()
+        for row in rows:
+            if row.id in seen:
+                raise ConfigError(f"stage {name!r} has more than one row with the id {row.id!r}")
+            seen.add(row.id)
         return Stage(name=name, rows=tuple(rows), everything=self._flag(table, "everything", f"stage {name!r}"))
 
     def _row_id(self, stage: str, kind: str, index: int, table: dict[str, Any]) -> str:
         """The row's own `id` as `<stage>.<id>`, or the generated `<stage>.<kind>[<index>]` when it has none."""
-        if "id" not in table:
-            return f"{stage}.{kind}[{index}]"
-        row_name = table["id"]
         generated = f"{stage}.{kind}[{index}]"
+        if "id" not in table:
+            return generated
+        row_name = table["id"]
         # The shape rule also keeps a name from spelling a generated id such as `defer[0]`.
         if not isinstance(row_name, str) or not ROW_NAME.fullmatch(row_name):
             raise ConfigError(f"{generated} id must be lowercase letters, digits, `-` or `_`, starting with a letter")
