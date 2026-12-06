@@ -727,7 +727,9 @@ def test_check_with_root_warns_about_a_glob_that_matches_no_tracked_file(
 
     warnings = capsys.readouterr().err
     assert "[admit] joins names 'apps/*/vendr/**', which matches no tracked file" in warnings
+    assert "evidence 'schema' triggers names 'shared/schema.json', which matches no tracked file" in warnings
     assert "[admit] paths names 'apps/**'" not in warnings
+    assert "[run_all] paths names 'build.lock'" not in warnings
 
 
 def test_core_names_no_repo_and_no_stage() -> None:

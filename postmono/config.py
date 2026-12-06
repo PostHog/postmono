@@ -5,7 +5,7 @@ import hashlib
 import tomllib
 import itertools
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from postmono.globs import GlobOverlap, GlobSet, is_literal
@@ -506,6 +506,10 @@ class ConfigChecker:
 
     def _matches_any(self, pattern: str, files: list[str]) -> bool:
         """Matches only the files under the pattern's leading directories that hold no wildcard."""
+        if is_literal(pattern):
+            path = str(PurePosixPath(pattern))
+            index = bisect.bisect_left(files, path)
+            return index < len(files) and files[index] == path
         directories: list[str] = []
         for segment in pattern.split("/")[:-1]:
             if not is_literal(segment):
