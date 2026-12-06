@@ -346,9 +346,9 @@ The same inputs give the same bytes.
 - a glob that, less a leading `!`, is not a relative path spelled as git spells one: no leading `/`, and no empty, `.` or `..` segment. `[units] glob` takes no `!` pattern.
 
 With `--root`, it also refuses an `[[inputs]]` row that names a unit with no directory.
-It also warns, on standard error and with exit code 0, about each glob of `[admit]`, `[units]`, `[shared]`, `[run_all]`, `[[inputs]]`, the suites' `empty_ok` lists and the evidence triggers that matches no file git tracks under `--root`.
+It also warns, on standard error and with exit code 0, about each glob of `[admit]`, `[units] tests`, `models`, `data` and `tests_beside`, `[shared]`, `[run_all]`, `[[inputs]]`, the suites' `empty_ok` lists and the evidence triggers that matches no file git tracks under `--root`.
 Such a glob is often a path that a rename or a deletion left behind, and an admitting or claiming glob that drifted from its files stops seeing them.
-It is a warning, not a refusal, because a glob can name a path that does not exist yet. `[units] glob` is not checked: `pick` reads the unit directories from the tree.
+It is a warning, not a refusal, because a glob can name a path that does not exist yet.
 `pick` runs the same checks, apart from the `--root` one, so a policy that `check` refuses writes no plan.
 
 ## Edge cases

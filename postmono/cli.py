@@ -106,9 +106,9 @@ class Cli:
         return ConfigReader(args.config or (args.root or Path(".")) / "postmono.toml").read()
 
     def _glob_warnings(self, checker: ConfigChecker, root: Path) -> list[str]:
-        tracked = TrackedFiles().list(root)
+        tracked = TrackedFiles().under(root)
         if tracked is None:
-            return [f"{root} is no git checkout, so no glob was matched against its files"]
+            return [f"could not list the files git tracks under {root}, so no glob was matched against them"]
         return checker.unmatched_globs(tracked)
 
     def _check(self, args: argparse.Namespace) -> int:

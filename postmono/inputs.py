@@ -134,8 +134,8 @@ class RevisionReader:
 
 
 class TrackedFiles:
-    def list(self, root: Path) -> list[str] | None:
-        """The files git tracks under `root`, relative to it, or None when `root` is no git checkout."""
+    def under(self, root: Path) -> list[str] | None:
+        """The files git tracks under `root`, relative to it, or None when git cannot list them."""
         command = ["git", "ls-files", "-z"]
         try:
             output = subprocess.run(command, cwd=root, capture_output=True, check=True).stdout.decode("utf-8")
