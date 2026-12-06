@@ -1,3 +1,4 @@
+import re
 import json
 import hashlib
 import tomllib
@@ -28,6 +29,7 @@ ALL_OTHER_KINDS = "*"
 UNITS_GROUP = "units"
 EVIDENCE_KINDS = ("graph", "selector", "reach", "links")
 FULL_PASS_FACT = "full_pass"
+ROW_NAME = re.compile(r"[a-z][a-z0-9_-]*")
 MODEL_KEYS = ("builder",)
 TOP_LEVEL_KEYS = ("admit", "units", "suites", "shared", "run_all", "inputs", "evidence", "stages")
 ADMIT_KEYS = ("paths", "start_only", "runtime", "joins")
@@ -38,6 +40,7 @@ INPUT_KEYS = ("path", "units")
 EVIDENCE_KEYS = ("kind", "file", "triggers")
 STAGE_KEYS = ("name", "defer", "after_full_pass", "everything")
 ROW_KEYS = (
+    "id",
     "groups",
     "kinds",
     "later",
@@ -396,12 +399,26 @@ class ConfigReader:
         self._keys(table, STAGE_KEYS, f"stage {name!r}")
         defer = self._rows(table, "defer", f"stage {name!r} defer")
         after_full_pass = self._rows(table, "after_full_pass", f"stage {name!r} after_full_pass")
-        rows = [self._row(name, f"{name}.defer[{index}]", row, None) for index, row in enumerate(defer)]
+        rows = [self._row(name, self._row_id(name, "defer", index, row), row, None) for index, row in enumerate(defer)]
         rows += [
-            self._row(name, f"{name}.after_full_pass[{index}]", row, FULL_PASS_FACT)
+            self._row(name, self._row_id(name, "after_full_pass", index, row), row, FULL_PASS_FACT)
             for index, row in enumerate(after_full_pass)
         ]
+        ids = [row.id for row in rows]
+        for row_id in sorted({row_id for row_id in ids if ids.count(row_id) > 1}):
+            raise ConfigError(f"stage {name!r} has more than one row with the id {row_id!r}")
         return Stage(name=name, rows=tuple(rows), everything=self._flag(table, "everything", f"stage {name!r}"))
+
+    def _row_id(self, stage: str, kind: str, index: int, table: dict[str, Any]) -> str:
+        """The row's own `id` as `<stage>.<id>`, or the generated `<stage>.<kind>[<index>]` when it has none."""
+        if "id" not in table:
+            return f"{stage}.{kind}[{index}]"
+        row_name = table["id"]
+        generated = f"{stage}.{kind}[{index}]"
+        # The shape rule also keeps a name from spelling a generated id such as `defer[0]`.
+        if not isinstance(row_name, str) or not ROW_NAME.fullmatch(row_name):
+            raise ConfigError(f"{generated} id must be lowercase letters, digits, `-` or `_`, starting with a letter")
+        return f"{stage}.{row_name}"
 
     def _row(self, stage: str, row_id: str, table: dict[str, Any], fact: str | None) -> DeferRow:
         self._keys(table, ROW_KEYS, row_id)

@@ -11,6 +11,8 @@
 
 **Facts are bound to the head.** Facts with a `head` other than `--head` write no plan, and with `--require-stamps` facts without a `head` write none either. `full_pass` still may describe earlier heads. The plan records the facts' `head` as `inputs.facts_head`. `--stage` and `--diff-file` runs are not affected.
 
+**Stage rows can carry an `id`.** A `[[stages.defer]]` or `[[stages.after_full_pass]]` row with `id = "name"` is `<stage>.name` in the plan and in `--explain`. Rows without one keep `<stage>.defer[<n>]` and `<stage>.after_full_pass[<n>]`. An `id` must be lowercase letters, digits, `-` or `_`, starting with a letter, and unique in its stage.
+
 ## 0.1.0
 
 **PostMono is a package of its own.** The planner core that lived in the PostHog monorepo under

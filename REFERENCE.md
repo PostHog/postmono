@@ -150,7 +150,7 @@ The current stage's rows remove kinds per group (`units`, or a suite id) and sen
 - `defer` rows always apply. `after_full_pass` rows apply only when the facts say a full run passed.
 - `"*"` is every kind that no other row of the stage lists for that group.
 - `why` is free text that the plan and `--explain` show for the row.
-- The plan names a row `<stage>.defer[<n>]` or `<stage>.after_full_pass[<n>]`, counted from 0 in its list.
+- The plan names a row `<stage>.defer[<n>]` or `<stage>.after_full_pass[<n>]`, counted from 0 in its list. A row can carry an optional `id`, and the plan then names it `<stage>.<id>`, so adding or moving a row does not rename the others. An `id` is lowercase letters, digits, `-` and `_`, starting with a letter, so it cannot spell a generated id. An `id` is unique in its stage, across `defer` and `after_full_pass`.
 
 A row can carry conditions. It applies only when all of them hold:
 

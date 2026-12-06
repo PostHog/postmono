@@ -270,6 +270,26 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
         ('why = "the chooser\'s subset runs"', "why = 1", "why must be a string"),
         ('name = "nightly"\neverything = true', 'name = "nightly"\ndefer = ["units"]', "defer must be an array"),
         ('subset_from = "chooser"\n\n[suites', "subset_from = 1\n\n[suites", "subset_from must be"),
+        (
+            'groups = ["units"]\nkinds = ["*"]\nlater = "review"\n',
+            'id = "Bad Id"\ngroups = ["units"]\nkinds = ["*"]\nlater = "review"\n',
+            "id must be lowercase",
+        ),
+        (
+            'groups = ["units"]\nkinds = ["*"]\nlater = "review"\n',
+            'id = "defer[0]"\ngroups = ["units"]\nkinds = ["*"]\nlater = "review"\n',
+            "id must be lowercase",
+        ),
+        (
+            'groups = ["units"]\nkinds = ["*"]\nlater = "review"\n',
+            'id = 1\ngroups = ["units"]\nkinds = ["*"]\nlater = "review"\n',
+            "id must be lowercase",
+        ),
+        (
+            'groups = ["units", "core"]\nkinds = ["transitive_dependent", "outside_selector", "test_cascade", "unit_cascade", "model_cascade", "selector_full"]\nlater = "gate"\n\n[[stages.defer]]\ngroups = ["units"]\nkinds = ["*"]\n',
+            'id = "same"\ngroups = ["units", "core"]\nkinds = ["transitive_dependent", "outside_selector", "test_cascade", "unit_cascade", "model_cascade", "selector_full"]\nlater = "gate"\n\n[[stages.defer]]\nid = "same"\ngroups = ["units"]\nkinds = ["*"]\n',
+            "more than one row with the id 'local.same'",
+        ),
     ],
     ids=[
         "unknown-kind",
@@ -310,6 +330,10 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
         "why-not-a-string",
         "defer-not-an-array",
         "units-subset-from-not-a-string",
+        "row-id-not-a-plain-name",
+        "row-id-spells-a-generated-id",
+        "row-id-not-a-string",
+        "row-id-twice-in-a-stage",
     ],
 )
 def test_config_check_refuses_unsound_policy(old: str, new: str, message: str, tmp_path: Path) -> None:
@@ -319,6 +343,27 @@ def test_config_check_refuses_unsound_policy(old: str, new: str, message: str, t
     config.write_text(text.replace(old, new, 1))
     with pytest.raises(ConfigError, match=message):
         ConfigReader(config).read()
+
+
+def test_a_row_id_names_the_row_in_the_plan(tmp_path: Path) -> None:
+    text = (MODEL_REPO / "postmono.toml").read_text()
+    config = tmp_path / "postmono.toml"
+    config.write_text(
+        text.replace(
+            'groups = ["units", "core"]\nkinds = ["unit_cascade"]',
+            'id = "cascade-waits"\ngroups = ["units", "core"]\nkinds = ["unit_cascade"]',
+            1,
+        )
+    )
+    write_evidence(tmp_path, {})
+    (tmp_path / "diff.txt").write_text("M\tapps/alpha/api.py\n")
+    out = tmp_path / "plan.json"
+    argv = ["pick", "--root", str(MODEL_REPO), "--config", str(config), "--evidence-dir", str(tmp_path)]
+    argv += ["--diff-file", str(tmp_path / "diff.txt")]
+    assert Cli().run([*argv, "--stage", "review", "--out", str(out)]) == 0
+    decisions = json.loads(out.read_text())["decisions"]
+    assert "review.cascade-waits" in decisions
+    assert "review.defer[3]" not in decisions
 
 
 @pytest.mark.parametrize(
