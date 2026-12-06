@@ -9,6 +9,9 @@ graph from the same format 2 `watched` answer that `pick` reads. `postmono check
 `lanes` and `check` take `--model`. A policy without a `[lanes]` table is unaffected. See
 [Lanes](REFERENCE.md#lanes).
 
+**Bad lane evidence widens.** A `lane_map` with an empty lane set, a lane outside the partition, or an
+owned file without its owner lane reads as unknown, so every partition file claims every partition lane.
+
 ## 0.1.0
 
 **PostMono is a package of its own.** The planner core that lived in the PostHog monorepo under

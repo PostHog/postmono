@@ -280,12 +280,6 @@ class LaneEngine:
                     lanes |= self._package_lanes(name)
         return lanes
 
-    def _owner(self, file: str) -> str | None:
-        for owner in self.model.partition.owners:
-            if owner.paths.match(file):
-                return owner.lane
-        return None
-
     def _partition(self, file: str, deleted: frozenset[str]) -> set[str]:
         """A source file claims the lanes whose owned files import it. Everything the map cannot place claims all."""
         partition = self.model.partition
@@ -295,7 +289,7 @@ class LaneEngine:
             return every
         if file in deleted:
             return every
-        owner = self._owner(file)
+        owner = partition.owner(file)
         if owner is None:
             return every
         lanes = lane_map.files.get(file)

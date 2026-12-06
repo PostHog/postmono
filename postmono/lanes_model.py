@@ -132,6 +132,13 @@ class Partition:
     unmapped: GlobSet
     evidence: str
 
+    def owner(self, file: str) -> str | None:
+        """The lane of the first owner whose paths match, or None when no owner, or an owner without a lane, does."""
+        for owner in self.owners:
+            if owner.paths.match(file):
+                return owner.lane
+        return None
+
 
 @dataclass(frozen=True)
 class Crates:

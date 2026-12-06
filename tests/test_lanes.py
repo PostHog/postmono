@@ -78,6 +78,10 @@ DEFAULT_FACTS: dict[str, tuple[str, Any]] = {
 WITHOUT_GAMMA = {"units.json": ("units", {"units": [unit for unit in UNITS if unit != "gamma"]})}
 
 
+def queue_map(files: dict[str, list[str]], packages: dict[str, list[str]] | None = None) -> dict[str, Any]:
+    return {"queue-map.json": ("lane_map", {"files": files, "packages": packages or {"@m/shared": ["q:b"]}})}
+
+
 def write_facts(directory: Path, overrides: dict[str, Any]) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     for file, entry in {**DEFAULT_FACTS, **overrides}.items():
@@ -176,6 +180,34 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
     ("partition-deleted-file-claims-all", ["queue/src/a/x.ts"], ["queue/src/a/x.ts"], {}, QUEUE),
     ("partition-outside-root-claims-all", ["queue/tests/x.ts"], [], {}, QUEUE),
     ("partition-without-map-claims-all", ["queue/src/a/x.ts"], [], {"queue-map.json": None}, QUEUE),
+    (
+        "partition-map-with-an-empty-lane-set-is-unknown",
+        ["queue/src/a/x.ts", "queue/src/b/y.ts"],
+        [],
+        queue_map({"queue/src/a/x.ts": []}),
+        QUEUE,
+    ),
+    (
+        "partition-map-naming-a-stray-lane-is-unknown",
+        ["queue/src/a/x.ts"],
+        [],
+        queue_map({"queue/src/a/x.ts": ["q:z"]}),
+        QUEUE,
+    ),
+    (
+        "partition-map-without-the-owner-is-unknown",
+        ["queue/src/a/x.ts"],
+        [],
+        queue_map({"queue/src/a/x.ts": ["q:b"]}),
+        QUEUE,
+    ),
+    (
+        "partition-package-with-an-empty-lane-set-is-unknown",
+        ["shared/queue-lib/a.ts"],
+        [],
+        queue_map({}, {"@m/shared": []}),
+        BACK_ALL | QUEUE,
+    ),
     (
         "crate-takes-the-longest-directory",
         ["crates/core/sub/lib.rs"],

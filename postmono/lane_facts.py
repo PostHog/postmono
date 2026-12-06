@@ -162,7 +162,26 @@ class LaneFacts:
         return self._get(name, parse)
 
     def lane_map(self, name: str) -> LaneMap | None:
-        return self._get(name, lambda data: LaneMap(data.string_sets("files"), data.string_sets("packages")))
+        """The partition's map. A file the map leaves out claims only its owner, so the map must be right in full: an
+        empty lane set, a lane outside the partition, or an owned file without its owner's lane makes it unknown."""
+
+        def parse(data: FactData) -> LaneMap:
+            partition = self.model.partition
+            lane_map = LaneMap(data.string_sets("files"), data.string_sets("packages"))
+            for key, entries in (("files", lane_map.files), ("packages", lane_map.packages)):
+                for entry, lanes in entries.items():
+                    if not lanes:
+                        raise BadFact(f"{data.where} {key}.{entry} names no lane")
+                    strangers = sorted(lanes - set(partition.lanes))
+                    if strangers:
+                        raise BadFact(f"{data.where} {key}.{entry} names {', '.join(strangers)}, outside the partition")
+            for file, lanes in lane_map.files.items():
+                owner = partition.owner(file)
+                if owner is not None and owner not in lanes:
+                    raise BadFact(f"{data.where} files.{file} leaves out its owner lane {owner}")
+            return lane_map
+
+        return self._get(name, parse)
 
     def linked(self, name: str) -> dict[str, frozenset[str]] | None:
         return self._get(name, lambda data: data.string_sets("dirs"))

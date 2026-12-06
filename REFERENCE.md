@@ -377,6 +377,9 @@ Every other **lane fact** shares one envelope, and a missing file, another `form
 
 `data` per kind: `units` `{"units": [...]}`; `names` `{"names": [...]}`; `crates` as above; `lane_map` `{"files": {path: [lanes]}, "packages": {name: [lanes]}}`; `linked` `{"dirs": {dir: [packages]}}`; `globs` `{"units": {unit: {"include": [...], "exclude": [...]}}}`; `languages` `{"files": {path: [languages]}}`; `files` `{"files": [...]}`; `reached` `{"lanes": [...]}`; `crates_affected` `{"crates": [...]}`.
 
+A file that the `lane_map` leaves out claims only its owner lane, so the engine trusts the map to be right in full.
+The map reads as unknown, so every file the partition places and every file in a linked package claims every partition lane, when one of its lane sets is empty or names a lane outside `[lanes.partition] lanes`, or when a file whose owner names a lane leaves out that lane.
+
 ## Checking the policy
 
 `postmono check` refuses a policy that the planner could not honor:
