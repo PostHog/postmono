@@ -162,7 +162,7 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
     ("family-member-claims-while-it-exists", ["ci/gamma.yml"], [], {}, {"back:gamma", "front:gamma"}),
     ("missing-family-member-widens", ["ci/gamma.yml"], [], WITHOUT_GAMMA, UNIVERSE),
     ("segment-lane-takes-the-directory", ["svc/api/main.go"], [], {}, {"svc:api"}),
-    ("segment-lane-is-not-checked-against-the-inventory", ["svc/new/main.go"], [], {}, {"svc:new"}),
+    ("segment-lane-outside-the-inventory-widens", ["svc/new/main.go"], [], {}, UNIVERSE),
     ("unavailable-next-hands-to-next-rule", ["web/agent/a.js"], [], WITHOUT_GAMMA, FRONT_ALL - {"front:gamma"}),
     ("unavailable-next-claims-while-available", ["web/agent/a.js"], [], {}, {"back:gamma", "front:gamma"}),
     ("evidence-rule-claims-its-files", ["shared/registry.json"], [], {}, {"extra"}),

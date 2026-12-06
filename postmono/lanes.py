@@ -79,6 +79,18 @@ class LaneEngine:
             targets.update(family + member for member in members)
         return sorted(targets)
 
+    def _listed(self, lane: str) -> set[str] | None:
+        """A target, or a family member its inventory holds. Any other lane is one no other change can claim."""
+        if lane in self.model.targets:
+            return {lane}
+        if self.model.conditional(lane) is not None:
+            return {lane} if self._present(lane) else set()
+        family = self.model.family_of(lane)
+        members = None if family is None else self._members(family)
+        if family is None or members is None or lane[len(family) :] not in members:
+            return None
+        return {lane}
+
     def _resolve_all(self, refs: tuple[str, ...], file: str) -> set[str] | None:
         lanes: set[str] = set()
         for ref in refs:
@@ -97,23 +109,14 @@ class LaneEngine:
         if ref.endswith("*") and ref[:-1] in self.model.families:
             members = self._members(ref[:-1])
             return None if members is None else {ref[:-1] + member for member in members}
-        if ref in self.model.targets:
-            return {ref}
-        if self.model.conditional(ref) is not None:
-            return {ref} if self._present(ref) else set()
-        family = self.model.family_of(ref)
-        members = None if family is None else self._members(family)
-        # A family member the inventory does not hold names a lane no other change can claim.
-        if members is None or ref[len(family or "") :] not in members:
-            return None
-        return {ref}
+        return self._listed(ref)
 
     def _segment_lane(self, ref: str, file: str) -> set[str] | None:
         segments = file.split("/")
         indexes = [int(match.group(1)) for match in SEGMENT_TEMPLATE.finditer(ref)]
         if any(index >= len(segments) for index in indexes):
             return None
-        return {SEGMENT_TEMPLATE.sub(lambda match: segments[int(match.group(1))], ref)}
+        return self._listed(SEGMENT_TEMPLATE.sub(lambda match: segments[int(match.group(1))], ref))
 
     # --- Domains ---
 
