@@ -394,7 +394,7 @@ class LaneEngine:
             return False
         return not any(unit in imported for imported in imports.values())
 
-    def _backend_claim(self, unit: str, file: str, relative: str, is_backend: bool, run: LaneRun) -> str:
+    def _backend_claim(self, unit: str, file: str, relative: str, run: LaneRun) -> str:
         units = self.model.units
         lane = units.backend_lane.replace(UNIT_TEMPLATE, unit)
         for ref in units.extra_backend.get(unit, ()):
@@ -402,7 +402,7 @@ class LaneEngine:
             if resolved is None:
                 return Outcome.WIDEN
             run.targets |= resolved
-        if is_backend and file in run.deleted:
+        if file in run.deleted:
             # The graph is read from the head tree, so a deleted file's importers are unknown.
             return self._claim_all_backend(file, run)
         graph = self.facts.graph(units.graph)
@@ -445,7 +445,7 @@ class LaneEngine:
         if is_frontend or (neither and not is_markdown):
             run.targets.add(units.frontend_lane.replace(UNIT_TEMPLATE, unit))
         if is_backend or (neither and not is_workspace_only):
-            return self._backend_claim(unit, file, relative, is_backend, run)
+            return self._backend_claim(unit, file, relative, run)
         return Outcome.DONE
 
     def _cascade(self, run: LaneRun) -> str:

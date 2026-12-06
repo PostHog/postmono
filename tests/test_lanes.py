@@ -300,6 +300,13 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
     ("unmapped-unit-claims-all-backend", ["apps/zeta/server/a.py"], [], {}, BACK_ALL),
     ("unmapped-unit-contract-claims-all-backend", ["apps/zeta/build.json"], [], {}, BACK_ALL | {"front:zeta"}),
     ("deleted-backend-file-claims-all-backend", ["apps/alpha/server/a.py"], ["apps/alpha/server/a.py"], {}, BACK_ALL),
+    (
+        "deleted-other-unit-file-claims-all-backend",
+        ["apps/gamma/config.json"],
+        ["apps/gamma/config.json"],
+        {},
+        BACK_ALL | {"front:gamma", "extra"},
+    ),
     ("unknown-graph-claims-all-backend", ["apps/alpha/server/a.py"], [], {"graph.json": None}, BACK_ALL),
     (
         "seeded-cascade-without-imports-claims-all-backend",
@@ -351,7 +358,9 @@ def run_lanes(
 
 
 def test_lanes_json_names_unknown_and_the_evidence_it_missed(tmp_path: Path) -> None:
-    # data.bin is absent from the tree, but only a deleted backend file skips the graph.
+    # data.bin is in the tree, so its backend claim reads the graph; a deleted file would skip it.
+    (tmp_path / "apps" / "alpha").mkdir(parents=True)
+    (tmp_path / "apps" / "alpha" / "data.bin").write_text("")
     files = ["apps/alpha/data.bin", "crates/stray/a.rs"]
     code, out = run_lanes(tmp_path, files, {"graph.json": None, "crates.json": None})
     assert code == 0
