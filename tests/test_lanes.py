@@ -349,6 +349,26 @@ def test_lanes_json_names_the_evidence_the_universe_missed(tmp_path: Path) -> No
     assert report["evidence_missing"] == ["crates"]
 
 
+@pytest.mark.parametrize(
+    "changed",
+    ["web/../ci/policy.toml", "/ci/policy.toml", "./ci/policy.toml", "web/a\x7f.js"],
+    ids=["dot-dot", "absolute", "dot", "control-character"],
+)
+def test_lanes_refuses_a_changed_path_it_would_misread(tmp_path: Path, changed: str) -> None:
+    code, out = run_lanes(tmp_path, [changed], {})
+    assert code == EXIT_NO_PLAN
+    assert not out.exists()
+
+
+def test_lanes_keeps_the_changed_path_as_written(tmp_path: Path) -> None:
+    # Trimmed, " web/a.js" would read as web/a.js and claim the web lanes instead of widening.
+    code, out = run_lanes(tmp_path, [" web/a.js", '"web/caf\\303\\251.js"'], {}, ["--per-file"])
+    assert code == 0
+    report = json.loads(out.read_text())
+    assert [entry["file"] for entry in report["files"]] == [" web/a.js", "web/café.js"]
+    assert [entry["widened"] for entry in report["files"]] == [True, False]
+
+
 def test_lanes_json_writes_per_file_claims_and_reads_deletions_from_the_tree(tmp_path: Path) -> None:
     (tmp_path / "queue" / "src" / "a").mkdir(parents=True)
     (tmp_path / "queue" / "src" / "a" / "shared.ts").write_text("")

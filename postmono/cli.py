@@ -55,17 +55,6 @@ class PlanExplainer:
         return f"{target}: run ({'; '.join(parts)})"
 
 
-def read_changed_files(path: Path) -> list[str]:
-    try:
-        lines = path.read_text(encoding="utf-8").split("\n")
-    except (OSError, ValueError) as error:
-        raise InputError(f"cannot read the changed files {path}: {error}") from error
-    files = [line.strip() for line in lines if line.strip()]
-    if not files:
-        raise InputError(f"{path} names no changed file")
-    return files
-
-
 class LanesReport:
     """Builds lanes.json: the same inputs give the same bytes."""
 
@@ -225,7 +214,7 @@ class Cli:
         model = self._lane_model(args)
         if model is None:
             raise ConfigError("the policy has no [lanes] table")
-        files = read_changed_files(args.files)
+        files = ChangeReader().from_paths(args.files)
         facts = LaneFacts(model, args.evidence_dir, head, base, args.require_stamps)
         engine = LaneEngine(model, facts)
         # A path the head tree no longer holds was deleted or renamed away.

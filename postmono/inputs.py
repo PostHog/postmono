@@ -103,6 +103,28 @@ class ChangeReader:
             pairs.append((status, self._unquote(file)))
         return self._build(pairs)
 
+    def from_paths(self, path: Path) -> list[str]:
+        """Reads one changed path per line, quoted as git quotes a name without `-z`, and refuses a path that the
+        rules would misread, the same as a diff file's. A path is kept as written: trimmed, it would be another file.
+        """
+        try:
+            lines = path.read_text(encoding="utf-8").split("\n")
+        except (OSError, ValueError) as error:
+            raise InputError(f"cannot read the changed files {path}: {error}") from error
+        files = []
+        for line in lines:
+            if not line.strip():
+                continue
+            if not line.startswith('"') and any(ord(char) < 32 or ord(char) == 127 for char in line):
+                raise InputError(f"changed path {line!r} has a control character")
+            file = self._unquote(line)
+            if not is_repo_path(file):
+                raise InputError(f"changed path {file!r} is no relative path inside the repo")
+            files.append(file)
+        if not files:
+            raise InputError(f"{path} names no changed file")
+        return files
+
     def _build(self, pairs: list[tuple[str, str]]) -> ChangeSet:
         """Refuses a status or a path that the planner would misread. Read as written, such a path would match no glob
         and run nothing."""

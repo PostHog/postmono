@@ -329,7 +329,7 @@ The same inputs give the same bytes.
 ## Lanes
 
 `postmono lanes` maps a change to merge-queue lanes: two changes may run in parallel only when their lane sets are disjoint.
-It reads the `[lanes]` table of the policy file, the changed paths (one per line) and lane fact files, and writes `lanes.json`.
+It reads the `[lanes]` table of the policy file, the changed paths (one per line, quoted as `git diff --name-only` quotes them, and read as written) and lane fact files, and writes `lanes.json`.
 It refuses the table as `pick` refuses the rest of the policy: an unknown key, a value of the wrong type, or a path, glob, root or alias that is no relative path inside the repo exits 2.
 
 ```sh
@@ -351,7 +351,7 @@ A file no rule claims, a lane a rule cannot name in full, and unknown evidence a
   The whole chain counts because a change can alter what an importer does without the importer naming a changed symbol, and that reaches the importer's own importers. Lanes serve only the merge queue, so the wider claim costs queue parallelism and runs no test on the pull request.
 
 When the change widens, `lanes.json` claims the universe. When the universe cannot be enumerated (an inventory fact is unknown), `status` is `unknown` and `targets` is null, which is a different statement from "every lane".
-A missing or unreadable file list, a policy without a valid `[lanes]` table, or a unit fact that is missing, writes no file and exits 2.
+A missing or unreadable file list, a path in it that is no relative path inside the repo or holds a control character, a policy without a valid `[lanes]` table, or a unit fact that is missing, writes no file and exits 2.
 With `--require-stamps`, a missing `--base` or `--head`, a revision `git rev-parse` cannot resolve, or a `--root` that has not checked out `--head` also writes no file and exits 2.
 `postmono check` reads the `[lanes]` table too, so a table `lanes` would refuse fails its own pull request.
 
