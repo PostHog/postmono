@@ -283,6 +283,13 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
         {"back:gamma", "back:beta", "extra"},
     ),
     (
+        "ignored-unit-with-an-importer-is-not-detached",
+        ["apps/epsilon/server/a.py"],
+        [],
+        {"graph.json": watched_answer({"beta": ["epsilon"]}, {})},
+        BACK_ALL,
+    ),
+    (
         "dirty-answer-reads-as-no-graph",
         ["apps/alpha/server/a.py"],
         [],

@@ -390,7 +390,9 @@ class LaneEngine:
         if imports is None:
             return False
         ignored = self.facts.files(self.model.units.detached)
-        return ignored is not None and f"{self.model.units.root}/{unit}" in ignored and unit not in imports
+        if ignored is None or f"{self.model.units.root}/{unit}" not in ignored or unit in imports:
+            return False
+        return not any(unit in imported for imported in imports.values())
 
     def _backend_claim(self, unit: str, file: str, relative: str, is_backend: bool, run: LaneRun) -> str:
         units = self.model.units
