@@ -128,6 +128,13 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
         {"reached.json": ("reached", {"lanes": ["q:b"]})},
         FRONT - {"q:a"},
     ),
+    (
+        "narrow-reads-a-reached-lane-the-model-lacks-as-unknown",
+        ["web.lock"],
+        [],
+        {"reached.json": ("reached", {"lanes": ["q:typo"]})},
+        FRONT,
+    ),
     ("family-wildcard-needs-its-inventory", ["web.lock"], [], {"services.json": None}, UNKNOWN),
     ("closure-without-answer-claims-every-crate", ["crates.lock"], [], {}, CRATES | QUEUE),
     (
@@ -347,6 +354,12 @@ def test_lanes_json_names_the_evidence_the_universe_missed(tmp_path: Path) -> No
     report = json.loads(out.read_text())
     assert report["status"] == "unknown"
     assert report["evidence_missing"] == ["crates"]
+
+
+def test_lanes_json_names_a_reached_fact_the_model_lacks_as_missing(tmp_path: Path) -> None:
+    code, out = run_lanes(tmp_path, ["web.lock"], {"reached.json": ("reached", {"lanes": ["q:typo"]})})
+    assert code == 0
+    assert json.loads(out.read_text())["evidence_missing"] == ["reached"]
 
 
 @pytest.mark.parametrize(

@@ -144,9 +144,18 @@ class LaneEngine:
         return None if excluded is None else lanes - excluded
 
     def _narrow(self, domain: Domain, lanes: set[str], file: str) -> set[str] | None:
-        """Drops each narrowable lane the evidence did not reach. Unknown evidence narrows nothing."""
-        reached = self.facts.reached(domain.evidence or "")
+        """Drops each narrowable lane the evidence did not reach. Unknown evidence narrows nothing, and so does evidence
+        that names a lane outside the universe, since its producer read another model than this one."""
+        name = domain.evidence or ""
+        reached = self.facts.reached(name)
         if reached is None:
+            return lanes
+        universe = self.universe()
+        if universe is None:
+            return lanes
+        strangers = sorted(reached - set(universe))
+        if strangers:
+            self.facts.distrust(name, f"it names {', '.join(strangers)}, which no rule can claim")
             return lanes
         narrowable = self._resolve_all(domain.narrowable, file)
         if narrowable is None:

@@ -144,6 +144,11 @@ class LaneFacts:
         self._cache[name] = value
         return value
 
+    def distrust(self, name: str, problem: str) -> None:
+        """Counts a fact that read fine but that the engine found wrong against the model as missing."""
+        self.problems[name] = problem
+        self.missing.add(name)
+
     def units(self) -> tuple[str, ...]:
         """The units are required: without them no rule can tell a unit file from a stray one."""
         name = self.model.units_evidence
