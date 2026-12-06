@@ -17,7 +17,8 @@ and exits 2 when `--root` has not checked out `--head`.
 
 **A lane the universe leaves out is refused.** `postmono check` and `postmono lanes` refuse a `backend_lane` or
 `frontend_lane` that is not a family prefix over the units followed by `{unit}`, a `[lanes.partition]` lane that
-is no target, and an owner lane outside the partition lanes. A change that claims every lane would not overlap
+is no target, an owner lane outside the partition lanes, a `[lanes.crates] family` that is no family over the
+crate inventory, and an `only_inert` that is no target. A change that claims every lane would not overlap
 such a lane, so the two could merge together untested.
 
 **`lanes --files` reads paths as written.** A path is no longer trimmed, git's quoting is decoded, and a path

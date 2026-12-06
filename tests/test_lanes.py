@@ -563,6 +563,9 @@ def test_model_checks_shared_domains_once(tmp_path: Path) -> None:
         ('backend_lane = "back:{unit}"', 'backend_lane = "svc:{unit}"', "backend_lane"),
         ('lane = "q:b" }', 'lane = "q:c" }', "outside the partition"),
         ('lanes = ["q:a", "q:b"]\nroot', 'lanes = ["q:a", "q:z"]\nroot', "no target"),
+        ('family = "crate:"', 'family = "crat:"', "family"),
+        ('family = "crate:"', 'family = "svc:"', "family"),
+        ('only_inert = "notes"', 'only_inert = "note"', "only_inert"),
     ],
     ids=[
         "undefined-domain",
@@ -578,6 +581,9 @@ def test_model_checks_shared_domains_once(tmp_path: Path) -> None:
         "backend-lane-in-a-family-of-other-members",
         "owner-lane-outside-the-partition",
         "partition-lane-that-is-no-target",
+        "crate-family-not-declared",
+        "crate-family-of-other-members",
+        "only-inert-that-is-no-target",
     ],
 )
 def test_model_refuses_names_it_cannot_resolve(tmp_path: Path, old: str, new: str, message: str) -> None:

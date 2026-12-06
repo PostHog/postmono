@@ -331,7 +331,7 @@ The same inputs give the same bytes.
 `postmono lanes` maps a change to merge-queue lanes: two changes may run in parallel only when their lane sets are disjoint.
 It reads the `[lanes]` table of the policy file, the changed paths (one per line, quoted as `git diff --name-only` quotes them, and read as written) and lane fact files, and writes `lanes.json`.
 It refuses the table as `pick` refuses the rest of the policy: an unknown key, a value of the wrong type, or a path, glob, root or alias that is no relative path inside the repo exits 2.
-It also refuses a lane the universe would leave out, since a change that claims every lane would not overlap it: a `backend_lane` or `frontend_lane` that is not a family prefix over the units followed by `{unit}`, a `[lanes.partition]` lane that is no target, and an owner lane outside the partition lanes.
+It also refuses a lane the universe would leave out, since a change that claims every lane would not overlap it: a `backend_lane` or `frontend_lane` that is not a family prefix over the units followed by `{unit}`, a `[lanes.partition]` lane that is no target, an owner lane outside the partition lanes, a `[lanes.crates] family` that is no family over the crate inventory, and an `only_inert` that is no target.
 
 ```sh
 postmono lanes --root . --model model.json --files changed.txt --evidence-dir lane-facts/ --out lanes.json \

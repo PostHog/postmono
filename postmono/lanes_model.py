@@ -494,6 +494,13 @@ class LaneModelChecker:
         self._check_unit_lane(units.backend_lane, "[lanes.units] backend_lane")
         self._check_unit_lane(units.frontend_lane, "[lanes.units] frontend_lane")
         self._check_partition()
+        crates = self.model.crates
+        if self.model.families.get(crates.family) != crates.evidence:
+            raise ConfigError(
+                f"[lanes.crates] family {crates.family!r} is no family in [lanes.families] that reads {crates.evidence!r}"
+            )
+        if self.model.only_inert not in self.model.targets:
+            raise ConfigError(f"[lanes] only_inert {self.model.only_inert!r} is no target")
         self._check_domain_cycles()
 
     def _check_evidence(self) -> None:
