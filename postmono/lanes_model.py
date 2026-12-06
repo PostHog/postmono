@@ -549,14 +549,21 @@ class LaneModelChecker:
             raise ConfigError(f"{where} names undefined target {ref!r}")
 
     def _check_domain_cycles(self) -> None:
+        # A domain checked once has no cycle below it. Walking it again for each domain that names it takes
+        # exponential time when domains share the ones they name.
+        finished: set[str] = set()
+
         def visit(name: str, path: tuple[str, ...]) -> None:
             if name in path:
                 raise ConfigError(f"domains form a cycle: {' -> '.join((*path, name))}")
+            if name in finished:
+                return
             domain = self.model.domains[name]
             refs = (*domain.lanes, *domain.exclude, *domain.narrowable, *domain.mapping.values())
             for ref in refs:
                 if ref.startswith(DOMAIN_PREFIX):
                     visit(ref[len(DOMAIN_PREFIX) :], (*path, name))
+            finished.add(name)
 
         for name in self.model.domains:
             visit(name, ())

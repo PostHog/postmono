@@ -510,6 +510,16 @@ def test_lanes_writes_nothing_without_files_or_units(
     assert not out.exists()
 
 
+def test_model_checks_shared_domains_once(tmp_path: Path) -> None:
+    # Each domain names the two before it, so walking every path again would take about 2^40 steps.
+    chain = ['d0 = { lanes = ["core"] }', 'd1 = { lanes = ["domain:d0"] }']
+    chain += [f'd{index} = {{ lanes = ["domain:d{index - 1}", "domain:d{index - 2}"] }}' for index in range(2, 40)]
+    config = tmp_path / "lanes.toml"
+    domains = "[lanes.domains]\n" + "\n".join(chain) + "\n"
+    config.write_text(LANES_TOML.read_text().replace("[lanes.domains]\n", domains))
+    assert "d39" in LaneModelReader(config).read().domains
+
+
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     [
