@@ -32,42 +32,6 @@ class Cause:
     FROM_A_PATH = (UNCLAIMED_FILE, DELETED_UNDER_UNIT, SHARED_SELECTS_NOTHING)
 
 
-class Diagnostics:
-    """Records each place that widens the obligations, with the targets it widened. Records with the same code,
-    source and kinds merge, so a cause that widens many targets one at a time is still one record."""
-
-    def __init__(self, targets: list[str]) -> None:
-        self.targets = targets
-        self.widened: dict[tuple[str, str, str, str], set[str]] = {}
-
-    def record(self, code: str, source: str, targets: list[str], to_kind: str, from_kind: str = "") -> None:
-        if not targets:
-            return
-        self.widened.setdefault((code, source, from_kind, to_kind), set()).update(targets)
-
-    def targets_from_path(self, path: str) -> set[str]:
-        found: set[str] = set()
-        for (code, source, _, _), targets in self.widened.items():
-            if code in Cause.FROM_A_PATH and source == path:
-                found |= targets
-        return found
-
-    def named(self, targets: set[str]) -> str | list[str]:
-        if targets == set(self.targets):
-            return "all"
-        return sorted(targets)
-
-    def listed(self) -> list[dict[str, Any]]:
-        records: list[dict[str, Any]] = []
-        for (code, source, from_kind, to_kind), targets in sorted(self.widened.items()):
-            record: dict[str, Any] = {"code": code, "source": source, "targets": self.named(targets)}
-            if from_kind:
-                record["from_kind"] = from_kind
-            record["to_kind"] = to_kind
-            records.append(record)
-        return records
-
-
 class Obligations:
     """What each target must run before any stage defers anything, with the files or reasons behind it."""
 
@@ -97,16 +61,45 @@ class Obligations:
         return converted
 
     def witnessed_by(self, witnesses: set[str]) -> set[str]:
-        """The targets with an obligation that one of `witnesses` stands behind."""
+        """The targets with an obligation that one of `witnesses` stands behind. A `selected` witness is a test file
+        that the selector named, not a change, so it stands behind nothing."""
         return {
             target
             for target, entries in self.by_target.items()
-            if any(witnesses & listed for listed in entries.values())
+            if any(witnesses & listed for kind, listed in entries.items() if kind != "selected")
         }
+
+    def named(self, targets: set[str]) -> str | list[str]:
+        if targets and targets == set(self.targets):
+            return "all"
+        return sorted(targets)
 
     def listed(self, target: str) -> list[dict[str, Any]]:
         entries = self.by_target[target]
         return [{"kind": kind, "witness": sorted(entries[kind])} for kind in KINDS if kind in entries]
+
+
+class Diagnostics:
+    """Records each place that widens the obligations, with the targets it widened. Records with the same code,
+    source and kinds merge, so a cause that widens many targets one at a time is still one record."""
+
+    def __init__(self) -> None:
+        self.widened: dict[tuple[str, str, str, str], set[str]] = {}
+
+    def record(self, code: str, source: str, targets: list[str], to_kind: str, from_kind: str = "") -> None:
+        if not targets:
+            return
+        self.widened.setdefault((code, source, from_kind, to_kind), set()).update(targets)
+
+    def listed(self, obligations: Obligations) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
+        for (code, source, from_kind, to_kind), targets in sorted(self.widened.items()):
+            record: dict[str, Any] = {"code": code, "source": source, "targets": obligations.named(targets)}
+            if from_kind:
+                record["from_kind"] = from_kind
+            record["to_kind"] = to_kind
+            records.append(record)
+        return records
 
 
 class ObligationBuilder:
@@ -119,7 +112,7 @@ class ObligationBuilder:
         self.evidence = evidence
         self.suite_ids = [suite.id for suite in config.suites]
         self.obligations = Obligations([*inventory.ids, *self.suite_ids])
-        self.diagnostics = Diagnostics(self.obligations.targets)
+        self.diagnostics = Diagnostics()
         self.admitted: list[str] = []
         self.started = False
         self.unclaimed: list[str] = []
@@ -127,7 +120,7 @@ class ObligationBuilder:
         self.link_sources: dict[str, set[str]] = {}
         # The link paths at which each changed path counts as a change.
         self.links_of: dict[str, set[str]] = {}
-        # How a changed file that is not admitted was placed: through `joins`, `joins_always` or a link.
+        # How a changed file that is not admitted was placed: through a joining rule or a link.
         self.placed_by: dict[str, str] = {}
         self.shared_changed = False
         self.triggered: dict[str, list[str]] = {}
@@ -170,67 +163,6 @@ class ObligationBuilder:
                 continue
             return True
         return False
-
-    def admitted_by(self, file: str) -> str | None:
-        """The `[admit]` key that admitted the changed file, or how it was placed without one, or None."""
-        if self.config.runtime.match(file):
-            return "runtime"
-        if self.config.admits(file):
-            return "admit"
-        return self.placed_by.get(file)
-
-    def ignored(self) -> list[str]:
-        return [file for file in self.changes.files if self.admitted_by(file) is None]
-
-    def files(self, started: bool) -> list[dict[str, Any]]:
-        """One record per changed file: how it got into the plan, every rule that matches it, and the targets it
-        stands behind. With nothing started no target has an obligation, so no file has a target."""
-        records: list[dict[str, Any]] = []
-        for file in self.changes.files:
-            targets: set[str] = set()
-            if started:
-                targets = self.obligations.witnessed_by({file, *self.links_of.get(file, ())})
-                targets |= self.diagnostics.targets_from_path(file)
-            records.append(
-                {
-                    "path": file,
-                    "admitted_by": self.admitted_by(file),
-                    "matched_rules": self._matched_rules(file),
-                    "targets": self.diagnostics.named(targets),
-                }
-            )
-        return records
-
-    def _matched_rules(self, file: str) -> list[str]:
-        config = self.config
-        rules: list[str] = []
-        if config.run_all.match(file):
-            rules.append("run_all")
-        rules += [f"inputs:{rule.path}" for rule in config.inputs if rule.paths.match(file)]
-        if config.shared.match(file):
-            rules.append("shared")
-        owner = self.inventory.owner_of(file)
-        if owner is not None:
-            rules.append(f"unit:{owner}")
-        named = (
-            ("tests", config.tests),
-            ("models", config.models),
-            ("data", config.data),
-            ("tests_beside", config.tests_beside),
-            ("start_only", config.start_only),
-            ("joins", config.joins),
-            ("joins_with_shared", config.joins_with_shared),
-            ("joins_always", config.joins_always),
-        )
-        rules += [name for name, globs in named if globs.match(file)]
-        rules += [f"reach:{source.name}" for source in config.evidence_of_kind("reach") if source.triggers.match(file)]
-        for suite in config.suites:
-            if suite.empty_ok.match(file):
-                rules.append(f"empty_ok:{suite.id}")
-            if suite.empty_ok_beside.match(file):
-                rules.append(f"empty_ok_beside:{suite.id}")
-        rules += [f"link:{path}" for path in sorted(self.links_of.get(file, ()))]
-        return rules
 
     def _source_name(self, kind: str) -> str:
         """The name of the policy's evidence source of a kind it has at most one of, or the kind without one."""
@@ -286,7 +218,7 @@ class ObligationBuilder:
                 continue
             owner = self.inventory.owner_of(file)
             if owner is not None and self.config.joins_with_shared.match(file):
-                self.placed_by[file] = "joins"
+                self.placed_by[file] = "joins_with_shared"
                 self.obligations.add(owner, "changed", [file])
 
     def _links(self, unit_files: dict[str, list[str]], shared_files: list[str]) -> None:
@@ -595,6 +527,89 @@ class ObligationBuilder:
                 self.diagnostics.record(Cause.SELECTOR_FULL_RUN, name, [target], "selector_full", from_kind=kind)
 
 
+class FileReport:
+    """Says for each changed file how it got into the plan, which rules match it and which targets it stands behind.
+
+    A link places a file even when nothing started, but then no obligation counts, so only a started plan reads the
+    placements and the targets.
+    """
+
+    def __init__(self, builder: ObligationBuilder, started: bool) -> None:
+        self.builder = builder
+        self.config = builder.config
+        self.started = started
+
+    def admitted_by(self, file: str) -> str | None:
+        """The `[admit]` key that let the changed file in, or how the plan placed it without one, or None."""
+        if self.config.runtime.match(file):
+            return "runtime"
+        if self.config.admits(file):
+            return "paths"
+        if self.config.starts(file):
+            return "start_only"
+        if not self.started:
+            return None
+        return self.builder.placed_by.get(file)
+
+    def targets(self, file: str) -> set[str]:
+        if not self.started:
+            return set()
+        builder = self.builder
+        targets = builder.obligations.witnessed_by({file, *builder.links_of.get(file, ())})
+        for (code, source, _, _), widened in builder.diagnostics.widened.items():
+            if code in Cause.FROM_A_PATH and source == file:
+                targets |= widened
+        return targets
+
+    def ignored(self) -> list[str]:
+        """The changed files that play no part: not let in, not placed, and behind no target's obligation."""
+        return [
+            file for file in self.builder.changes.files if self.admitted_by(file) is None and not self.targets(file)
+        ]
+
+    def _matched_rules(self, file: str) -> list[str]:
+        config = self.config
+        rules: list[str] = []
+        if config.run_all.match(file):
+            rules.append("run_all")
+        rules += [f"inputs:{rule.path}" for rule in config.inputs if rule.paths.match(file)]
+        if config.shared.match(file):
+            rules.append("shared")
+        owner = self.builder.inventory.owner_of(file)
+        if owner is not None:
+            rules.append(f"unit:{owner}")
+        named = (
+            ("tests", config.tests),
+            ("models", config.models),
+            ("data", config.data),
+            ("tests_beside", config.tests_beside),
+            ("start_only", config.start_only),
+            ("joins", config.joins),
+            ("joins_with_shared", config.joins_with_shared),
+            ("joins_always", config.joins_always),
+        )
+        rules += [name for name, globs in named if globs.match(file)]
+        rules += [f"reach:{source.name}" for source in config.evidence_of_kind("reach") if source.triggers.match(file)]
+        for suite in config.suites:
+            if suite.empty_ok.match(file):
+                rules.append(f"empty_ok:{suite.id}")
+            if suite.empty_ok_beside.match(file):
+                rules.append(f"empty_ok_beside:{suite.id}")
+        rules += [f"link:{path}" for path in sorted(self.builder.links_of.get(file, ()))]
+        return rules
+
+    def listed(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "path": file,
+                "admitted_by": self.admitted_by(file),
+                "matched_rules": self._matched_rules(file),
+                "targets": self.builder.obligations.named(self.targets(file)),
+            }
+            for file in self.builder.changes.files
+        ]
+
+
 class StageApplier:
     """Removes what the current stage defers, and records the row behind every removal."""
 
@@ -741,6 +756,7 @@ class Planner:
         builder = ObligationBuilder(self.config, self.inventory, self.changes, self.evidence)
         obligations = builder.build()
         started = stage.everything or builder.started
+        file_report = FileReport(builder, started)
         context = RowContext(
             full_pass=self.facts.full_pass,
             shared_changed=builder.shared_changed,
@@ -762,10 +778,10 @@ class Planner:
             "full_pass": self.facts.full_pass,
             "inputs": {"config": self.config.digest, "facts": self.facts.digest},
             "evidence": self._evidence_summary(builder),
-            "admission": {"started": started, "uncertain": builder.unclaimed, "ignored": builder.ignored()},
-            # With nothing started no target carries an obligation, so nothing was widened either.
-            "diagnostics": builder.diagnostics.listed() if started else [],
-            "files": builder.files(started),
+            "admission": {"started": started, "uncertain": builder.unclaimed, "ignored": file_report.ignored()},
+            # With nothing started no obligation counts, so nothing was widened either.
+            "diagnostics": builder.diagnostics.listed(obligations) if started else [],
+            "files": file_report.listed(),
             "reached": reached,
             # A name with no unit directory drops out: it can take no job away.
             "testless": [unit for unit in self.config.testless if unit in self.inventory.ids],

@@ -21,7 +21,7 @@ Start with the [README](README.md) to learn what PostMono does and why a change 
 | admitted file  | A changed file that the policy treats as a code change, so it can give targets obligations. See [Admission](#1-admission).                                                                                                                             |
 | placed file    | An admitted file that PostMono has given to its owner unit, which then has a `changed` obligation, or to the `[shared]` changes. Only placed files start cascades and walks through the import graph.                                                  |
 | claimed file   | An admitted file that some rule gives an obligation: a unit owns it, or it matches `[shared]`, `[run_all]`, an `[[inputs]]` path or a reach trigger. An admitted file that no rule claims is `uncertain` for every target.                             |
-| ignored file   | A changed file that is neither admitted nor placed through a joining rule or a link. It gives no obligation of its own. See [Ignored files](#ignored-files).                                                                                           |
+| ignored file   | A changed file that the plan neither lets in nor places, and that stands behind no obligation. See [Ignored files](#ignored-files).                                                                                                                    |
 | obligation     | A reason a target has to run, with a kind such as `changed` or `dependent`. See [the kinds table](#2-obligations).                                                                                                                                     |
 | witness        | The files or reasons behind an obligation. `--explain` prints them after each kind.                                                                                                                                                                    |
 | isolated unit  | A unit that other targets can reach only through a fixed list of its files, its watched files. The graph evidence says which units are isolated. A change to any other file of the unit reaches no other target, unless a `[shared]` file changed too. |
@@ -333,15 +333,16 @@ A change that removes a key, renames it or changes what it means sets a new `for
 
 ### Ignored files
 
-`admission.ignored` lists, sorted, each changed file that is not admitted (it matches neither `[admit] runtime` nor `[admit] paths` without `start_only`) and that the plan did not place through `[admit] joins`, `joins_always` or a link.
-Such a file gives no target an obligation of its own. A start-only file is listed too: it can start the plan, but asks for nothing.
-A joining file that counts for nothing beside a `[shared]` change is listed as well.
+`admission.ignored` lists, sorted, each changed file whose [file record](#files) has `admitted_by` null and no targets:
 
-Some checks of the whole diff still read an ignored file:
+- `[admit]` does not let it in: it matches neither `runtime` nor `paths`. A start-only file is not ignored, because it starts the plan.
+- The plan did not place it through a joining rule or a link, or placed it while nothing started. A joining file that counts for nothing beside a `[shared]` change is ignored.
+- It stands behind no target's obligation. So a deleted file under a unit that makes every unit `uncertain` (see [Deleted files](#deleted-files)) is not ignored.
+
+Some checks of the whole diff still read an ignored file, and can change the kind of another file's obligation:
 
 - [Test cascades](#test-cascades) need every changed file of the diff to be a unit's test file or to match `data` or `tests_beside`.
 - [Empty subsets](#empty-subsets) need every other changed file to belong to a unit or to match `empty_ok_beside`.
-- [Deleted files](#deleted-files) under a unit make every unit `uncertain`, placed or not.
 - The row conditions `unless_models` and `unless_outside_units` judge every changed file.
 
 ### Diagnostics
@@ -365,7 +366,7 @@ The witnesses stay as they are; a diagnostic only says which cause widened which
 - `to_kind` is the kind the record added or converted into. `from_kind` is there only for a conversion: the kind the targets had before.
 
 Records with the same code, source and kinds merge into one. The list is sorted by code, source, `from_kind` and `to_kind`.
-A plan that nothing started lists no diagnostics, since no target then carries an obligation.
+A plan that nothing started lists no diagnostics: nothing started, so no obligation counts.
 
 | Code                      | `source`                     | Cause                                                                                         |
 | ------------------------- | ---------------------------- | --------------------------------------------------------------------------------------------- |
@@ -396,9 +397,9 @@ A plan that nothing started lists no diagnostics, since no target then carries a
 }
 ```
 
-- `admitted_by` is `runtime` or `admit` for an admitted file, `joins`, `joins_always` or `link` for a file the plan placed without admitting it, or null for an [ignored file](#ignored-files).
+- `admitted_by` is the `[admit]` key that let the file in: `runtime`, `paths`, or `start_only` for a file that starts the plan and asks for nothing. For a file the plan placed without letting it in, it is `joins`, `joins_always`, `joins_with_shared` (a joining file beside a `[shared]` change) or `link`. Otherwise it is null. A placement counts only once something started the plan.
 - `matched_rules` lists every rule whose globs match the path, in this order: `run_all`, `inputs:<path>` per `[[inputs]]` row, `shared`, `unit:<id>`, `tests`, `models`, `data`, `tests_beside`, `start_only`, `joins`, `joins_with_shared`, `joins_always`, `reach:<source>`, `empty_ok:<suite>`, `empty_ok_beside:<suite>`, and `link:<path>` per link path the change counts at. A file can match several rules. A match gives obligations only through a file that `admitted_by` names.
-- `targets` lists the targets with an obligation that the file witnesses, at its own path or at a link path, or that a diagnostic with the file as its `source` widened. It is `"all"` for every target, and empty when nothing started.
+- `targets` lists the targets with an obligation that the file witnesses, at its own path or at a link path, or that a diagnostic with the file as its `source` widened. A `selected` witness does not count: it is a test file that the selector named. `targets` is `"all"` for every target, and empty when nothing started.
 
 ## Checking the policy
 

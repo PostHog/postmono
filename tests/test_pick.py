@@ -167,14 +167,14 @@ def test_every_diagnostic_code_has_a_reviewed_plan() -> None:
         (
             "unclaimed_review",
             [],
-            {"path": "apps/loose.py", "admitted_by": "admit", "matched_rules": [], "targets": "all"},
+            {"path": "apps/loose.py", "admitted_by": "paths", "matched_rules": [], "targets": "all"},
             {"code": "unclaimed_file", "source": "apps/loose.py", "targets": "all", "to_kind": "uncertain"},
             "widened by unclaimed_file (apps/loose.py): adds uncertain for every target",
         ),
         (
             "chooser_blind_alpha_review",
             [],
-            {"path": "apps/alpha/api.py", "admitted_by": "admit", "matched_rules": ["unit:alpha"], "targets": "all"},
+            {"path": "apps/alpha/api.py", "admitted_by": "paths", "matched_rules": ["unit:alpha"], "targets": "all"},
             {
                 "code": "selector_blind",
                 "source": "chooser",
@@ -184,22 +184,65 @@ def test_every_diagnostic_code_has_a_reviewed_plan() -> None:
             },
             "widened by selector_blind (chooser): turns unit_cascade into uncertain for beta, core, delta, gamma",
         ),
+        (
+            "alpha_code_selector_names_ignored_web_test_review",
+            ["apps/alpha/web/views/test_helper.py"],
+            {
+                "path": "apps/alpha/web/views/test_helper.py",
+                "admitted_by": None,
+                "matched_rules": ["unit:alpha", "tests", "tests_beside"],
+                "targets": [],
+            },
+            None,
+            "ignored, not admitted: apps/alpha/web/views/test_helper.py",
+        ),
+        (
+            "docs_linked_into_alpha_only_review",
+            ["docs/README.md"],
+            {
+                "path": "docs/README.md",
+                "admitted_by": None,
+                "matched_rules": ["tests_beside", "empty_ok_beside:core", "link:apps/alpha/GUIDE.md"],
+                "targets": [],
+            },
+            None,
+            "ignored, not admitted: docs/README.md",
+        ),
+        (
+            "owners_only_review",
+            [],
+            {
+                "path": "apps/beta/owners.yaml",
+                "admitted_by": "start_only",
+                "matched_rules": ["unit:beta", "start_only"],
+                "targets": [],
+            },
+            None,
+            None,
+        ),
     ],
-    ids=["joining-file-beside-shared", "unclaimed-file", "conversion"],
+    ids=[
+        "joining-file-beside-shared",
+        "unclaimed-file",
+        "conversion",
+        "selected-test-file-witnesses-nothing",
+        "link-placement-before-start",
+        "start-only-file",
+    ],
 )
 def test_plan_names_ignored_files_each_widening_and_each_files_rules(
     name: str,
     ignored: list[str],
     file: dict[str, Any],
     diagnostic: dict[str, Any] | None,
-    line: str,
+    line: str | None,
     tmp_path: Path,
 ) -> None:
     plan, _ = CaseRun(CASES[name], tmp_path).pick()
     assert plan["admission"]["ignored"] == ignored
     assert file in plan["files"]
     assert plan["diagnostics"] == ([diagnostic] if diagnostic else [])
-    assert line in PlanExplainer(plan).lines()
+    assert line is None or line in PlanExplainer(plan).lines()
 
 
 def test_shared_selector_answers_each_suite_only_for_its_own_variants(tmp_path: Path) -> None:

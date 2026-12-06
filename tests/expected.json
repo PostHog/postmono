@@ -38,7 +38,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha"
                 ],
@@ -186,7 +186,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha"
                 ],
@@ -194,7 +194,7 @@
                 "targets": "all"
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma",
                     "models"
@@ -359,7 +359,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha"
                 ],
@@ -512,7 +512,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha"
                 ],
@@ -665,7 +665,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha"
                 ],
@@ -834,7 +834,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha"
                 ],
@@ -1048,7 +1048,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha"
                 ],
@@ -1235,7 +1235,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha"
                 ],
@@ -1388,7 +1388,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha"
                 ],
@@ -1541,7 +1541,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha"
                 ],
@@ -1669,6 +1669,190 @@
         },
         "testless": []
     },
+    "alpha_code_selector_names_ignored_web_test_review": {
+        "admission": {
+            "ignored": [
+                "apps/alpha/web/views/test_helper.py"
+            ],
+            "started": true,
+            "uncertain": []
+        },
+        "decisions": {
+            "review.defer[3]": {
+                "later": "gate",
+                "unless_models": true,
+                "unless_outside_units": true,
+                "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
+            }
+        },
+        "diagnostics": [],
+        "evidence": {
+            "chooser": {
+                "full_run": [],
+                "present": true,
+                "reason": "",
+                "sees_cascades": true,
+                "sha256": "171569b267c85f4db4c52fe7c77a3b15f2ffeed403dd104a23c88d3925f22b42",
+                "status": "ok"
+            },
+            "imports": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "cd9b7b90fb568a2e9029e9dea88eb577ce2883b2627c8ebd4ae43ee91258058f"
+            },
+            "links": {
+                "present": true,
+                "reason": "",
+                "sha256": "584977a5d36ef1685d4c354c536544e0bfa07eb97e7a031e01e515ec5e992c89"
+            },
+            "schema": {
+                "complete": false,
+                "present": false,
+                "reason": "not read: no trigger changed",
+                "triggered": false
+            }
+        },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            },
+            {
+                "admitted_by": null,
+                "matched_rules": [
+                    "unit:alpha",
+                    "tests",
+                    "tests_beside"
+                ],
+                "path": "apps/alpha/web/views/test_helper.py",
+                "targets": []
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:e35856053e3f12e7679db22e849ac86abda46f6e239a75e5061430e5c182927b",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [
+            "alpha",
+            "beta"
+        ],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "changed",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "beta": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "obligations": [
+                    {
+                        "kind": "dependent",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    },
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "core": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "full": false,
+                "obligations": [
+                    {
+                        "kind": "selected",
+                        "witness": [
+                            "apps/alpha/web/views/test_helper.py"
+                        ]
+                    },
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "variants": {
+                    "fast": {
+                        "files": [
+                            "apps/alpha/web/views/test_helper.py"
+                        ],
+                        "rest_later": [
+                            "gate"
+                        ],
+                        "run": "subset"
+                    },
+                    "slow": {
+                        "later": [
+                            "gate"
+                        ],
+                        "run": "deferred"
+                    }
+                },
+                "verdict": "run"
+            },
+            "delta": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "later": [
+                    "gate"
+                ],
+                "obligations": [
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "deferred"
+            },
+            "gamma": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "later": [
+                    "gate"
+                ],
+                "obligations": [
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "deferred"
+            }
+        },
+        "testless": []
+    },
     "alpha_model_local": {
         "admission": {
             "ignored": [],
@@ -1715,7 +1899,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha",
                     "models"
@@ -1901,7 +2085,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha",
                     "tests"
@@ -2099,7 +2283,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha",
                     "tests"
@@ -2108,7 +2292,7 @@
                 "targets": "all"
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma"
                 ],
@@ -2244,9 +2428,7 @@
     },
     "alpha_tests_beside_owners_review": {
         "admission": {
-            "ignored": [
-                "apps/beta/owners.yaml"
-            ],
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -2288,7 +2470,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha",
                     "tests"
@@ -2297,7 +2479,7 @@
                 "targets": "all"
             },
             {
-                "admitted_by": null,
+                "admitted_by": "start_only",
                 "matched_rules": [
                     "unit:beta",
                     "start_only"
@@ -2471,7 +2653,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha",
                     "tests"
@@ -2602,9 +2784,7 @@
     },
     "alpha_web_module_deleted_beside_gamma_contract_review": {
         "admission": {
-            "ignored": [
-                "apps/alpha/web/views/helper.py"
-            ],
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -2672,7 +2852,7 @@
                 ]
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma"
                 ],
@@ -2846,7 +3026,7 @@
                 "targets": []
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma"
                 ],
@@ -2939,7 +3119,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "inputs:apps/alpha/catalog/**",
                     "unit:alpha",
@@ -3145,7 +3325,7 @@
                 "targets": "all"
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -3355,7 +3535,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha"
                 ],
@@ -3509,7 +3689,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -3654,7 +3834,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha"
                 ],
@@ -3802,7 +3982,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -3942,7 +4122,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -4082,7 +4262,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -4222,7 +4402,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -4367,7 +4547,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha",
                     "tests"
@@ -4516,7 +4696,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -4656,7 +4836,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -4801,7 +4981,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha"
                 ],
@@ -4949,7 +5129,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -5086,7 +5266,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -5230,7 +5410,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "inputs:apps/alpha/catalog/**",
                     "unit:alpha",
@@ -5341,7 +5521,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:delta"
                 ],
@@ -5495,7 +5675,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:delta"
                 ],
@@ -5508,7 +5688,7 @@
                 ]
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -5706,7 +5886,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:delta"
                 ],
@@ -5879,7 +6059,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:delta"
                 ],
@@ -5891,7 +6071,7 @@
                 ]
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -6031,6 +6211,86 @@
         },
         "testless": []
     },
+    "docs_linked_into_alpha_only_review": {
+        "admission": {
+            "ignored": [
+                "docs/README.md"
+            ],
+            "started": false,
+            "uncertain": []
+        },
+        "decisions": {},
+        "diagnostics": [],
+        "evidence": {
+            "chooser": {
+                "full_run": [],
+                "present": true,
+                "reason": "",
+                "sees_cascades": true,
+                "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
+                "status": "ok"
+            },
+            "imports": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "cd9b7b90fb568a2e9029e9dea88eb577ce2883b2627c8ebd4ae43ee91258058f"
+            },
+            "links": {
+                "present": true,
+                "reason": "",
+                "sha256": "950d0140b9d123283ad0b4ef70b01d391f0ee6158c89e174030fed2ad9bf9156"
+            },
+            "schema": {
+                "complete": false,
+                "present": false,
+                "reason": "not read: no trigger changed",
+                "triggered": false
+            }
+        },
+        "files": [
+            {
+                "admitted_by": null,
+                "matched_rules": [
+                    "tests_beside",
+                    "empty_ok_beside:core",
+                    "link:apps/alpha/GUIDE.md"
+                ],
+                "path": "docs/README.md",
+                "targets": []
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:e35856053e3f12e7679db22e849ac86abda46f6e239a75e5061430e5c182927b",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [
+            "alpha",
+            "beta"
+        ],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "verdict": "unaffected"
+            },
+            "beta": {
+                "verdict": "unaffected"
+            },
+            "core": {
+                "verdict": "unaffected"
+            },
+            "delta": {
+                "verdict": "unaffected"
+            },
+            "gamma": {
+                "verdict": "unaffected"
+            }
+        },
+        "testless": []
+    },
     "docs_only_review": {
         "admission": {
             "ignored": [
@@ -6162,7 +6422,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma"
                 ],
@@ -6314,7 +6574,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma",
                     "tests"
@@ -6474,7 +6734,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma"
                 ],
@@ -6574,7 +6834,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha",
                     "tests"
@@ -6783,7 +7043,7 @@
                 "targets": []
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -6912,9 +7172,7 @@
     },
     "gamma_vendor_deleted_beside_shared_review": {
         "admission": {
-            "ignored": [
-                "apps/gamma/vendor/client.py"
-            ],
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -6980,7 +7238,7 @@
                 ]
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -7175,7 +7433,7 @@
                 ]
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -7426,7 +7684,7 @@
         },
         "files": [
             {
-                "admitted_by": "joins",
+                "admitted_by": "joins_with_shared",
                 "matched_rules": [
                     "unit:gamma",
                     "joins",
@@ -7438,7 +7696,7 @@
                 ]
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -7615,7 +7873,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:beta"
                 ],
@@ -7813,7 +8071,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma",
                     "tests"
@@ -7958,7 +8216,7 @@
                 "targets": []
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma",
                     "tests_beside"
@@ -8052,7 +8310,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha"
                 ],
@@ -8194,7 +8452,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma"
                 ],
@@ -8336,7 +8594,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma"
                 ],
@@ -8478,7 +8736,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:delta",
                     "link:apps/gamma/vendor/impl.py"
@@ -8633,7 +8891,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma",
                     "tests"
@@ -8776,7 +9034,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma"
                 ],
@@ -8917,7 +9175,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:beta"
                 ],
@@ -9059,7 +9317,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma",
                     "tests"
@@ -9202,7 +9460,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:delta"
                 ],
@@ -9352,7 +9610,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma",
                     "tests"
@@ -9540,7 +9798,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma"
                 ],
@@ -9675,7 +9933,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:delta",
                     "link:apps/gamma/vendor/impl.py"
@@ -9780,7 +10038,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "inputs:apps/alpha/catalog/**",
                     "unit:alpha",
@@ -9960,7 +10218,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "inputs:apps/alpha/catalog/**",
                     "unit:alpha",
@@ -10114,7 +10372,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:delta"
                 ],
@@ -10313,9 +10571,7 @@
     },
     "owners_beside_gamma_vendor_review": {
         "admission": {
-            "ignored": [
-                "apps/beta/owners.yaml"
-            ],
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -10350,7 +10606,7 @@
         },
         "files": [
             {
-                "admitted_by": null,
+                "admitted_by": "start_only",
                 "matched_rules": [
                     "unit:beta",
                     "start_only"
@@ -10411,9 +10667,7 @@
     },
     "owners_only_review": {
         "admission": {
-            "ignored": [
-                "apps/beta/owners.yaml"
-            ],
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -10448,7 +10702,7 @@
         },
         "files": [
             {
-                "admitted_by": null,
+                "admitted_by": "start_only",
                 "matched_rules": [
                     "unit:beta",
                     "start_only"
@@ -10531,7 +10785,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "run_all"
                 ],
@@ -10999,7 +11253,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared",
                     "reach:schema"
@@ -11186,7 +11440,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared",
                     "reach:schema"
@@ -11372,7 +11626,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared",
                     "reach:schema"
@@ -11552,7 +11806,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared",
                     "reach:schema"
@@ -11730,7 +11984,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared",
                     "reach:schema"
@@ -11916,7 +12170,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha"
                 ],
@@ -11924,7 +12178,7 @@
                 "targets": "all"
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared",
                     "reach:schema"
@@ -12119,7 +12373,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:alpha",
                     "tests"
@@ -12128,7 +12382,7 @@
                 "targets": "all"
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared",
                     "reach:schema"
@@ -12325,7 +12579,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -12473,7 +12727,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -12586,9 +12840,7 @@
     },
     "shared_empty_ok_beside_owners_review": {
         "admission": {
-            "ignored": [
-                "shared/owners.yaml"
-            ],
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -12635,7 +12887,7 @@
         },
         "files": [
             {
-                "admitted_by": null,
+                "admitted_by": "start_only",
                 "matched_rules": [
                     "shared",
                     "start_only"
@@ -12644,7 +12896,7 @@
                 "targets": []
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared",
                     "empty_ok:core"
@@ -12824,7 +13076,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared",
                     "empty_ok:core"
@@ -12999,7 +13251,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:gamma"
                 ],
@@ -13019,7 +13271,7 @@
                 "targets": []
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared",
                     "empty_ok:core"
@@ -13190,7 +13442,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -13198,7 +13450,7 @@
                 "targets": "all"
             },
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared",
                     "empty_ok:core"
@@ -13395,7 +13647,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -13584,7 +13836,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -13765,7 +14017,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "shared"
                 ],
@@ -13941,7 +14193,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [],
                 "path": "apps/loose.py",
                 "targets": "all"
@@ -14073,7 +14325,7 @@
         },
         "files": [
             {
-                "admitted_by": "admit",
+                "admitted_by": "paths",
                 "matched_rules": [
                     "unit:delta",
                     "link:apps/gamma/vendor/impl.py"

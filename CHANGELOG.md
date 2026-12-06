@@ -3,7 +3,7 @@
 ## Unreleased
 
 **The plan says why it widened and what each changed file did.** Three keys are new, and plan format stays 1:
-`admission.ignored` lists the changed files the plan leaves out, `diagnostics` lists each place that added
+`admission.ignored` lists the changed files that play no part in the plan, `diagnostics` lists each place that added
 `uncertain` or `selector_full` or converted a kind, with a fixed code, its source and the targets, and `files` says per
 changed file how it got into the plan, every rule that matches it, and the targets it stands behind. A selector's entry
 in the evidence summary has `present`, so a missing file no longer reads like a real `not_run`. `--explain` prints the
