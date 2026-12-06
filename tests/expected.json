@@ -6266,10 +6266,7 @@
             "config": "sha256:e35856053e3f12e7679db22e849ac86abda46f6e239a75e5061430e5c182927b",
             "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
         },
-        "reached": [
-            "alpha",
-            "beta"
-        ],
+        "reached": [],
         "stage": "review",
         "stage_source": "test",
         "targets": {

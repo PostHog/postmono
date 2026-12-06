@@ -10,6 +10,10 @@ in the evidence summary has `present`, so a missing file no longer reads like a 
 ignored files and one line per diagnostic. Readers must ignore keys they do not know within format 1; the reference now
 says so.
 
+**`reached` is empty when nothing started.** A link placed a changed path even when no file started the plan, so
+`reached` could name units while every target was unaffected. A caller that scopes work by `reached` only reads it
+for a target that runs, so no run changes.
+
 ## 0.1.0
 
 **PostMono is a package of its own.** The planner core that lived in the PostHog monorepo under

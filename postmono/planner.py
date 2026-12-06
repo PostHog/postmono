@@ -770,7 +770,8 @@ class Planner:
             targets[unit] = applier.unit(unit, obligations) if started else {"verdict": "unaffected"}
         for suite in self.config.suites:
             targets[suite.id] = applier.suite(suite, obligations) if started else {"verdict": "unaffected"}
-        reached = [unit for unit in self.inventory.ids if obligations.kinds(unit) & set(REACHED_KINDS)]
+        # A link places a changed path even when nothing started, but then every target is unaffected.
+        reached = [unit for unit in self.inventory.ids if started and obligations.kinds(unit) & set(REACHED_KINDS)]
         return {
             "format": PLAN_FORMAT,
             "stage": stage.name,

@@ -120,6 +120,8 @@ def test_invariants_hold_on_every_stage(name: str, tmp_path: Path) -> None:
     for (name, full_pass), (plan, raw) in plans.items():
         assert run.pick(stage=name, full_pass=full_pass)[1] == raw, "two runs gave different bytes"
         stage = by_stage[name]
+        if not plan["admission"]["started"]:
+            assert plan["reached"] == [], "a plan that nothing started reached units"
         targets = plan["targets"]
         if stage.get("everything"):
             skips = run.facts().get("skips", {})

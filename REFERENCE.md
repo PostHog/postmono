@@ -320,7 +320,7 @@ The plan lists every unit and suite with a verdict: `run`, `deferred` (with `lat
 - `admission` says whether anything `started` the plan, lists under `uncertain` the admitted files that no rule claims, and lists under `ignored` the changed files that the plan leaves out. See [Ignored files](#ignored-files).
 - `diagnostics` lists each place that widened the obligations, with a code. See [Diagnostics](#diagnostics).
 - `files` has one record per changed file: how it got into the plan, the rules that match it and the targets it stands behind. See [Files](#files).
-- `reached` lists the units with a `changed`, `input`, `dependent` or `transitive_dependent` obligation.
+- `reached` lists the units with a `changed`, `input`, `dependent` or `transitive_dependent` obligation. It is empty when nothing started.
 - `inputs` holds the digests of the policy and the facts.
 - `testless` repeats `[units] testless`, less names with no unit directory: units whose directory holds no test module, which a runner gives no job whatever their verdict.
 - The `evidence` summary has one entry per evidence source, with the reason the source was not used, if any. It also has `sha256`, the hex digest of the file's bytes, for every file `pick` read, so a recorded artifact can be checked against what the plan used.
