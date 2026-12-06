@@ -715,6 +715,21 @@ def test_check_with_root_refuses_an_inputs_unit_with_no_directory(tmp_path: Path
     assert Cli().run(["check", "--root", str(MODEL_REPO), "--config", str(config)]) == EXIT_NO_PLAN
 
 
+def test_check_with_root_warns_about_a_glob_that_matches_no_tracked_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = committed_repo(tmp_path)
+    config = root / "postmono.toml"
+    config.write_text(config.read_text().replace('"apps/*/vendor/**"', '"apps/*/vendr/**"', 1))
+    git(root, "commit", "--quiet", "-am", "rename")
+
+    assert Cli().run(["check", "--root", str(root)]) == 0
+
+    warnings = capsys.readouterr().err
+    assert "[admit] joins names 'apps/*/vendr/**', which matches no tracked file" in warnings
+    assert "[admit] paths names 'apps/**'" not in warnings
+
+
 def test_core_names_no_repo_and_no_stage() -> None:
     forbidden = re.compile(r"posthog|django|products|snob|trunk|github|GITHUB_", re.IGNORECASE)
     stage_literal = re.compile(r"[\"'](draft|ready|queue|recovery|unnarrowed|master|forced)[\"']")

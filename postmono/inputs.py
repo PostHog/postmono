@@ -133,6 +133,17 @@ class RevisionReader:
             raise InputError(f"cannot resolve {revision}: {error}") from error
 
 
+class TrackedFiles:
+    def list(self, root: Path) -> list[str] | None:
+        """The files git tracks under `root`, relative to it, or None when `root` is no git checkout."""
+        command = ["git", "ls-files", "-z"]
+        try:
+            output = subprocess.run(command, cwd=root, capture_output=True, check=True).stdout.decode("utf-8")
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            return None
+        return [file for file in output.split("\0") if file]
+
+
 @dataclass(frozen=True)
 class Facts:
     stage: str

@@ -1,5 +1,6 @@
 import re
 import json
+import bisect
 import hashlib
 import tomllib
 import itertools
@@ -465,6 +466,59 @@ class ConfigChecker:
             missing = sorted(set(rule.units) - set(unit_ids))
             if missing:
                 raise ConfigError(f"[[inputs]] {rule.path!r} names {', '.join(missing)}, which is no unit directory")
+
+    def unmatched_globs(self, tracked: list[str]) -> list[str]:
+        """Each policy glob that matches no tracked file, as a warning. Needs the repo, so `check --root` runs it.
+
+        A glob that matches nothing is often a path that a rename or a deletion left behind, and an admitting or
+        claiming glob that drifted away from its files stops seeing them. Some globs name paths that do not exist yet,
+        so this warns and does not refuse.
+        """
+        files = sorted(tracked)
+        warnings: list[str] = []
+        for where, pattern in self._named_globs():
+            if not self._matches_any(pattern, files):
+                warnings.append(f"{where} names {pattern!r}, which matches no tracked file")
+        return warnings
+
+    def _named_globs(self) -> list[tuple[str, str]]:
+        config = self.config
+        named: list[tuple[str, GlobSet]] = [
+            ("[admit] paths", config.admit),
+            ("[admit] start_only", config.start_only),
+            ("[admit] runtime", config.runtime),
+            ("[admit] joins", config.joins),
+            ("[admit] joins_always", config.joins_always),
+            ("[admit] joins_with_shared", config.joins_with_shared),
+            ("[units] tests", config.tests),
+            ("[units] models", config.models),
+            ("[units] data", config.data),
+            ("[units] tests_beside", config.tests_beside),
+            ("[shared] paths", config.shared),
+            ("[run_all] paths", config.run_all),
+        ]
+        named += [("[[inputs]] path", rule.paths) for rule in config.inputs]
+        for suite in config.suites:
+            named += [(f"suite {suite.id!r} empty_ok", suite.empty_ok)]
+            named += [(f"suite {suite.id!r} empty_ok_beside", suite.empty_ok_beside)]
+        named += [(f"evidence {source.name!r} triggers", source.triggers) for source in config.evidence]
+        return [(where, pattern) for where, globs in named for pattern in globs.include]
+
+    def _matches_any(self, pattern: str, files: list[str]) -> bool:
+        """Matches only the files under the pattern's leading directories that hold no wildcard."""
+        directories: list[str] = []
+        for segment in pattern.split("/")[:-1]:
+            if not is_literal(segment):
+                break
+            directories.append(segment)
+        prefix = "/".join(directories) + "/" if directories else ""
+        globs = GlobSet([pattern])
+        for file in files[bisect.bisect_left(files, prefix) :]:
+            if not file.startswith(prefix):
+                return False
+            if globs.match(file):
+                return True
+        return False
 
     def _check_evidence(self) -> None:
         if len(self.config.evidence_of_kind("graph")) > 1:
