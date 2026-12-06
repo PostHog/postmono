@@ -9,8 +9,11 @@ graph from the same format 2 `watched` answer that `pick` reads. `postmono check
 `lanes` and `check` take `--model`. A policy without a `[lanes]` table is unaffected. See
 [Lanes](REFERENCE.md#lanes).
 
-**Bad lane evidence widens.** A `lane_map` with an empty lane set, a lane outside the partition, or an
+**Bad or unstamped lane evidence widens.** A `lane_map` with an empty lane set, a lane outside the partition, or an
 owned file without its owner lane reads as unknown, so every partition file claims every partition lane.
+`postmono lanes --require-stamps` reads a fact without a head stamp, or a `reached` or `crates_affected` fact
+without a base stamp, as unknown, as `pick --require-stamps` does. It needs `--head` and `--base`, resolves both,
+and exits 2 when `--root` has not checked out `--head`.
 
 ## 0.1.0
 

@@ -154,6 +154,12 @@ class Cli:
         lanes.add_argument("--evidence-dir", type=Path, help="where the lane fact files sit")
         lanes.add_argument("--head", help="read a fact stamped with another head as unknown")
         lanes.add_argument("--base", help="read a fact stamped with another base as unknown")
+        lanes.add_argument(
+            "--require-stamps",
+            action="store_true",
+            help="read a fact without a head stamp, or a diff fact without a base stamp, as unknown; needs --base and "
+            "--head",
+        )
         lanes.add_argument("--out", type=Path, required=True, help="where to write lanes.json")
         lanes.add_argument("--per-file", action="store_true", help="also write each file's claim alone")
         check = commands.add_parser("check", help="check the policy file")
@@ -200,17 +206,31 @@ class Cli:
             sys.stderr.write(f"postmono: {error}\n")
             return EXIT_NO_PLAN
 
+    def _stamped_revisions(self, root: Path, head: str | None, base: str | None) -> tuple[str, str]:
+        """The full SHAs of --head and --base, for a run that requires stamps."""
+        if head is None or base is None:
+            raise InputError("--require-stamps needs --base and --head, since the file list names no revision")
+        revision_reader = RevisionReader()
+        head_sha, base_sha = revision_reader.sha(root, head), revision_reader.sha(root, base)
+        # Deletions are read from the tree under --root, so a checkout of another commit would claim for another tree.
+        if revision_reader.sha(root, "HEAD") != head_sha:
+            raise InputError(f"--root has not checked out --head {head_sha}, so its files are another tree's")
+        return head_sha, base_sha
+
     def _lanes(self, args: argparse.Namespace) -> int:
         root: Path = args.root
+        head, base = args.head, args.base
+        if args.require_stamps:
+            head, base = self._stamped_revisions(root, head, base)
         model = self._lane_model(args)
         if model is None:
             raise ConfigError("the policy has no [lanes] table")
         files = read_changed_files(args.files)
-        facts = LaneFacts(model, args.evidence_dir, args.head, args.base)
+        facts = LaneFacts(model, args.evidence_dir, head, base, args.require_stamps)
         engine = LaneEngine(model, facts)
         # A path the head tree no longer holds was deleted or renamed away.
         deleted = frozenset(file for file in files if not (root / file).exists())
-        report = LanesReport(engine, facts, args.head, model.digest).build(files, deleted, args.per_file)
+        report = LanesReport(engine, facts, head, model.digest).build(files, deleted, args.per_file)
         args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
         return 0
 

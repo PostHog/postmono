@@ -1,5 +1,6 @@
 import json
 import tomllib
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -82,13 +83,15 @@ def queue_map(files: dict[str, list[str]], packages: dict[str, list[str]] | None
     return {"queue-map.json": ("lane_map", {"files": files, "packages": packages or {"@m/shared": ["q:b"]}})}
 
 
-def write_facts(directory: Path, overrides: dict[str, Any]) -> None:
+def write_facts(directory: Path, overrides: dict[str, Any], head: str | None = None, base: str | None = None) -> None:
+    """Writes every fact. `head` stamps each envelope, and `base` stamps the facts that describe one diff."""
     directory.mkdir(parents=True, exist_ok=True)
     for file, entry in {**DEFAULT_FACTS, **overrides}.items():
         if entry is None:
             continue
         kind, data = entry
-        envelope = {"format": 1, "kind": kind, "head": None, "base": None, "complete": True, "data": data}
+        diff_base = base if kind in ("reached", "crates_affected") else None
+        envelope = {"format": 1, "kind": kind, "head": head, "base": diff_base, "complete": True, "data": data}
         (directory / file).write_text(json.dumps(data if kind == "watched" else envelope))
 
 
@@ -294,17 +297,22 @@ def test_lanes_claim(
     assert answer(tmp_path, files, deleted, overrides) == expected
 
 
-def run_lanes(
-    tmp_path: Path, files: list[str], overrides: dict[str, Any], extra: list[str] | None = None
-) -> tuple[int, Path]:
+def lanes_cli(tmp_path: Path, files: list[str], extra: list[str] | None = None) -> tuple[int, Path]:
+    """Runs `lanes` on the facts already written under tmp_path/facts, with tmp_path as the root."""
     facts = tmp_path / "facts"
-    write_facts(facts, overrides)
     changed = tmp_path / "changed.txt"
     changed.write_text("".join(f"{file}\n" for file in files))
     out = tmp_path / "lanes.json"
     argv = ["lanes", "--root", str(tmp_path), "--config", str(LANES_TOML), "--files", str(changed)]
     argv += ["--evidence-dir", str(facts), "--out", str(out), *(extra or [])]
     return Cli().run(argv), out
+
+
+def run_lanes(
+    tmp_path: Path, files: list[str], overrides: dict[str, Any], extra: list[str] | None = None
+) -> tuple[int, Path]:
+    write_facts(tmp_path / "facts", overrides)
+    return lanes_cli(tmp_path, files, extra)
 
 
 def test_lanes_json_names_unknown_and_the_evidence_it_missed(tmp_path: Path) -> None:
@@ -379,6 +387,71 @@ def test_stale_head_stamp_reads_as_unknown(tmp_path: Path) -> None:
     model = LaneModelReader(LANES_TOML).read()
     engine = LaneEngine(model, LaneFacts(model, facts, "new", None))
     assert engine.answer(["queue/src/a/x.ts"], frozenset()).targets == ("q:a", "q:b")
+
+
+def git(repo: Path, *args: str) -> str:
+    command = ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+    return subprocess.run([*command, *args], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def committed_root(root: Path) -> tuple[str, str]:
+    """A repo with two commits, so HEAD~1 and HEAD resolve. Returns the base and head SHAs."""
+    git(root, "init", "--quiet")
+    (root / "a.txt").write_text("base\n")
+    git(root, "add", "a.txt")
+    git(root, "commit", "--quiet", "-m", "base")
+    (root / "a.txt").write_text("head\n")
+    git(root, "commit", "--quiet", "-am", "head")
+    return git(root, "rev-parse", "HEAD~1"), git(root, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize(
+    ("unstamped", "require", "missing"),
+    [
+        (None, True, []),
+        (("affected.json", "base"), False, []),
+        (("affected.json", "base"), True, ["affected"]),
+        (("affected.json", "head"), True, ["affected"]),
+        (("crates.json", "head"), True, ["crates"]),
+    ],
+    ids=[
+        "stamps-match",
+        "missing-stamp-not-required",
+        "diff-fact-needs-a-base-stamp",
+        "diff-fact-needs-a-head-stamp",
+        "tree-fact-needs-a-head-stamp",
+    ],
+)
+def test_require_stamps_reads_an_unstamped_fact_as_unknown(
+    tmp_path: Path, unstamped: tuple[str, str] | None, require: bool, missing: list[str]
+) -> None:
+    base, head = committed_root(tmp_path)
+    # The crate closure reads the crate inventory, a tree fact, and the closure answer, a diff fact.
+    write_facts(tmp_path / "facts", {"affected.json": ("crates_affected", {"crates": ["users-proto"]})}, head, base)
+    if unstamped is not None:
+        file, key = unstamped
+        path = tmp_path / "facts" / file
+        path.write_text(json.dumps({**json.loads(path.read_text()), key: None}))
+    # Only a run that requires stamps resolves revisions, so the other compares the SHAs as given.
+    extra = ["--head", "HEAD", "--base", "HEAD~1", "--require-stamps"] if require else ["--head", head, "--base", base]
+    code, out = lanes_cli(tmp_path, ["crates.lock"], extra)
+    assert code == 0
+    report = json.loads(out.read_text())
+    assert report["evidence_missing"] == missing
+    assert report["head"] == head
+
+
+@pytest.mark.parametrize("problem", ["no-base", "another-checkout"])
+def test_require_stamps_writes_nothing_without_the_revisions_checked_out(tmp_path: Path, problem: str) -> None:
+    base, head = committed_root(tmp_path)
+    write_facts(tmp_path / "facts", {}, head, base)
+    extra = ["--head", head, "--require-stamps"]
+    if problem == "another-checkout":
+        git(tmp_path, "checkout", "--quiet", base)
+        extra += ["--base", base]
+    code, out = lanes_cli(tmp_path, ["web/a.js"], extra)
+    assert code == EXIT_NO_PLAN
+    assert not out.exists()
 
 
 @pytest.mark.parametrize(

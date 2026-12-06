@@ -333,7 +333,8 @@ It reads the `[lanes]` table of the policy file, the changed paths (one per line
 It refuses the table as `pick` refuses the rest of the policy: an unknown key, a value of the wrong type, or a path, glob, root or alias that is no relative path inside the repo exits 2.
 
 ```sh
-postmono lanes --root . --model model.json --files changed.txt --evidence-dir lane-facts/ --out lanes.json [--per-file]
+postmono lanes --root . --model model.json --files changed.txt --evidence-dir lane-facts/ --out lanes.json \
+  [--head <sha> --base <sha> [--require-stamps]] [--per-file]
 ```
 
 Every rule leans towards claiming more.
@@ -350,6 +351,7 @@ A file no rule claims, a lane a rule cannot name in full, and unknown evidence a
 
 When the change widens, `lanes.json` claims the universe. When the universe cannot be enumerated (an inventory fact is unknown), `status` is `unknown` and `targets` is null, which is a different statement from "every lane".
 A missing or unreadable file list, a policy without a valid `[lanes]` table, or a unit fact that is missing, writes no file and exits 2.
+With `--require-stamps`, a missing `--base` or `--head`, a revision `git rev-parse` cannot resolve, or a `--root` that has not checked out `--head` also writes no file and exits 2.
 `postmono check` reads the `[lanes]` table too, so a table `lanes` would refuse fails its own pull request.
 
 `lanes.json` also carries:
@@ -376,6 +378,12 @@ Every other **lane fact** shares one envelope, and a missing file, another `form
 ```
 
 `data` per kind: `units` `{"units": [...]}`; `names` `{"names": [...]}`; `crates` as above; `lane_map` `{"files": {path: [lanes]}, "packages": {name: [lanes]}}`; `linked` `{"dirs": {dir: [packages]}}`; `globs` `{"units": {unit: {"include": [...], "exclude": [...]}}}`; `languages` `{"files": {path: [languages]}}`; `files` `{"files": [...]}`; `reached` `{"lanes": [...]}`; `crates_affected` `{"crates": [...]}`.
+
+A fact without a `head` or `base` stamp is read without that comparison, unless `--require-stamps` is given.
+With `--require-stamps`, `lanes` resolves `--head` and `--base` to full SHAs as `pick` does, and a fact without a `head` stamp reads as unknown.
+A `reached` or `crates_affected` fact also needs a `base` stamp then, since its producer compares the two revisions and its answer holds for one diff only.
+Every other kind describes the head tree alone and needs only `head`.
+The file list names no revision, so `--require-stamps` needs both `--head` and `--base`.
 
 A file that the `lane_map` leaves out claims only its owner lane, so the engine trusts the map to be right in full.
 The map reads as unknown, so every file the partition places and every file in a linked package claims every partition lane, when one of its lane sets is empty or names a lane outside `[lanes.partition] lanes`, or when a file whose owner names a lane leaves out that lane.

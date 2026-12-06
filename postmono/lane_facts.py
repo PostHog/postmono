@@ -9,6 +9,8 @@ from postmono.lanes_model import LaneModel
 FORMAT = 1
 # Hoglint's own `watched` answer, which pick reads too.
 WATCHED_FORMAT = 2
+# The kinds whose producer reads the base as well as the head. Their answer holds for one diff only.
+DIFF_KINDS = ("reached", "crates_affected")
 
 
 @dataclass(frozen=True)
@@ -77,14 +79,23 @@ class LaneFacts:
     """The fact files one lanes run reads, each loaded on first use.
 
     A missing, unreadable or mistyped file, a stale stamp, or a file that says it is incomplete reads as unknown, and
-    the engine widens on unknown exactly as it would without the fact. `read` and `missing` name what the run consulted.
+    the engine widens on unknown exactly as it would without the fact. With `require_stamps`, a fact without a head
+    stamp, or a diff fact without a base stamp, reads as unknown too. `read` and `missing` name what the run consulted.
     """
 
-    def __init__(self, model: LaneModel, directory: Path | None, head: str | None, base: str | None) -> None:
+    def __init__(
+        self,
+        model: LaneModel,
+        directory: Path | None,
+        head: str | None,
+        base: str | None,
+        require_stamps: bool = False,
+    ) -> None:
         self.model = model
         self.directory = directory
         self.head = head
         self.base = base
+        self.require_stamps = require_stamps
         self.read: set[str] = set()
         self.missing: set[str] = set()
         self.problems: dict[str, str] = {}
@@ -109,9 +120,14 @@ class LaneFacts:
             raise BadFact(f"{evidence.file} has kind {raw.get('kind')!r}, not {evidence.kind!r}")
         if raw.get("complete") is not True:
             raise BadFact(f"{evidence.file} says it is incomplete")
+        reads_base = evidence.kind in DIFF_KINDS
         for key, expected in (("head", self.head), ("base", self.base)):
             stamp = raw.get(key)
-            if expected is not None and stamp is not None and stamp != expected:
+            if stamp is None:
+                if self.require_stamps and (key == "head" or reads_base):
+                    raise BadFact(f"{evidence.file} has no {key} stamp")
+                continue
+            if expected is not None and stamp != expected:
                 raise BadFact(f"{evidence.file} describes {key} {stamp}, not {expected}")
         return raw.get("data")
 
