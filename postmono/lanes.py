@@ -221,8 +221,14 @@ class LaneEngine:
             return True
         files = self.facts.files(rule.evidence)
         if files is None:
-            return rule.fallback_paths is not None and rule.fallback_paths.match(file)
+            return rule.fallback_paths is None or rule.fallback_paths.match(file)
         return file in files
+
+    def _unknown_membership(self, rule: LaneRule) -> bool:
+        """Whether the rule is limited to the files of a fact that is unknown, with no fallback_paths to decide."""
+        if rule.evidence is None or rule.kind not in ("claim", "add") or rule.fallback_paths is not None:
+            return False
+        return self.facts.files(rule.evidence) is None
 
     def _apply(self, rule: LaneRule, file: str, run: LaneRun) -> str:
         if rule.kind == "inert":
@@ -255,6 +261,9 @@ class LaneEngine:
             if not self._applies(rule, file):
                 continue
             outcome = self._apply(rule, file, run)
+            # The fact may or may not list the file, so it claims the rule's lanes and what the next rules claim.
+            if outcome == Outcome.DONE and self._unknown_membership(rule):
+                continue
             if outcome != Outcome.NEXT:
                 return outcome
         # A file no rule claimed would read as "parallel with everything", which is how conflicts land together.

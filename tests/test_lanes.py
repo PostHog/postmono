@@ -166,6 +166,13 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
     ("unavailable-next-hands-to-next-rule", ["web/agent/a.js"], [], WITHOUT_GAMMA, FRONT_ALL - {"front:gamma"}),
     ("unavailable-next-claims-while-available", ["web/agent/a.js"], [], {}, {"back:gamma", "front:gamma"}),
     ("evidence-rule-claims-its-files", ["shared/registry.json"], [], {}, {"extra"}),
+    (
+        "evidence-rule-without-its-fact-claims-and-goes-on",
+        ["shared/registry.json"],
+        [],
+        {"extra-files.json": None},
+        BACK_ALL | {"extra"},
+    ),
     ("if-target-skips-without-the-target", ["shared/registry.json"], [], WITHOUT_GAMMA, BACK_ALL - {"back:gamma"}),
     ("linked-package-adds-its-importers", ["shared/queue-lib/a.ts"], [], {}, BACK_ALL | {"q:b"}),
     (
