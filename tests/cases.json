@@ -901,6 +901,17 @@
             }
         }
     },
+    "schema_reach_unknown_target_review": {
+        "stage": "review",
+        "diff": ["M\tshared/schema.json"],
+        "evidence": {
+            "schema-reach.json": {
+                "format": 1,
+                "complete": true,
+                "targets": ["core", "omega"]
+            }
+        }
+    },
     "schema_with_alpha_full_pass_review": {
         "facts": {
             "stage": "review",
