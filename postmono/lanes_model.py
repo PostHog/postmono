@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from postmono.config import ConfigError
+from postmono.config import ConfigError, TableReader
 from postmono.globs import GlobSet
 from postmono.paths import is_repo_path
 
@@ -205,7 +205,7 @@ class LaneModel:
         return None
 
 
-class LaneModelReader:
+class LaneModelReader(TableReader):
     """Reads the [lanes] table of a policy file and refuses a model the engine could not apply.
 
     Like ConfigReader, it refuses a key it does not know, a value of the wrong type, and a path or glob that is no
@@ -216,32 +216,28 @@ class LaneModelReader:
     def __init__(self, path: Path) -> None:
         self.path = path
 
-    def read(self) -> LaneModel:
-        try:
-            data = tomllib.loads(self.path.read_bytes().decode())
-        except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
-            raise ConfigError(f"cannot read {self.path}: {error}") from error
-        return self._from(data)
-
-    def declares_lanes(self, model: bool) -> bool:
-        """Whether the file has a [lanes] table at all. An unreadable file counts as declaring one, so the read that
-        follows reports why."""
+    def _load(self, model: bool) -> dict[str, Any]:
+        """The policy file as TOML, or a built model as JSON."""
         try:
             raw = self.path.read_bytes()
             data = json.loads(raw) if model else tomllib.loads(raw.decode())
-        except (OSError, ValueError, UnicodeDecodeError, RecursionError):
-            return True
-        return not isinstance(data, dict) or "lanes" in data
-
-    def read_model(self) -> LaneModel:
-        """Reads the [lanes] table a built model carries over from the policy file. The digest is the same either way,
-        since both are the normalized table."""
-        try:
-            data = json.loads(self.path.read_bytes())
-        except (OSError, ValueError, UnicodeDecodeError, RecursionError) as error:
+        except (OSError, ValueError, RecursionError) as error:
             raise ConfigError(f"cannot read {self.path}: {error}") from error
         if not isinstance(data, dict):
             raise ConfigError(f"{self.path} is not a JSON object")
+        return data
+
+    def read(self) -> LaneModel:
+        return self._from(self._load(model=False))
+
+    def read_declared(self, model: bool) -> LaneModel | None:
+        """Reads the [lanes] table, or returns None when the file has none. An unreadable file raises.
+
+        A built model carries the table over from the policy file. The digest is the same either way, since both are
+        the normalized table."""
+        data = self._load(model)
+        if "lanes" not in data:
+            return None
         return self._from(data)
 
     def _from(self, data: dict[str, Any]) -> LaneModel:
@@ -253,24 +249,11 @@ class LaneModelReader:
         LaneModelChecker(model).check()
         return model
 
-    def _keys(self, table: dict[str, Any], known: tuple[str, ...], where: str) -> None:
-        unknown = sorted(set(table) - set(known))
-        if unknown:
-            raise ConfigError(f"{where} has unknown keys {', '.join(unknown)}")
-
     def _strings(self, table: dict[str, Any], key: str, where: str) -> tuple[str, ...]:
         value = table.get(key, [])
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
             raise ConfigError(f"{where} {key} must be a list of strings")
         return tuple(value)
-
-    def _globs(self, table: dict[str, Any], key: str, where: str) -> tuple[str, ...]:
-        """A list of path globs, each of which, less a leading `!`, must be spelled as git spells a repo path."""
-        patterns = self._strings(table, key, where)
-        for pattern in patterns:
-            if not is_repo_path(pattern.removeprefix("!")):
-                raise ConfigError(f"{where} {key} names {pattern!r}, which is no relative path inside the repo")
-        return patterns
 
     def _string(self, table: dict[str, Any], key: str, where: str) -> str:
         value = table.get(key)
@@ -289,18 +272,6 @@ class LaneModelReader:
         if not is_repo_path(root):
             raise ConfigError(f"{where} root {root!r} is no relative path inside the repo")
         return root
-
-    def _table(self, data: dict[str, Any], key: str, where: str) -> dict[str, Any]:
-        value = data.get(key, {})
-        if not isinstance(value, dict):
-            raise ConfigError(f"{where} must be a table")
-        return value
-
-    def _rows(self, data: dict[str, Any], key: str, where: str) -> list[dict[str, Any]]:
-        rows = data.get(key, [])
-        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-            raise ConfigError(f"{where} must be an array of tables")
-        return rows
 
     def _string_map(self, data: dict[str, Any], key: str, where: str) -> dict[str, str]:
         table = self._table(data, key, where)

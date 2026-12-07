@@ -2,6 +2,7 @@ import json
 import hashlib
 import tomllib
 import itertools
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -199,7 +200,45 @@ class Config:
         return any(GlobOverlap(pattern, include).exists() for include in admitting)
 
 
-class ConfigReader:
+class TableReader:
+    """Typed reads from the tables of a policy file, shared by the readers of its sections.
+
+    A key the reader does not know, or a value of the wrong type, raises ConfigError: a misspelled key would read as
+    absent, and an absent rule narrows what it guards.
+    """
+
+    def _keys(self, table: dict[str, Any], known: tuple[str, ...], where: str) -> None:
+        unknown = sorted(set(table) - set(known))
+        if unknown:
+            raise ConfigError(f"{where} has unknown keys {', '.join(unknown)}")
+
+    def _table(self, data: dict[str, Any], key: str, where: str) -> dict[str, Any]:
+        table = data.get(key, {})
+        if not isinstance(table, dict):
+            raise ConfigError(f"{where} must be a table")
+        return table
+
+    def _rows(self, data: dict[str, Any], key: str, where: str) -> list[dict[str, Any]]:
+        rows = data.get(key, [])
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise ConfigError(f"{where} must be an array of tables")
+        return rows
+
+    def _strings(self, table: dict[str, Any], key: str, where: str) -> Sequence[str]:
+        """A list of strings. Each reader says whether an empty string is one."""
+        raise NotImplementedError
+
+    def _globs(self, table: dict[str, Any], key: str, where: str) -> tuple[str, ...]:
+        """A list of path globs. Each one, less a leading `!`, must stay inside the repo and be spelled as git spells
+        a path, so that it can match a changed file."""
+        patterns = tuple(self._strings(table, key, where))
+        for pattern in patterns:
+            if not is_repo_path(pattern.removeprefix("!")):
+                raise ConfigError(f"{where} {key} names {pattern!r}, which is no relative path inside the repo")
+        return patterns
+
+
+class ConfigReader(TableReader):
     """Reads the policy, postmono.toml or a model built from it, and refuses any policy the planner could not honor.
 
     A model is the same tables as JSON. A repo whose policy file holds only decisions, with the rest read from the
@@ -284,37 +323,11 @@ class ConfigReader:
             stages=tuple(self._stage(table) for table in self._rows(data, "stages", "[[stages]]")),
         )
 
-    def _keys(self, table: dict[str, Any], known: tuple[str, ...], where: str) -> None:
-        unknown = sorted(set(table) - set(known))
-        if unknown:
-            raise ConfigError(f"{where} has unknown keys {', '.join(unknown)}")
-
-    def _table(self, data: dict[str, Any], key: str, where: str) -> dict[str, Any]:
-        table = data.get(key, {})
-        if not isinstance(table, dict):
-            raise ConfigError(f"{where} must be a table")
-        return table
-
-    def _rows(self, data: dict[str, Any], key: str, where: str) -> list[dict[str, Any]]:
-        rows = data.get(key, [])
-        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-            raise ConfigError(f"{where} must be an array of tables")
-        return rows
-
     def _strings(self, table: dict[str, Any], key: str, where: str) -> list[str]:
         value = table.get(key, [])
         if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
             raise ConfigError(f"{where} {key} must be a list of non-empty strings")
         return value
-
-    def _globs(self, table: dict[str, Any], key: str, where: str) -> list[str]:
-        """A list of path globs. Each one, less a leading `!`, must stay inside the repo and be spelled as git spells
-        a path, so that it can match a changed file."""
-        patterns = self._strings(table, key, where)
-        for pattern in patterns:
-            if not is_repo_path(pattern.removeprefix("!")):
-                raise ConfigError(f"{where} {key} names {pattern!r}, which is no relative path inside the repo")
-        return patterns
 
     def _optional_name(self, table: dict[str, Any], key: str, where: str) -> str | None:
         value = table.get(key)

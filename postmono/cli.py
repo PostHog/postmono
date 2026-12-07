@@ -169,10 +169,8 @@ class Cli:
     def _lane_model(self, args: argparse.Namespace) -> LaneModel | None:
         """The [lanes] table, or None when the policy has none."""
         if args.model is not None:
-            reader = LaneModelReader(args.model)
-            return reader.read_model() if reader.declares_lanes(model=True) else None
-        reader = LaneModelReader(args.config or (args.root or Path(".")) / "postmono.toml")
-        return reader.read() if reader.declares_lanes(model=False) else None
+            return LaneModelReader(args.model).read_declared(model=True)
+        return LaneModelReader(args.config or (args.root or Path(".")) / "postmono.toml").read_declared(model=False)
 
     def _check(self, args: argparse.Namespace) -> int:
         config = self._config(args)
