@@ -3,7 +3,7 @@ from functools import cached_property
 from pathlib import PurePosixPath
 
 from postmono.inputs import ImportGraph
-from postmono.lane_facts import LaneFacts
+from postmono.lane_facts import Crate, LaneFacts
 from postmono.lanes_model import DOMAIN_PREFIX, SEGMENT_TEMPLATE, UNIT_TEMPLATE, Domain, LaneModel, LaneRule
 
 # Internal marks, never part of an answer. A domain whose crate radius only the closure answer can state claims
@@ -70,8 +70,9 @@ class LaneEngine:
         conditional = self.model.conditional(target)
         return conditional is not None and conditional.requires_unit in self.unit_ids
 
-    def universe(self) -> list[str] | None:
-        """Every target a rule can claim, or None when an inventory that names targets is unknown."""
+    @cached_property
+    def _universe(self) -> tuple[str, ...] | None:
+        """Read once, since the facts do not change while the engine lasts."""
         targets = set(self.model.targets)
         targets.update(target.name for target in self.model.conditional_targets if self._present(target.name))
         for family in self.model.families:
@@ -79,7 +80,11 @@ class LaneEngine:
             if members is None:
                 return None
             targets.update(family + member for member in members)
-        return sorted(targets)
+        return tuple(sorted(targets))
+
+    def universe(self) -> list[str] | None:
+        """Every target a rule can claim, or None when an inventory that names targets is unknown."""
+        return None if self._universe is None else list(self._universe)
 
     def _listed(self, lane: str) -> set[str] | None:
         """A target, or a family member its inventory holds. Any other lane is one no other change can claim."""
@@ -320,18 +325,24 @@ class LaneEngine:
 
     # --- Crates ---
 
-    def _crate(self, file: str, run: LaneRun) -> str:
+    @cached_property
+    def crates_deepest_first(self) -> list[Crate] | None:
+        """The crate inventory, longest directory first, so a nested crate places its files before its parent."""
         crates = self.facts.crates(self.model.crates.evidence)
+        return None if crates is None else sorted(crates, key=lambda crate: len(crate.dir), reverse=True)
+
+    def _crate(self, file: str, run: LaneRun) -> str:
+        crates = self.crates_deepest_first
         if crates is None:
             return Outcome.WIDEN
         root = self.model.crates.root
-        for crate in sorted(crates, key=lambda crate: len(crate.dir), reverse=True):
+        for crate in crates:
             if file.startswith(f"{root}/{crate.dir}/") or file == f"{root}/{crate.dir}":
                 run.targets.add(self.model.crates.family + crate.name)
                 return Outcome.DONE
         return Outcome.NEXT
 
-    def _affected(self, names: list[str]) -> tuple[str, ...] | None:
+    def _affected(self, names: frozenset[str]) -> tuple[str, ...] | None:
         """The closure answer, or None when it is missing or names a crate the inventory does not hold."""
         answer = self.facts.crates_affected(self.model.crates.affected)
         if answer is None or any(name not in names for name in answer):
@@ -350,7 +361,7 @@ class LaneEngine:
         crates = self.facts.crates(self.model.crates.evidence)
         if crates is None:
             return Outcome.WIDEN
-        names = [crate.name for crate in crates]
+        names = frozenset(crate.name for crate in crates)
         answer = self._affected(names)
         affected = list(answer) if answer and all(seed in answer for seed in seeds) else names
         run.targets.update(family + name for name in affected)

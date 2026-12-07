@@ -175,12 +175,13 @@ class LaneFacts:
 
         def parse(data: FactData) -> LaneMap:
             partition = self.model.partition
+            partition_lanes = set(partition.lanes)
             lane_map = LaneMap(data.string_sets("files"), data.string_sets("packages"))
             for key, entries in (("files", lane_map.files), ("packages", lane_map.packages)):
                 for entry, lanes in entries.items():
                     if not lanes:
                         raise BadFact(f"{data.where} {key}.{entry} names no lane")
-                    strangers = sorted(lanes - set(partition.lanes))
+                    strangers = sorted(lanes - partition_lanes)
                     if strangers:
                         raise BadFact(f"{data.where} {key}.{entry} names {', '.join(strangers)}, outside the partition")
             for file, lanes in lane_map.files.items():
