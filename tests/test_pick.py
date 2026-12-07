@@ -349,24 +349,14 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
     ],
 )
 def test_config_check_refuses_unsound_policy(old: str, new: str, message: str, tmp_path: Path) -> None:
-    text = (MODEL_REPO / "postmono.toml").read_text()
-    assert old in text
-    config = tmp_path / "postmono.toml"
-    config.write_text(text.replace(old, new, 1))
+    config = edited_policy(MODEL_REPO / "postmono.toml", [[old, new]], tmp_path)
     with pytest.raises(ConfigError, match=message):
         ConfigReader(config).read()
 
 
 def test_a_row_id_names_the_row_in_the_plan(tmp_path: Path) -> None:
-    text = (MODEL_REPO / "postmono.toml").read_text()
-    config = tmp_path / "postmono.toml"
-    config.write_text(
-        text.replace(
-            'groups = ["units", "core"]\nkinds = ["unit_cascade"]',
-            'id = "cascade-waits"\ngroups = ["units", "core"]\nkinds = ["unit_cascade"]',
-            1,
-        )
-    )
+    old = 'groups = ["units", "core"]\nkinds = ["unit_cascade"]'
+    config = edited_policy(MODEL_REPO / "postmono.toml", [[old, f'id = "cascade-waits"\n{old}']], tmp_path)
     write_evidence(tmp_path, {})
     (tmp_path / "diff.txt").write_text("M\tapps/alpha/api.py\n")
     out = tmp_path / "plan.json"
@@ -720,9 +710,7 @@ def test_a_diff_file_names_no_revision_so_facts_head_is_not_compared(tmp_path: P
 
 
 def test_check_with_root_refuses_an_inputs_unit_with_no_directory(tmp_path: Path) -> None:
-    text = (MODEL_REPO / "postmono.toml").read_text()
-    config = tmp_path / "postmono.toml"
-    config.write_text(text.replace('units = ["gamma"]', 'units = ["omega"]', 1))
+    config = edited_policy(MODEL_REPO / "postmono.toml", [['units = ["gamma"]', 'units = ["omega"]']], tmp_path)
     assert Cli().run(["check", "--root", str(MODEL_REPO)]) == 0
     assert Cli().run(["check", "--root", str(MODEL_REPO), "--config", str(config)]) == EXIT_NO_PLAN
 
@@ -731,8 +719,7 @@ def test_check_with_root_warns_about_a_glob_that_matches_no_tracked_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = committed_repo(tmp_path)
-    config = root / "postmono.toml"
-    config.write_text(config.read_text().replace('"apps/*/vendor/**"', '"apps/*/vendr/**"', 1))
+    edited_policy(root / "postmono.toml", [['"apps/*/vendor/**"', '"apps/*/vendr/**"']], root)
     git(root, "commit", "--quiet", "-am", "rename")
 
     assert Cli().run(["check", "--root", str(root)]) == 0

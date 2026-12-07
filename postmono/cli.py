@@ -151,8 +151,9 @@ class Cli:
         else:
             changes = ChangeReader().from_file(args.diff_file)
         if args.facts:
-            facts = FactsReader().from_file(args.facts)
-            FactsReader().check_head(facts, revisions, args.require_stamps)
+            facts_reader = FactsReader()
+            facts = facts_reader.from_file(args.facts)
+            facts_reader.check_head(facts, revisions, args.require_stamps)
         else:
             facts = FactsReader().for_stage(args.stage)
         reader = EvidenceReader(args.evidence_dir, root, revisions, args.require_stamps)

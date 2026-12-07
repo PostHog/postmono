@@ -199,6 +199,33 @@ class Config:
         admitting = [*self.admit.include, *self.runtime.include]
         return any(GlobOverlap(pattern, include).exists() for include in admitting)
 
+    def rule_globs(self) -> list[tuple[str, GlobSet]]:
+        """Each glob set that fires a rule, as `(label, globs)`, so it only sees files that `[admit]` admits."""
+        named = [("[run_all] paths", self.run_all)]
+        named += [("[[inputs]] path", rule.paths) for rule in self.inputs]
+        named += [(f"evidence {source.name!r} triggers", source.triggers) for source in self.evidence]
+        return named
+
+    def named_globs(self) -> list[tuple[str, GlobSet]]:
+        """Each path glob set of the policy, as `(label, globs)`, with the label naming its table and key."""
+        named = [
+            ("[admit] paths", self.admit),
+            ("[admit] start_only", self.start_only),
+            ("[admit] runtime", self.runtime),
+            ("[admit] joins", self.joins),
+            ("[admit] joins_always", self.joins_always),
+            ("[admit] joins_with_shared", self.joins_with_shared),
+            ("[units] tests", self.tests),
+            ("[units] models", self.models),
+            ("[units] data", self.data),
+            ("[units] tests_beside", self.tests_beside),
+            ("[shared] paths", self.shared),
+        ]
+        for suite in self.suites:
+            named += [(f"suite {suite.id!r} empty_ok", suite.empty_ok)]
+            named += [(f"suite {suite.id!r} empty_ok_beside", suite.empty_ok_beside)]
+        return named + self.rule_globs()
+
 
 class ConfigReader:
     """Reads the policy, postmono.toml or a model built from it, and refuses any policy the planner could not honor.
@@ -476,33 +503,11 @@ class ConfigChecker:
         """
         files = sorted(tracked)
         warnings: list[str] = []
-        for where, pattern in self._named_globs():
-            if not self._matches_any(pattern, files):
-                warnings.append(f"{where} names {pattern!r}, which matches no tracked file")
+        for where, globs in self.config.named_globs():
+            for pattern in globs.include:
+                if not self._matches_any(pattern, files):
+                    warnings.append(f"{where} names {pattern!r}, which matches no tracked file")
         return warnings
-
-    def _named_globs(self) -> list[tuple[str, str]]:
-        config = self.config
-        named: list[tuple[str, GlobSet]] = [
-            ("[admit] paths", config.admit),
-            ("[admit] start_only", config.start_only),
-            ("[admit] runtime", config.runtime),
-            ("[admit] joins", config.joins),
-            ("[admit] joins_always", config.joins_always),
-            ("[admit] joins_with_shared", config.joins_with_shared),
-            ("[units] tests", config.tests),
-            ("[units] models", config.models),
-            ("[units] data", config.data),
-            ("[units] tests_beside", config.tests_beside),
-            ("[shared] paths", config.shared),
-            ("[run_all] paths", config.run_all),
-        ]
-        named += [("[[inputs]] path", rule.paths) for rule in config.inputs]
-        for suite in config.suites:
-            named += [(f"suite {suite.id!r} empty_ok", suite.empty_ok)]
-            named += [(f"suite {suite.id!r} empty_ok_beside", suite.empty_ok_beside)]
-        named += [(f"evidence {source.name!r} triggers", source.triggers) for source in config.evidence]
-        return [(where, pattern) for where, globs in named for pattern in globs.include]
 
     def _matches_any(self, pattern: str, files: list[str]) -> bool:
         """Matches only the files under the pattern's leading directories that hold no wildcard."""
@@ -544,16 +549,10 @@ class ConfigChecker:
 
     def _check_admitted(self) -> None:
         """A rule only sees admitted files, so a path admission never lets through is a rule that never fires."""
-        named = [("[run_all]", pattern) for pattern in self.config.run_all.include]
-        named += [("[[inputs]]", pattern) for rule in self.config.inputs for pattern in rule.paths.include]
-        named += [
-            (f"evidence {source.name!r} triggers", pattern)
-            for source in self.config.evidence
-            for pattern in source.triggers.include
-        ]
-        for where, pattern in named:
-            if not self.config.may_admit(pattern):
-                raise ConfigError(f"{where} names {pattern!r}, which [admit] never admits")
+        for where, globs in self.config.rule_globs():
+            for pattern in globs.include:
+                if not self.config.may_admit(pattern):
+                    raise ConfigError(f"{where} names {pattern!r}, which [admit] never admits")
 
     def _check_stage_names(self) -> None:
         names = self.config.stage_names()
