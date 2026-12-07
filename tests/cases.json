@@ -123,6 +123,26 @@
             }
         }
     },
+    "alpha_code_facts_head_review": {
+        "facts": {
+            "stage": "review",
+            "full_pass": false,
+            "skips": {},
+            "stage_source": "test",
+            "head": "0123456789abcdef0123456789abcdef01234567"
+        },
+        "diff": ["M\tapps/alpha/api.py"]
+    },
+    "alpha_code_named_row_review": {
+        "stage": "review",
+        "diff": ["M\tapps/alpha/api.py"],
+        "policy_edits": [
+            [
+                "groups = [\"units\", \"core\"]\nkinds = [\"unit_cascade\"]",
+                "id = \"cascade-waits\"\ngroups = [\"units\", \"core\"]\nkinds = [\"unit_cascade\"]"
+            ]
+        ]
+    },
     "alpha_code_review": {
         "stage": "review",
         "diff": ["M\tapps/alpha/api.py"]

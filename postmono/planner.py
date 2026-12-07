@@ -231,30 +231,20 @@ class ObligationBuilder:
             self.unclaimed.append(file)
 
     def _join(self, unit_files: dict[str, list[str]], shared_files: list[str]) -> None:
-        """Places each changed `[admit] joins` or `joins_always` file like an admitted one, once another file started
+        """Places each changed `[admit] joins` file like an admitted one, once another file started
         the plan.
 
-        With a `[shared]` change, the planner this policy replaced reaches units through their declared inputs, the
-        selector and the import graph, and runs the unit of a changed file under the paths `[admit] joins_with_shared`
-        names, with no cascade. So such a joining file makes its owner `changed`, and any other `joins` file counts for
-        nothing. A `joins_always` file is a declared input of that planner, so it is placed with a `[shared]` change too.
+        A `[shared]` change in the diff does not stop the placement. If it did, a diff that adds a `[shared]` file to
+        a joining file would run less than the same diff without it.
         """
         if not self.started:
             return
         for file in self.changes.files:
             if file in self.admitted:
                 continue
-            always = self.config.joins_always.match(file)
-            if not (always or self.config.joins.match(file)):
-                continue
-            if always or not shared_files:
-                self.placed_by[file] = "joins_always" if always else "joins"
+            if self.config.joins.match(file):
+                self.placed_by[file] = "joins"
                 self._place(file, unit_files, shared_files, data_applies=True)
-                continue
-            owner = self.inventory.owner_of(file)
-            if owner is not None and self.config.joins_with_shared.match(file):
-                self.placed_by[file] = "joins_with_shared"
-                self.obligations.add(owner, "changed", [file])
 
     def _links(self, unit_files: dict[str, list[str]], shared_files: list[str]) -> None:
         """Places each changed path that a tracked link runs through as a change at the link's own path.
@@ -396,11 +386,10 @@ class ObligationBuilder:
 
         The graph describes the head tree, where a deleted module has no importer edges left. A unit that imported
         only that module looks unaffected, yet its tests are the ones that fail on the missing import. This holds for
-        a deleted file that `[admit]` leaves out or that counts for nothing beside a `[shared]` change, because
-        admitted code can import it. So every deleted file under a unit directory counts, placed or not, the
-        directory of a deleted unit included. A plan that walks no importers asks nothing of them, so a deletion
-        widens nothing there. Only the unit importers are unknown, so the suites keep the obligations the change
-        gives them.
+        a deleted file that `[admit]` leaves out, because admitted code can import it. So every deleted file under a
+        unit directory counts, placed or not, the directory of a deleted unit included. A plan that walks no importers
+        asks nothing of them, so a deletion widens nothing there. Only the unit importers are unknown, so the suites
+        keep the obligations the change gives them.
         """
         graph = self.evidence.graph
         if not (self.importers_walked and graph.usable()):
@@ -613,8 +602,6 @@ class FileReport:
             ("tests_beside", config.tests_beside),
             ("start_only", config.start_only),
             ("joins", config.joins),
-            ("joins_with_shared", config.joins_with_shared),
-            ("joins_always", config.joins_always),
         )
         rules += [name for name, globs in named if globs.match(file)]
         rules += [f"reach:{source.name}" for source in config.evidence_of_kind("reach") if source.triggers.match(file)]
@@ -800,12 +787,15 @@ class Planner:
             targets[suite.id] = applier.suite(suite, obligations) if started else {"verdict": "unaffected"}
         # A link places a changed path even when nothing started, but then every target is unaffected.
         reached = [unit for unit in self.inventory.ids if started and obligations.kinds(unit) & set(REACHED_KINDS)]
+        inputs = {"config": self.config.digest, "facts": self.facts.digest}
+        if self.facts.head is not None:
+            inputs["facts_head"] = self.facts.head
         return {
             "format": PLAN_FORMAT,
             "stage": stage.name,
             "stage_source": self.facts.stage_source,
             "full_pass": self.facts.full_pass,
-            "inputs": {"config": self.config.digest, "facts": self.facts.digest},
+            "inputs": inputs,
             "evidence": self._evidence_summary(builder),
             "admission": {"started": started, "uncertain": builder.unclaimed, "ignored": file_report.ignored()},
             # With nothing started no obligation counts, so nothing was widened either.

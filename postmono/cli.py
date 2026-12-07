@@ -5,7 +5,16 @@ from pathlib import Path
 from typing import Any
 
 from postmono.config import Config, ConfigChecker, ConfigError, ConfigReader
-from postmono.inputs import ChangeReader, EvidenceReader, FactsReader, InputError, Inventory, RevisionReader, Revisions
+from postmono.inputs import (
+    ChangeReader,
+    EvidenceReader,
+    FactsReader,
+    InputError,
+    Inventory,
+    RevisionReader,
+    Revisions,
+    TrackedFiles,
+)
 from postmono.planner import Planner
 
 # A failure writes no plan, so the caller falls back to its full run.
@@ -108,10 +117,19 @@ class Cli:
             return ConfigReader(args.model).read_model()
         return ConfigReader(args.config or (args.root or Path(".")) / "postmono.toml").read()
 
+    def _glob_warnings(self, checker: ConfigChecker, root: Path) -> list[str]:
+        tracked = TrackedFiles().under(root)
+        if tracked is None:
+            return [f"could not list the files git tracks under {root}, so no glob was matched against them"]
+        return checker.unmatched_globs(tracked)
+
     def _check(self, args: argparse.Namespace) -> int:
         config = self._config(args)
         if args.root is not None:
-            ConfigChecker(config).check_units(Inventory.scan(args.root, config).ids)
+            checker = ConfigChecker(config)
+            checker.check_units(Inventory.scan(args.root, config).ids)
+            for warning in self._glob_warnings(checker, args.root):
+                sys.stderr.write(f"postmono: warning: {warning}\n")
         sys.stdout.write(f"{args.model or args.config or (args.root or Path('.')) / 'postmono.toml'}: ok\n")
         return 0
 
@@ -144,7 +162,12 @@ class Cli:
             revisions = Revisions(base=base, head=head)
         else:
             changes = ChangeReader().from_file(args.diff_file)
-        facts = FactsReader().from_file(args.facts) if args.facts else FactsReader().for_stage(args.stage)
+        if args.facts:
+            facts_reader = FactsReader()
+            facts = facts_reader.from_file(args.facts)
+            facts_reader.check_head(facts, revisions, args.require_stamps)
+        else:
+            facts = FactsReader().for_stage(args.stage)
         reader = EvidenceReader(args.evidence_dir, root, revisions, args.require_stamps)
         evidence = reader.read(config, changes)
         plan = Planner(config, Inventory.scan(root, config), changes, evidence, facts).plan()
