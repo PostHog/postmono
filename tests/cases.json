@@ -1145,5 +1145,87 @@
                 ]
             }
         }
+    },
+    "gamma_internal_outside_covers_review": {
+        "stage": "review",
+        "diff": ["M\tapps/gamma/internal.py"],
+        "evidence": {
+            "graph.json": {
+                "format": 2,
+                "head": "0000000000000000000000000000000000000000",
+                "dirty": false,
+                "inputs": "1111111111111111111111111111111111111111111111111111111111111111",
+                "complete": true,
+                "problems": [],
+                "groups": {
+                    "alpha": {
+                        "claimed": null,
+                        "passes": false,
+                        "closure": []
+                    },
+                    "beta": {
+                        "claimed": null,
+                        "passes": false,
+                        "closure": []
+                    },
+                    "gamma": {
+                        "claimed": null,
+                        "passes": true,
+                        "closure": ["apps/gamma/api.py"]
+                    },
+                    "delta": {
+                        "claimed": null,
+                        "passes": true,
+                        "closure": ["libs/delta/api.py"]
+                    }
+                },
+                "graph": {
+                    "alpha": ["delta"],
+                    "beta": ["alpha", "gamma"]
+                },
+                "covers": ["**/*.py", "!apps/gamma/internal.py"]
+            }
+        }
+    },
+    "alpha_code_beside_deleted_uncovered_gamma_file_review": {
+        "stage": "review",
+        "diff": ["M\tapps/alpha/api.py", "D\tapps/gamma/old.py"],
+        "evidence": {
+            "graph.json": {
+                "format": 2,
+                "head": "0000000000000000000000000000000000000000",
+                "dirty": false,
+                "inputs": "1111111111111111111111111111111111111111111111111111111111111111",
+                "complete": true,
+                "problems": [],
+                "groups": {
+                    "alpha": {
+                        "claimed": null,
+                        "passes": false,
+                        "closure": []
+                    },
+                    "beta": {
+                        "claimed": null,
+                        "passes": false,
+                        "closure": []
+                    },
+                    "gamma": {
+                        "claimed": null,
+                        "passes": true,
+                        "closure": ["apps/gamma/api.py"]
+                    },
+                    "delta": {
+                        "claimed": null,
+                        "passes": true,
+                        "closure": ["libs/delta/api.py"]
+                    }
+                },
+                "graph": {
+                    "alpha": ["delta"],
+                    "beta": ["alpha", "gamma"]
+                },
+                "covers": ["**/*.py", "!apps/gamma/old.py"]
+            }
+        }
     }
 }

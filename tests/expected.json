@@ -1,4 +1,223 @@
 {
+    "alpha_code_beside_deleted_uncovered_gamma_file_review": {
+        "admission": {
+            "ignored": [],
+            "started": true,
+            "uncertain": []
+        },
+        "decisions": {
+            "review.defer[3]": {
+                "later": "gate",
+                "unless_models": true,
+                "unless_outside_units": true,
+                "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
+            }
+        },
+        "diagnostics": [
+            {
+                "code": "deleted_under_unit",
+                "source": "apps/gamma/old.py",
+                "targets": [
+                    "alpha",
+                    "beta",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
+        "evidence": {
+            "chooser": {
+                "full_run": [],
+                "present": true,
+                "reason": "",
+                "sees_cascades": true,
+                "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
+                "status": "ok"
+            },
+            "imports": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "9682302ed3520e0a967a30b50b26137e8279a54f6a6b04436f2750b9ab06105e"
+            },
+            "links": {
+                "present": true,
+                "reason": "",
+                "sha256": "584977a5d36ef1685d4c354c536544e0bfa07eb97e7a031e01e515ec5e992c89"
+            },
+            "schema": {
+                "complete": false,
+                "present": false,
+                "reason": "not read: no trigger changed",
+                "triggered": false
+            }
+        },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma"
+                ],
+                "path": "apps/gamma/old.py",
+                "targets": "all"
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:6dc80c9980bf6c2257ef087c1786662066c8584abd8270967482520fd54dbb07",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [
+            "alpha",
+            "beta",
+            "gamma"
+        ],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "changed",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    },
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "apps/gamma/old.py is deleted, so no import edge names its importers"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "beta": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "obligations": [
+                    {
+                        "kind": "dependent",
+                        "witness": [
+                            "apps/alpha/api.py",
+                            "apps/gamma/old.py"
+                        ]
+                    },
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    },
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "apps/gamma/old.py is deleted, so no import edge names its importers"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "core": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "full": false,
+                "obligations": [
+                    {
+                        "kind": "selected",
+                        "witness": [
+                            "shared/test_core.py"
+                        ]
+                    },
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py",
+                            "apps/gamma/old.py"
+                        ]
+                    }
+                ],
+                "variants": {
+                    "fast": {
+                        "files": [
+                            "shared/test_core.py"
+                        ],
+                        "rest_later": [
+                            "gate"
+                        ],
+                        "run": "subset"
+                    },
+                    "slow": {
+                        "later": [
+                            "gate"
+                        ],
+                        "run": "deferred"
+                    }
+                },
+                "verdict": "run"
+            },
+            "delta": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "obligations": [
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    },
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "apps/gamma/old.py is deleted, so no import edge names its importers"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "gamma": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "obligations": [
+                    {
+                        "kind": "changed",
+                        "witness": [
+                            "apps/gamma/old.py"
+                        ]
+                    },
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    },
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "apps/gamma/old.py is deleted, so no import edge names its importers"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            }
+        },
+        "testless": []
+    },
     "alpha_code_beside_file_outside_units_review": {
         "admission": {
             "ignored": [
@@ -7031,6 +7250,146 @@
                         "kind": "uncertain",
                         "witness": [
                             "apps/gamma/tests/test_x.py is deleted, so no import edge names its importers"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            }
+        },
+        "testless": []
+    },
+    "gamma_internal_outside_covers_review": {
+        "admission": {
+            "ignored": [],
+            "started": true,
+            "uncertain": []
+        },
+        "decisions": {
+            "review.defer[3]": {
+                "later": "gate",
+                "unless_models": true,
+                "unless_outside_units": true,
+                "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
+            }
+        },
+        "diagnostics": [],
+        "evidence": {
+            "chooser": {
+                "full_run": [],
+                "present": true,
+                "reason": "",
+                "sees_cascades": true,
+                "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
+                "status": "ok"
+            },
+            "imports": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "0a9aa6ac44f89c809fb7631afe45c91dd7ec3fb7cbf599dc46ce55f94644d6ec"
+            },
+            "links": {
+                "present": true,
+                "reason": "",
+                "sha256": "584977a5d36ef1685d4c354c536544e0bfa07eb97e7a031e01e515ec5e992c89"
+            },
+            "schema": {
+                "complete": false,
+                "present": false,
+                "reason": "not read: no trigger changed",
+                "triggered": false
+            }
+        },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma"
+                ],
+                "path": "apps/gamma/internal.py",
+                "targets": [
+                    "beta",
+                    "core",
+                    "gamma"
+                ]
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:6dc80c9980bf6c2257ef087c1786662066c8584abd8270967482520fd54dbb07",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [
+            "beta",
+            "gamma"
+        ],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "verdict": "unaffected"
+            },
+            "beta": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "dependent",
+                        "witness": [
+                            "apps/gamma/internal.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "core": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "full": false,
+                "obligations": [
+                    {
+                        "kind": "selected",
+                        "witness": [
+                            "shared/test_core.py"
+                        ]
+                    },
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/gamma/internal.py"
+                        ]
+                    }
+                ],
+                "variants": {
+                    "fast": {
+                        "files": [
+                            "shared/test_core.py"
+                        ],
+                        "rest_later": [
+                            "gate"
+                        ],
+                        "run": "subset"
+                    },
+                    "slow": {
+                        "later": [
+                            "gate"
+                        ],
+                        "run": "deferred"
+                    }
+                },
+                "verdict": "run"
+            },
+            "delta": {
+                "verdict": "unaffected"
+            },
+            "gamma": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "changed",
+                        "witness": [
+                            "apps/gamma/internal.py"
                         ]
                     }
                 ],

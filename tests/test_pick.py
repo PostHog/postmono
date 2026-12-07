@@ -898,6 +898,15 @@ def test_watched_answer_plans_like_the_graph_it_states(name: str, tmp_path: Path
     assert plan == expected
 
 
+# Pick reads the whole answer as unknown; the lanes read past it and count alpha as not isolated.
+PASSES_NOT_A_FLAG = {
+    "groups": {
+        **watched_answer(DEFAULT_EVIDENCE["graph.json"])["groups"],
+        "alpha": {"claimed": None, "passes": "no", "closure": []},
+    }
+}
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -907,8 +916,21 @@ def test_watched_answer_plans_like_the_graph_it_states(name: str, tmp_path: Path
         {"complete": False, "problems": ["inputs: cannot read apps/gamma/api.py"]},
         {"graph": {"beta": "alpha"}},
         {"groups": {"gamma": {"claimed": "gamma/product.yaml", "passes": True}}},
+        PASSES_NOT_A_FLAG,
+        {"covers": "**/*.py"},
+        {"covers": ["**/*.py", "!apps/**", "apps/gamma/**"]},
     ],
-    ids=["dirty", "dirty-null", "head-null", "incomplete", "graph-not-lists", "closure-omitted"],
+    ids=[
+        "dirty",
+        "dirty-null",
+        "head-null",
+        "incomplete",
+        "graph-not-lists",
+        "closure-omitted",
+        "passes-not-a-flag",
+        "covers-not-a-list",
+        "covers-include-after-exclusion",
+    ],
 )
 def test_watched_answer_that_cannot_describe_the_tree_reads_as_unknown(change: dict[str, Any], tmp_path: Path) -> None:
     answer = {**watched_answer(DEFAULT_EVIDENCE["graph.json"]), **change}
@@ -937,8 +959,18 @@ def test_watched_answer_counts_a_claiming_unit_that_fails_as_not_isolated(tmp_pa
         ({"dirty": True}, False, False),
         ({"head": None}, False, False),
         ({"groups": None}, False, False),
+        (PASSES_NOT_A_FLAG, True, True),
     ],
-    ids=["clean", "incomplete", "closure-omitted", "graph-not-lists", "dirty", "head-null", "groups-not-a-table"],
+    ids=[
+        "clean",
+        "incomplete",
+        "closure-omitted",
+        "graph-not-lists",
+        "dirty",
+        "head-null",
+        "groups-not-a-table",
+        "passes-not-a-flag",
+    ],
 )
 def test_watched_answer_halves_fail_apart(change: dict[str, Any], has_imports: bool, has_sets: bool) -> None:
     graph = DEFAULT_EVIDENCE["graph.json"]

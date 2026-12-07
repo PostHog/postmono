@@ -395,7 +395,9 @@ class ObligationBuilder:
         if not (self.importers_walked and graph.usable()):
             return
         under_unit = GlobSet([f"{pattern}/**" for pattern in self.config.unit_globs])
-        deleted = sorted(file for file in self.changes.deleted if under_unit.match(file) and graph.covers.match(file))
+        deleted = sorted(
+            file for file in self.changes.deleted if under_unit.match(file) and graph.can_be_imported(file)
+        )
         if not deleted:
             return
         for file in deleted:
