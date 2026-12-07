@@ -1,0 +1,119 @@
+# An invented repo's merge-queue lanes. Its unit, lane and path names differ from any real repo's on purpose.
+# A separate file from postmono.toml, whose digest every reviewed plan carries.
+
+[lanes]
+targets = ["core", "web", "notes", "tool:lint", "q:a", "q:b"]
+conditional_targets = [{ name = "extra", requires_unit = "gamma" }]
+only_inert = "notes"
+units_evidence = "units"
+
+tripwires = [
+  { kind = "pass", paths = ["ci/**/*.md"] },
+  { paths = ["ci/policy.toml"], lanes = ["domain:all"] },
+  { paths = ["ci/back.yml"], lanes = ["domain:back"] },
+  { paths = ["ci/web.yml"], lanes = ["domain:web-only"] },
+  { paths = ["ci/full.yml"], lanes = ["domain:back", "domain:front"] },
+  { paths = ["ci/stack.yml"], lanes = ["domain:stack"] },
+  { paths = ["ci/checks/*.yaml"], lanes = ["domain:checks"] },
+  { paths = ["ci/gamma.yml"], lanes = ["domain:gamma-pair"] },
+  { paths = ["ci/**"], lanes = ["domain:all"] },
+  { paths = ["web.lock"], lanes = ["domain:web-lock"] },
+  { paths = ["crates.lock"], lanes = ["domain:lock"] },
+  { paths = ["schemas/**"], lanes = ["domain:schemas"] },
+]
+
+paths = [
+  { id = "prose", kind = "inert", paths = ["**/*.md", "!apps/**/guides/**"] },
+  { id = "registry", paths = ["**"], from = "extra_files", if_target = "extra", lanes = ["extra"] },
+  { id = "queue-links", kind = "linked", paths = ["**"], from = "queue_links", fallback_paths = ["shared/queue-*/**"] },
+  { id = "shared", paths = ["shared/**"], lanes = ["domain:back-all"] },
+  { id = "web-agent", paths = ["web/agent/**"], lanes = ["domain:gamma-pair"], unavailable = "next" },
+  { id = "web", paths = ["web/**"], lanes = ["domain:front-all"] },
+  { id = "queue", kind = "partition", paths = ["queue", "queue/**"] },
+  { id = "services", paths = ["svc/*", "svc/*/**"], lanes = ["svc:{1}"] },
+  { id = "crates", kind = "crate", paths = ["crates", "crates/**"] },
+  { id = "crates-root", paths = ["crates/*"], lanes = ["domain:rust"] },
+  { id = "crates-unplaced", paths = ["crates/**"], lanes = ["domain:all"] },
+  { id = "units", kind = "unit", paths = ["apps/*/**"] },
+]
+
+[lanes.families]
+"back:" = "units"
+"front:" = "units"
+"svc:" = "services"
+"crate:" = "crates"
+
+[lanes.aliases]
+"mirror/" = "ci/"
+
+[lanes.evidence]
+units = { file = "units.json", kind = "units" }
+services = { file = "services.json", kind = "names" }
+crates = { file = "crates.json", kind = "crates" }
+queue_map = { file = "queue-map.json", kind = "lane_map" }
+queue_links = { file = "queue-links.json", kind = "linked" }
+workspaces = { file = "workspaces.json", kind = "globs" }
+checks = { file = "checks.json", kind = "languages" }
+extra_files = { file = "extra-files.json", kind = "files" }
+ignores = { file = "ignores.json", kind = "files" }
+reached = { file = "reached.json", kind = "reached" }
+affected = { file = "affected.json", kind = "crates_affected" }
+graph = { file = "graph.json", kind = "watched" }
+
+[lanes.domains]
+all = { kind = "widen" }
+back-all = { lanes = ["core", "back:*"] }
+front-all = { lanes = ["web", "front:*"] }
+back = { lanes = ["domain:back-all", "extra", "tool:lint"] }
+front = { lanes = ["domain:front-all", "svc:*", "domain:queue"] }
+web-only = { lanes = ["domain:front"], exclude = ["domain:queue"] }
+stack = { kind = "universe", exclude = ["extra"] }
+checks = { kind = "languages", evidence = "checks", mapping = { python = "domain:back", ts = "domain:front" } }
+web-lock = { kind = "narrow", lanes = ["domain:front"], narrowable = ["domain:queue"], evidence = "reached" }
+lock = { kind = "crate-closure" }
+schemas = { kind = "trees" }
+queue = { lanes = ["q:a", "q:b"] }
+gamma-pair = { lanes = ["back:gamma", "front:gamma"] }
+rust = { lanes = ["crate:*"] }
+
+[lanes.trees]
+root = "schemas"
+
+[lanes.trees.trees]
+events = { lanes = ["crate:events-proto", "domain:queue"] }
+users = { lanes = ["crate:users-proto"] }
+
+[lanes.partition]
+lanes = ["q:a", "q:b"]
+root = "queue/src"
+owners = [
+  { paths = ["queue/src/b/**"], lane = "q:b" },
+  { paths = ["queue/src/*"] },
+  { paths = ["queue/src/**"], lane = "q:a" },
+]
+unmapped = ["**/*.d.ts"]
+evidence = "queue_map"
+
+[lanes.crates]
+root = "crates"
+family = "crate:"
+evidence = "crates"
+affected = "affected"
+binding_lanes = ["domain:queue"]
+
+[lanes.units]
+root = "apps"
+backend = ["apps/*/server/**", "apps/**/*.py"]
+frontend = ["apps/*/client/**", "apps/**/*.ts"]
+markdown = ["apps/**/*.md"]
+backend_lane = "back:{unit}"
+frontend_lane = "front:{unit}"
+all_backend = "domain:back-all"
+contract = ["build.json"]
+workspace_evidence = "workspaces"
+workspace_own_files = ["workspace.yaml"]
+graph = "graph"
+detached = "ignores"
+
+[lanes.units.extra_backend]
+gamma = ["extra"]

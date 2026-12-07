@@ -9,7 +9,7 @@ This repository is the generic core: it names no repo and no CI system.
 A repo that uses PostMono keeps its policy file and its wiring, such as how CI runs PostMono and how to force a full run, in its own adapter and docs.
 
 This file explains PostMono to a developer who meets it in CI, and holds the rules for changing it.
-[REFERENCE.md](REFERENCE.md) is the full reference: the glossary, the policy, evidence, facts and plan formats, the edge cases, and how to write an adapter.
+[REFERENCE.md](REFERENCE.md) is the full reference: the glossary, the policy, evidence, facts and plan formats, the lanes, the edge cases, and how to write an adapter.
 
 ## Install
 
@@ -134,6 +134,13 @@ Stages have no order of their own: each deferral names the `later` stage that ta
 `postmono check` refuses a policy in which a deferral does not land in a stage that runs it.
 The row conditions, the verdict rules and the check are in [the reference](REFERENCE.md#4-stage).
 
+## Merge-queue lanes
+
+`postmono lanes` answers a second question for a merge queue that runs changes in parallel: which lanes a change claims.
+Two changes run side by side only when their lane sets do not overlap.
+The rules sit in the policy's `[lanes]` table, and the same safety rule holds: a file no rule claims, or evidence it cannot read, claims every lane.
+[Lanes](REFERENCE.md#lanes) in the reference has the table, the lane facts and `lanes.json`.
+
 ## Changing PostMono
 
 These rules hold for every change to the core:
@@ -142,6 +149,7 @@ These rules hold for every change to the core:
 - **The core uses the standard library only.** A repo installs it next to its own pinned tools, so a dependency could clash with the repo's pins and would slow every CI job that installs PostMono.
 - **Missing or bad evidence widens the plan, and a bad policy, facts or diff writes no plan.** The caller treats a missing plan as "run everything". `tests/test_properties.py` checks every case for this: with an evidence file missing, or with one more changed file, each stage still runs what it ran, or defers it to a stage that runs it.
 - **A new behavior gets a case in `tests/cases.json` with a reviewed plan in `tests/expected.json`, both keyed by the case name.** The case runs against the model monorepo. `POSTMONO_UPDATE_EXPECTED=1` rewrites the expected plans; read the diff before you commit it. A plan that now runs less needs a reason, the same as in the replay gate.
+  `tests/cases.json` feeds only `pick`; lanes keep their reviewed cases in the `CASES` table of `tests/test_lanes.py`, with the expected lane sets inline.
 - **A change that can move a plan runs a replay gate against a real repo's history**, and its pull request states the numbers. PostHog's replay gate, [`tools/postmono-replay`](https://github.com/PostHog/posthog/tree/master/tools/postmono-replay), is one example.
 - **Every addition names the caller that acts on its answer and the decision it replaces.** Evidence production, architecture enforcement, scheduling and outcome scoring stay with their owners.
 

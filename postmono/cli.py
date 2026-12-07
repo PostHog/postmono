@@ -15,6 +15,9 @@ from postmono.inputs import (
     Revisions,
     TrackedFiles,
 )
+from postmono.lane_facts import LaneFacts
+from postmono.lanes import LaneEngine
+from postmono.lanes_model import LaneModel, LaneModelReader
 from postmono.planner import Planner
 
 # A failure writes no plan, so the caller falls back to its full run.
@@ -73,6 +76,58 @@ class PlanExplainer:
         return f"{target}: run ({'; '.join(parts)})"
 
 
+class LanesReport:
+    """Builds lanes.json: the same inputs give the same bytes."""
+
+    def __init__(self, engine: LaneEngine, facts: LaneFacts, head: str | None, digest: str) -> None:
+        self.engine = engine
+        self.facts = facts
+        self.head = head
+        self.digest = digest
+
+    def build(self, files: list[str], deleted: frozenset[str], per_file: bool) -> dict[str, Any]:
+        answer = self.engine.answer(files, deleted)
+        universe = self.engine.universe()
+        # The evidence the change and its universe consulted, before the per-file runs consult more.
+        read, missing = sorted(self.facts.read), sorted(self.facts.missing)
+        # A widened answer claims the universe. Without a universe it is unknown, which is not the same claim.
+        targets = list(answer.targets) if answer.targets is not None else universe
+        report: dict[str, Any] = {
+            "format": 1,
+            "head": self.head,
+            "policy_digest": self.digest,
+            "status": "enumerated" if targets is not None else "unknown",
+            "targets": targets,
+            "universe": universe,
+            "widened": answer.targets is None,
+            "unknown_reason": None if targets is not None else f"{answer.reason}; the universe cannot be enumerated",
+            "evidence_read": read,
+            "evidence_missing": missing,
+            "tripwires": self._tripwires(files),
+        }
+        if per_file:
+            report["files"] = [self._claim(file, deleted, universe) for file in files]
+            report["per_file_evidence_missing"] = sorted(self.facts.missing)
+        return report
+
+    def _tripwires(self, files: list[str]) -> list[dict[str, Any]]:
+        claims = []
+        for file in files:
+            claim = self.engine.tripwire_claim(file)
+            if claim is not None:
+                claims.append({"file": file, "claim": list(claim)})
+        return claims
+
+    def _claim(self, file: str, deleted: frozenset[str], universe: list[str] | None) -> dict[str, Any]:
+        answer = self.engine.answer([file], deleted)
+        claim: list[str] | str
+        if answer.targets is not None:
+            claim = list(answer.targets)
+        else:
+            claim = universe if universe is not None else "unknown"
+        return {"file": file, "claim": claim, "widened": answer.targets is None}
+
+
 class Cli:
     def __init__(self) -> None:
         self.parser = self._parser()
@@ -102,6 +157,21 @@ class Cli:
         stage.add_argument("--stage", help="plan for this stage with full_pass false, for local runs")
         pick.add_argument("--out", type=Path, required=True, help="where to write plan.json")
         pick.add_argument("--explain", action="store_true", help="print the written plan")
+        lanes = commands.add_parser("lanes", help="write the merge-queue lanes a change claims")
+        lanes.add_argument("--root", type=Path, default=Path("."), help="repository root (default: .)")
+        self._policy_arguments(lanes)
+        lanes.add_argument("--files", type=Path, required=True, help="changed paths, one per line")
+        lanes.add_argument("--evidence-dir", type=Path, help="where the lane fact files sit")
+        lanes.add_argument("--head", help="read a fact stamped with another head as unknown")
+        lanes.add_argument("--base", help="read a fact stamped with another base as unknown")
+        lanes.add_argument(
+            "--require-stamps",
+            action="store_true",
+            help="read a fact without a head stamp, or a diff fact without a base stamp, as unknown; needs --base and "
+            "--head",
+        )
+        lanes.add_argument("--out", type=Path, required=True, help="where to write lanes.json")
+        lanes.add_argument("--per-file", action="store_true", help="also write each file's claim alone")
         check = commands.add_parser("check", help="check the policy file")
         check.add_argument("--root", type=Path, help="repository root; also checks every [[inputs]] unit exists")
         self._policy_arguments(check)
@@ -117,6 +187,12 @@ class Cli:
             return ConfigReader(args.model).read_model()
         return ConfigReader(args.config or (args.root or Path(".")) / "postmono.toml").read()
 
+    def _lane_model(self, args: argparse.Namespace) -> LaneModel | None:
+        """The [lanes] table, or None when the policy has none."""
+        if args.model is not None:
+            return LaneModelReader(args.model).read_declared(model=True)
+        return LaneModelReader(args.config or (args.root or Path(".")) / "postmono.toml").read_declared(model=False)
+
     def _glob_warnings(self, checker: ConfigChecker, root: Path) -> list[str]:
         tracked = TrackedFiles().under(root)
         if tracked is None:
@@ -125,6 +201,8 @@ class Cli:
 
     def _check(self, args: argparse.Namespace) -> int:
         config = self._config(args)
+        # A broken [lanes] table makes `lanes` exit 2 and the merge queue claim every lane, so check refuses it here.
+        self._lane_model(args)
         if args.root is not None:
             checker = ConfigChecker(config)
             checker.check_units(Inventory.scan(args.root, config).ids)
@@ -138,10 +216,40 @@ class Cli:
         try:
             if args.command == "check":
                 return self._check(args)
+            if args.command == "lanes":
+                return self._lanes(args)
             return self._pick(args)
         except (ConfigError, InputError) as error:
             sys.stderr.write(f"postmono: {error}\n")
             return EXIT_NO_PLAN
+
+    def _stamped_revisions(self, root: Path, head: str | None, base: str | None) -> tuple[str, str]:
+        """The full SHAs of --head and --base, for a run that requires stamps."""
+        if head is None or base is None:
+            raise InputError("--require-stamps needs --base and --head, since the file list names no revision")
+        revision_reader = RevisionReader()
+        head_sha, base_sha = revision_reader.sha(root, head), revision_reader.sha(root, base)
+        # Deletions are read from the tree under --root, so a checkout of another commit would claim for another tree.
+        if revision_reader.sha(root, "HEAD") != head_sha:
+            raise InputError(f"--root has not checked out --head {head_sha}, so its files are another tree's")
+        return head_sha, base_sha
+
+    def _lanes(self, args: argparse.Namespace) -> int:
+        root: Path = args.root
+        head, base = args.head, args.base
+        if args.require_stamps:
+            head, base = self._stamped_revisions(root, head, base)
+        model = self._lane_model(args)
+        if model is None:
+            raise ConfigError("the policy has no [lanes] table")
+        files = ChangeReader().from_paths(args.files)
+        facts = LaneFacts(model, args.evidence_dir, head, base, args.require_stamps)
+        engine = LaneEngine(model, facts)
+        # A path the head tree no longer holds was deleted or renamed away.
+        deleted = frozenset(file for file in files if not (root / file).exists())
+        report = LanesReport(engine, facts, head, model.digest).build(files, deleted, args.per_file)
+        args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+        return 0
 
     def _pick(self, args: argparse.Namespace) -> int:
         root: Path = args.root

@@ -13,8 +13,9 @@ import pytest
 from postmono.cli import EXIT_NO_PLAN, Cli, PlanExplainer
 from postmono.config import ConfigError, ConfigReader
 from postmono.globs import GlobSet
-from postmono.inputs import ChangeReader, ChangeSet
+from postmono.inputs import ChangeReader, ChangeSet, WatchedAnswerReader
 from postmono.planner import Cause
+from tests.helpers import git
 
 TESTS = Path(__file__).parent
 MODEL_REPO = TESTS / "model_monorepo"
@@ -538,11 +539,6 @@ def write_evidence(directory: Path, stamps: dict[str, str]) -> None:
         (directory / name).write_text(json.dumps({**content, **stamps}))
 
 
-def git(repo: Path, *args: str) -> str:
-    command = ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
-    return subprocess.run([*command, *args], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
-
-
 @pytest.mark.parametrize(
     "layout,reason",
     [
@@ -929,6 +925,33 @@ def test_watched_answer_counts_a_claiming_unit_that_fails_as_not_isolated(tmp_pa
     case = {"stage": "review", "diff": ["M\tapps/gamma/internal.py"], "evidence": {"graph.json": answer}}
     plan, _ = CaseRun(case, tmp_path / "run").pick()
     assert {"kind": "dependent", "witness": ["apps/gamma/internal.py"]} in plan["targets"]["beta"]["obligations"]
+
+
+@pytest.mark.parametrize(
+    "change, has_imports, has_sets",
+    [
+        ({}, True, True),
+        ({"complete": False, "problems": ["inputs: cannot read apps/gamma/api.py"]}, True, False),
+        ({"groups": {"gamma": {"claimed": None, "passes": True}}}, True, False),
+        ({"graph": {"beta": "alpha"}}, False, True),
+        ({"dirty": True}, False, False),
+        ({"head": None}, False, False),
+        ({"groups": None}, False, False),
+    ],
+    ids=["clean", "incomplete", "closure-omitted", "graph-not-lists", "dirty", "head-null", "groups-not-a-table"],
+)
+def test_watched_answer_halves_fail_apart(change: dict[str, Any], has_imports: bool, has_sets: bool) -> None:
+    graph = DEFAULT_EVIDENCE["graph.json"]
+    answer = {**watched_answer(graph), **change}
+    answer["graph"] = {**answer["graph"], "orphan": []} if isinstance(answer["graph"], dict) else answer["graph"]
+
+    halves = WatchedAnswerReader("graph.json", answer).halves()
+
+    assert (halves.imports is not None, halves.sets is not None) == (has_imports, has_sets)
+    if halves.imports is not None:
+        assert halves.imports["orphan"] == frozenset()
+    if halves.sets is not None:
+        assert halves.sets.isolated == {unit for unit, entry in graph["units"].items() if entry["isolated"]}
 
 
 @pytest.mark.parametrize(

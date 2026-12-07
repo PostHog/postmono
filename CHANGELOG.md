@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+**Merge-queue lanes.** `postmono lanes` writes `lanes.json`, the merge-queue lanes a change claims, from a new
+`[lanes]` table in the policy file and a set of lane fact files. Two changes may run in parallel only when their
+lane sets do not overlap. A file no rule claims, and unknown evidence, claim every lane. The lanes read the
+graph from the same format 2 `watched` answer that `pick` reads. `postmono check` now reads `[lanes]` too, and
+`lanes` and `check` take `--model`. A policy without a `[lanes]` table is unaffected. See
+[Lanes](REFERENCE.md#lanes).
+
+**Bad or unstamped lane evidence widens.** A `lane_map` with an empty lane set, a lane outside the partition, or an
+owned file without its owner lane reads as unknown, so every partition file claims every partition lane.
+`postmono lanes --require-stamps` reads a fact without a head stamp, or a `reached` or `crates_affected` fact
+without a base stamp, as unknown, as `pick --require-stamps` does. It needs `--head` and `--base`, resolves both,
+and exits 2 when `--root` has not checked out `--head`.
+
+**A lane the universe leaves out is refused.** `postmono check` and `postmono lanes` refuse a `backend_lane` or
+`frontend_lane` that is not a family prefix over the units followed by `{unit}`, a `[lanes.partition]` lane that
+is no target, an owner lane outside the partition lanes, a `[lanes.crates] family` that is no family over the
+crate inventory, and an `only_inert` that is no target. A change that claims every lane would not overlap
+such a lane, so the two could merge together untested.
+
+**`lanes --files` reads paths as written.** A path is no longer trimmed, git's quoting is decoded, and a path
+that is no relative repo path (`./a`, `web/../ci/x`, `/a`) or holds a control character exits 2, as a `pick`
+diff file does.
+
 **The plan says why it widened and what each changed file did.** Three keys are new, and plan format stays 1:
 `admission.ignored` lists the changed files that play no part in the plan, `diagnostics` lists each place that added
 `uncertain` or `selector_full` or converted a kind, with a fixed code, its source and the targets, and `files` says per

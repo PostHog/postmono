@@ -1,6 +1,7 @@
 import json
 import hashlib
 import subprocess
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -103,6 +104,28 @@ class ChangeReader:
             pairs.append((status, self._unquote(file)))
         return self._build(pairs)
 
+    def from_paths(self, path: Path) -> list[str]:
+        """Reads one changed path per line, quoted as git quotes a name without `-z`, and refuses a path that the
+        rules would misread, the same as a diff file's. A path is kept as written: trimmed, it would be another file.
+        """
+        try:
+            lines = path.read_text(encoding="utf-8").split("\n")
+        except (OSError, ValueError) as error:
+            raise InputError(f"cannot read the changed files {path}: {error}") from error
+        files = []
+        for line in lines:
+            if not line.strip():
+                continue
+            if not line.startswith('"') and any(ord(char) < 32 or ord(char) == 127 for char in line):
+                raise InputError(f"changed path {line!r} has a control character")
+            file = self._unquote(line)
+            if not is_repo_path(file):
+                raise InputError(f"changed path {file!r} is no relative path inside the repo")
+            files.append(file)
+        if not files:
+            raise InputError(f"{path} names no changed file")
+        return files
+
     def _build(self, pairs: list[tuple[str, str]]) -> ChangeSet:
         """Refuses a status or a path that the planner would misread. Read as written, such a path would match no glob
         and run nothing."""
@@ -122,6 +145,23 @@ class Revisions:
 
     base: str | None
     head: str | None
+
+    def stamp_problem(self, file: str, data: dict[str, Any], require_stamps: bool, reads_base: bool) -> str:
+        """Why the file's base or head stamp rules it out, or "" when the stamps fit these revisions.
+
+        Every producer reads the head tree, so a required stamp is always the head. A producer that also reads the
+        base, such as a selector, a reach or a diff lane fact, answers for one diff only, so it needs a base stamp too.
+        The graph and the links describe the head tree alone, and Hoglint writes no base stamp.
+        """
+        for key, expected in (("base", self.base), ("head", self.head)):
+            stamp = data.get(key)
+            if stamp is None:
+                if require_stamps and (key == "head" or reads_base):
+                    return f"{file} has no {key} stamp"
+                continue
+            if expected is not None and stamp != expected:
+                return f"{file} describes {key} {stamp}, not {expected}"
+        return ""
 
 
 class RevisionReader:
@@ -243,6 +283,34 @@ class Inventory:
         return None
 
 
+class ImportGraph:
+    """Who imports whom, indexed by the imported unit so a walk visits each import once."""
+
+    def __init__(self, imports: Mapping[str, Iterable[str]]) -> None:
+        self.importers_of: dict[str, set[str]] = {}
+        for importer, imported in imports.items():
+            for unit in imported:
+                self.importers_of.setdefault(unit, set()).add(importer)
+
+    def importers(self, units: Iterable[str]) -> dict[str, int]:
+        """Each unit that imports one of `units`, directly or through other units, with its shortest hop count."""
+        start = set(units)
+        depth: dict[str, int] = {}
+        frontier = start
+        hops = 0
+        while frontier:
+            hops += 1
+            reached = set()
+            for unit in frontier:
+                for importer in self.importers_of.get(unit, ()):
+                    if importer not in depth and importer not in start:
+                        reached.add(importer)
+            for importer in reached:
+                depth[importer] = hops
+            frontier = reached
+        return depth
+
+
 @dataclass(frozen=True)
 class GraphEvidence:
     """Which units are isolated, which files form each one's contract, and who imports whom."""
@@ -260,19 +328,7 @@ class GraphEvidence:
 
     def importers(self, units: set[str]) -> dict[str, int]:
         """Each unit that imports one of `units`, with its shortest hop count."""
-        depth: dict[str, int] = {}
-        frontier = set(units)
-        hops = 0
-        while frontier:
-            hops += 1
-            frontier = {
-                importer
-                for importer, imported in self.imports.items()
-                if imported & frontier and importer not in depth and importer not in units
-            }
-            for importer in frontier:
-                depth[importer] = hops
-        return depth
+        return ImportGraph(self.imports).importers(units)
 
 
 @dataclass(frozen=True)
@@ -411,14 +467,21 @@ class WatchedAnswerReader:
     def _unknown(self, reason: str) -> GraphEvidence:
         return GraphEvidence(False, False, reason, GlobSet([]), frozenset(), {}, {})
 
-    def _problem(self) -> str:
-        """Why the answer cannot describe this tree, or "" when it can."""
+    def _stamp_problem(self) -> str:
+        """Why the answer cannot describe any one revision, or "" when it can."""
         # The reader compares the head stamp with the plan's revision. A null head means the producer saw no commit,
         # so nothing ties the answer to any revision.
         if not isinstance(self.data.get("head"), str):
             return f"{self.file} names no head revision"
         if self.data.get("dirty") is not False:
             return f"{self.file} does not say its scanned files match its head (dirty is {self.data.get('dirty')!r})"
+        return ""
+
+    def _problem(self) -> str:
+        """Why the answer cannot describe this tree, or "" when it can."""
+        stamp_problem = self._stamp_problem()
+        if stamp_problem:
+            return stamp_problem
         if self.data.get("complete") is not True:
             problems = self.data.get("problems")
             listed = "; ".join(str(problem) for problem in problems) if isinstance(problems, list) else ""
@@ -468,6 +531,59 @@ class WatchedAnswerReader:
             watched=watched,
             imports=imports,
         )
+
+    def halves(self) -> "WatchedHalves":
+        """Reads the group graph and the watched sets apart, so a fault in one leaves the other, as the merge-queue
+        lanes read the answer.
+
+        An incomplete answer, or a group without a readable closure, has no watched sets, which means no unit is
+        isolated, while its graph still names every importer. Every graph key is kept, an empty import list included,
+        because a key says the unit was walked.
+        """
+        groups = self.data.get("groups")
+        if self._stamp_problem() or not isinstance(groups, dict):
+            return WatchedHalves(imports=None, sets=None)
+        return WatchedHalves(imports=self._graph_half(), sets=self._sets_half(groups))
+
+    def _graph_half(self) -> dict[str, frozenset[str]] | None:
+        graph = self.data.get("graph")
+        if not isinstance(graph, dict):
+            return None
+        if not all(
+            isinstance(imported, list) and all(isinstance(item, str) for item in imported)
+            for imported in graph.values()
+        ):
+            return None
+        return {group: frozenset(imported) for group, imported in graph.items()}
+
+    def _sets_half(self, groups: dict[str, Any]) -> "WatchedSets | None":
+        if self.data.get("complete") is not True:
+            return None
+        isolated: set[str] = set()
+        closures: dict[str, frozenset[str]] = {}
+        for group, entry in groups.items():
+            closure = entry.get("closure") if isinstance(entry, dict) else None
+            # An empty closure would read as "no contract file changed" for an isolated unit, so it must be named.
+            if not isinstance(closure, list) or not all(isinstance(item, str) for item in closure):
+                return None
+            closures[group] = frozenset(closure)
+            if entry.get("passes") is True:
+                isolated.add(group)
+        return WatchedSets(isolated=frozenset(isolated), closures=closures)
+
+
+@dataclass(frozen=True)
+class WatchedSets:
+    isolated: frozenset[str]
+    closures: dict[str, frozenset[str]]
+
+
+@dataclass(frozen=True)
+class WatchedHalves:
+    """A watched answer read as two halves. Each is None when it cannot be read."""
+
+    imports: dict[str, frozenset[str]] | None
+    sets: WatchedSets | None
 
 
 class EvidenceReader:
@@ -527,23 +643,6 @@ class EvidenceReader:
             return None, f"{file} resolves to {path}, inside --root {root}"
         return path, ""
 
-    def _stamp_problem(self, file: str, data: dict[str, Any], reads_base: bool) -> str:
-        """Why the file's base or head stamp rules it out, or "" when the stamps fit this run.
-
-        Every producer reads the head tree, so a required stamp is always the head. A producer that also reads the
-        base, such as a selector or a reach, answers for one diff only, so it needs a base stamp too. The graph and the
-        links describe the head tree alone, and Hoglint writes no base stamp.
-        """
-        for key, expected in (("base", self.revisions.base), ("head", self.revisions.head)):
-            stamp = data.get(key)
-            if stamp is None:
-                if self.require_stamps and (key == "head" or reads_base):
-                    return f"{file} has no {key} stamp"
-                continue
-            if expected is not None and stamp != expected:
-                return f"{file} describes {key} {stamp}, not {expected}"
-        return ""
-
     def _load(
         self, file: str, formats: tuple[int, ...] = (FORMAT,), reads_base: bool = False
     ) -> tuple[dict[str, Any] | None, str]:
@@ -563,7 +662,7 @@ class EvidenceReader:
             return None, f"{file} is unreadable: {error}"
         if not isinstance(data, dict) or data.get("format") not in formats:
             return None, f"{file} is not format {' or '.join(str(number) for number in formats)}"
-        reason = self._stamp_problem(file, data, reads_base)
+        reason = self.revisions.stamp_problem(file, data, self.require_stamps, reads_base)
         if reason:
             return None, reason
         return data, ""

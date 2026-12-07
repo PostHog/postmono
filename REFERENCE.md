@@ -53,6 +53,9 @@ postmono pick --diff-file diff.txt --evidence-dir <dir> --stage <name> --out pla
 
 # Check the policy file.
 postmono check --root .
+
+# The merge-queue lanes a change claims. See Lanes.
+postmono lanes --root . --files changed.txt --evidence-dir <dir> --out lanes.json
 ```
 
 `pick` and `check` read the policy from `<root>/postmono.toml` (`--root` defaults to `.`), or from the file that `--config` names.
@@ -411,6 +414,70 @@ A plan that nothing started lists no diagnostics: nothing started, so no obligat
 - `admitted_by` is the `[admit]` key that let the file in: `runtime`, `paths`, or `start_only` for a file that starts the plan and asks for nothing. For a file the plan placed without letting it in, it is `joins` or `link`. Otherwise it is null. A placement counts only once something started the plan.
 - `matched_rules` lists every rule whose globs match the path, in this order: `run_all`, `inputs:<path>` per `[[inputs]]` row, `shared`, `unit:<id>`, `tests`, `models`, `data`, `tests_beside`, `start_only`, `joins`, `reach:<source>`, `empty_ok:<suite>`, `empty_ok_beside:<suite>`, and `link:<path>` per link path the change counts at. A file can match several rules. A match gives obligations only through a file that `admitted_by` names.
 - `targets` lists the targets with an obligation that the file witnesses, at its own path or at a link path, or that a diagnostic with the file as its `source` widened. A `selected` witness does not count: it is a test file that the selector named. `targets` is `"all"` for every target, and empty when nothing started.
+
+## Lanes
+
+`postmono lanes` maps a change to merge-queue lanes: two changes may run in parallel only when their lane sets are disjoint.
+It reads the `[lanes]` table of the policy file, the changed paths (one per line, quoted as `git diff --name-only` quotes them, and read as written) and lane fact files, and writes `lanes.json`.
+It refuses the table as `pick` refuses the rest of the policy: an unknown key, a value of the wrong type, or a path, glob, root or alias that is no relative path inside the repo exits 2.
+It also refuses a lane the universe would leave out, since a change that claims every lane would not overlap it: a `backend_lane` or `frontend_lane` that is not a family prefix over the units followed by `{unit}`, a `[lanes.partition]` lane that is no target, an owner lane outside the partition lanes, a `[lanes.crates] family` that is no family over the crate inventory, and an `only_inert` that is no target.
+
+```sh
+postmono lanes --root . --model model.json --files changed.txt --evidence-dir lane-facts/ --out lanes.json \
+  [--head <sha> --base <sha> [--require-stamps]] [--per-file]
+```
+
+Every rule leans towards claiming more.
+A file no rule claims, a lane a rule cannot name in full, and unknown evidence all widen the change to every lane.
+`tests/model_monorepo/lanes.toml` shows each part of the table:
+
+- **`targets`, `conditional_targets` and `families`.** The lanes a rule can claim. A family (`"svc:" = "services"`) has one lane per member of an inventory fact. A conditional target exists only while its unit does.
+- **`tripwires`.** Tried first, in order, on the path after `[lanes.aliases]`; the first match decides. Kind `pass` sends the file on to `paths`.
+- **`paths`.** Tried in order on the path as changed. Kinds: `claim` (the default), `inert` (counts towards `only_inert`), `add` (claims and goes on), `linked`, `partition`, `crate` and `unit`, each configured in its own table. `from` limits a rule to the files an evidence fact lists, and `fallback_paths` says which files it decides when that fact is unknown. Without `fallback_paths`, every file the rule's paths match claims its lanes when that fact is unknown and goes on to the next rule. `unavailable = "next"` hands a file to the next rule when a lane cannot be named, where the default widens.
+- **Lane refs.** A target, a family member (`"svc:api"`, which must exist), a family wildcard (`"svc:*"`), a path segment (`"svc:{1}"`, whose lane must exist too) or a domain (`"domain:back"`).
+- **`[lanes.domains]`.** Named lane sets. Kinds: `lanes` (with `exclude`), `widen`, `universe`, `crate-closure`, `trees`, `languages` (one domain per rule file, from the languages it declares) and `narrow` (drops each `narrowable` lane the evidence did not reach; evidence that names a lane outside the universe narrows nothing and counts as missing).
+- **`[lanes.crates]`.** Claimed crates are seeds. The `affected` fact names what they reach; a missing answer, or one that omits a seed, claims every crate.
+- **`[lanes.units]`.** A unit file is backend, frontend or neither. A backend change claims the unit's own lane and the lanes of every unit that imports it, directly or through other units, from the graph fact, unless the unit is isolated and the file is outside its watched set and contract declarations.
+  The whole chain counts because a change can alter what an importer does without the importer naming a changed symbol, and that reaches the importer's own importers. Lanes serve only the merge queue, so the wider claim costs queue parallelism and runs no test on the pull request.
+
+When the change widens, `lanes.json` claims the universe. When the universe cannot be enumerated (an inventory fact is unknown), `status` is `unknown` and `targets` is null, which is a different statement from "every lane".
+A missing or unreadable file list, a path in it that is no relative path inside the repo or holds a control character, a policy without a valid `[lanes]` table, or a unit fact that is missing, writes no file and exits 2.
+With `--require-stamps`, a missing `--base` or `--head`, a revision `git rev-parse` cannot resolve, or a `--root` that has not checked out `--head` also writes no file and exits 2.
+`postmono check` reads the `[lanes]` table too, so a table `lanes` would refuse fails its own pull request.
+
+`lanes.json` also carries:
+
+- `evidence_read` and `evidence_missing`: the evidence the change's answer and the universe consulted, and the part of it that was unknown. A caller that can produce a missing fact runs the producer and `lanes` again.
+- `tripwires`: each file a tripwire claims, with the refs it claims. A `languages` domain shows as the ref the file maps to, or `widen`.
+- With `--per-file`, `files`: each file's claim alone (the universe when it widens, `unknown` without one), and `per_file_evidence_missing`, the evidence those single-file runs found unknown as well.
+
+The `watched` evidence is Hoglint's format 2 `watched` answer as it writes it, read with pick's reader (`WatchedAnswerReader`) in its lane reading: a missing head, `dirty` not false, or a head other than `--head` reads as unknown; an incomplete answer, or a group without a closure, isolates no unit but keeps the graph; an unreadable graph keeps the isolated units.
+
+Every other **lane fact** shares one envelope, and a missing file, another `format` or `kind`, `complete` not true, or a `head` or `base` stamp other than `--head` or `--base` reads as unknown:
+
+```json
+{
+  "format": 1,
+  "kind": "crates",
+  "producer": "...",
+  "head": "<sha>",
+  "base": null,
+  "complete": true,
+  "problems": [],
+  "data": { "crates": [{ "name": "core-lib", "dir": "core", "binding": true }] }
+}
+```
+
+`data` per kind: `units` `{"units": [...]}`; `names` `{"names": [...]}`; `crates` as above; `lane_map` `{"files": {path: [lanes]}, "packages": {name: [lanes]}}`; `linked` `{"dirs": {dir: [packages]}}`; `globs` `{"units": {unit: {"include": [...], "exclude": [...]}}}`; `languages` `{"files": {path: [languages]}}`; `files` `{"files": [...]}`; `reached` `{"lanes": [...]}`; `crates_affected` `{"crates": [...]}`.
+
+A fact without a `head` or `base` stamp is read without that comparison, unless `--require-stamps` is given.
+With `--require-stamps`, `lanes` resolves `--head` and `--base` to full SHAs as `pick` does, and a fact without a `head` stamp reads as unknown.
+A `reached` or `crates_affected` fact also needs a `base` stamp then, since its producer compares the two revisions and its answer holds for one diff only.
+Every other kind describes the head tree alone and needs only `head`.
+The file list names no revision, so `--require-stamps` needs both `--head` and `--base`.
+
+A file that the `lane_map` leaves out claims only its owner lane, so the engine trusts the map to be right in full.
+The map reads as unknown, so every file the partition places and every file in a linked package claims every partition lane, when one of its lane sets is empty or names a lane outside `[lanes.partition] lanes`, or when a file whose owner names a lane leaves out that lane.
 
 ## Checking the policy
 

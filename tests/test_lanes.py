@@ -1,0 +1,645 @@
+import json
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from postmono.cli import EXIT_NO_PLAN, Cli
+from postmono.config import ConfigError
+from postmono.lane_facts import LaneFacts
+from postmono.lanes import LaneEngine
+from postmono.lanes_model import LaneModelReader
+from tests.helpers import git
+
+LANES_TOML = Path(__file__).parent / "model_monorepo" / "lanes.toml"
+UNIVERSE = "universe"
+UNKNOWN = "unknown"
+
+UNITS = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"]
+BACK_ALL = {"core", *(f"back:{unit}" for unit in UNITS)}
+FRONT_ALL = {"web", *(f"front:{unit}" for unit in UNITS)}
+QUEUE = {"q:a", "q:b"}
+CRATES = {"crate:events-proto", "crate:users-proto", "crate:core-lib", "crate:core-sub"}
+BACK = BACK_ALL | {"extra", "tool:lint"}
+FRONT = FRONT_ALL | {"svc:api"} | QUEUE
+ALL_TARGETS = BACK | FRONT | {"notes"} | CRATES
+
+
+def watched_fact(graph: Any, isolated: dict[str, list[str]], **change: Any) -> tuple[str, dict[str, Any]]:
+    """Hoglint's format 2 answer: every unit in the graph is a group, and each key of `isolated` passes the level with
+    that closure."""
+    units = sorted({*(graph if isinstance(graph, dict) else {}), *isolated})
+    groups = {unit: {"claimed": None, "passes": unit in isolated, "closure": isolated.get(unit, [])} for unit in units}
+    answer = {"format": 2, "head": "0" * 40, "dirty": False, "complete": True, "problems": [], "groups": groups}
+    return "watched", {**answer, "graph": graph, **change}
+
+
+# A case names only the facts it changes. Every other file takes this default, and null makes it unknown.
+DEFAULT_FACTS: dict[str, tuple[str, Any]] = {
+    "units.json": ("units", {"units": UNITS}),
+    "services.json": ("names", {"names": ["api"]}),
+    "crates.json": (
+        "crates",
+        {
+            "crates": [
+                {"name": "events-proto", "dir": "events/proto", "binding": False},
+                {"name": "users-proto", "dir": "users", "binding": False},
+                {"name": "core-lib", "dir": "core", "binding": True},
+                {"name": "core-sub", "dir": "core/sub", "binding": False},
+            ]
+        },
+    ),
+    "queue-map.json": (
+        "lane_map",
+        {
+            "files": {"queue/src/a/x.ts": ["q:a"], "queue/src/a/shared.ts": ["q:a", "q:b"]},
+            "packages": {"@m/shared": ["q:b"]},
+        },
+    ),
+    "queue-links.json": ("linked", {"dirs": {"shared/queue-lib": ["@m/shared"]}}),
+    "workspaces.json": ("globs", {"units": {"gamma": {"include": ["pkgs/*"], "exclude": ["pkgs/private"]}}}),
+    "checks.json": (
+        "languages",
+        {
+            "files": {
+                "ci/checks/py.yaml": ["python"],
+                "ci/checks/both.yaml": ["python", "ts"],
+                "ci/checks/odd.yaml": ["yaml"],
+            }
+        },
+    ),
+    "extra-files.json": ("files", {"files": ["shared/registry.json"]}),
+    "ignores.json": ("files", {"files": ["apps/epsilon"]}),
+    "graph.json": watched_fact(
+        {"alpha": ["delta"], "beta": ["alpha", "gamma"], "gamma": [], "delta": []},
+        {"gamma": ["apps/gamma/server/api.py"]},
+    ),
+}
+WITHOUT_GAMMA = {"units.json": ("units", {"units": [unit for unit in UNITS if unit != "gamma"]})}
+
+
+def queue_map(files: dict[str, list[str]], packages: dict[str, list[str]] | None = None) -> dict[str, Any]:
+    return {"queue-map.json": ("lane_map", {"files": files, "packages": packages or {"@m/shared": ["q:b"]}})}
+
+
+def write_facts(directory: Path, overrides: dict[str, Any], head: str | None = None, base: str | None = None) -> None:
+    """Writes every fact. `head` stamps each envelope, and `base` stamps the facts that describe one diff."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for file, entry in {**DEFAULT_FACTS, **overrides}.items():
+        if entry is None:
+            continue
+        kind, data = entry
+        diff_base = base if kind in ("reached", "crates_affected") else None
+        envelope = {"format": 1, "kind": kind, "head": head, "base": diff_base, "complete": True, "data": data}
+        (directory / file).write_text(json.dumps(data if kind == "watched" else envelope))
+
+
+def answer(tmp_path: Path, files: list[str], deleted: list[str], overrides: dict[str, Any]) -> Any:
+    model = LaneModelReader(LANES_TOML).read()
+    write_facts(tmp_path, overrides)
+    engine = LaneEngine(model, LaneFacts(model, tmp_path, None, None))
+    result = engine.answer(files, frozenset(deleted))
+    if result.targets is not None:
+        return set(result.targets)
+    return UNIVERSE if engine.universe() is not None else UNKNOWN
+
+
+CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
+    ("universal-tripwire", ["ci/policy.toml"], [], {}, UNIVERSE),
+    ("widening-without-universe-is-unknown", ["ci/policy.toml"], [], {"crates.json": None}, UNKNOWN),
+    ("unclaimed-file-widens", ["stray.txt", "web/a.js"], [], {}, UNIVERSE),
+    ("alias-reaches-canonical-tripwire", ["mirror/back.yml"], [], {}, BACK),
+    ("passed-markdown-is-inert", ["ci/notes.md"], [], {}, {"notes"}),
+    ("inert-beside-code-adds-nothing", ["README.md", "web/a.js"], [], {}, FRONT_ALL),
+    ("domain-list-is-a-union", ["ci/full.yml"], [], {}, BACK | FRONT),
+    ("exclude-removes-a-domain", ["ci/web.yml"], [], {}, FRONT - QUEUE),
+    ("universe-domain-is-enumerated", ["ci/stack.yml"], [], {}, ALL_TARGETS - {"extra"}),
+    ("universe-domain-without-universe", ["ci/stack.yml"], [], {"services.json": None}, UNKNOWN),
+    ("language-holds-to-one-domain", ["ci/checks/py.yaml"], [], {}, BACK),
+    ("two-language-domains-widen", ["ci/checks/both.yaml"], [], {}, UNIVERSE),
+    ("unmapped-language-widens", ["ci/checks/odd.yaml"], [], {}, UNIVERSE),
+    ("undeclared-rule-file-widens", ["ci/checks/new.yaml"], [], {}, UNIVERSE),
+    ("narrow-without-evidence-keeps-all", ["web.lock"], [], {}, FRONT),
+    (
+        "narrow-drops-unreached-lanes",
+        ["web.lock"],
+        [],
+        {"reached.json": ("reached", {"lanes": ["q:b"]})},
+        FRONT - {"q:a"},
+    ),
+    (
+        "narrow-reads-a-reached-lane-the-model-lacks-as-unknown",
+        ["web.lock"],
+        [],
+        {"reached.json": ("reached", {"lanes": ["q:typo"]})},
+        FRONT,
+    ),
+    ("family-wildcard-needs-its-inventory", ["web.lock"], [], {"services.json": None}, UNKNOWN),
+    ("closure-without-answer-claims-every-crate", ["crates.lock"], [], {}, CRATES | QUEUE),
+    (
+        "closure-takes-the-answer",
+        ["crates.lock"],
+        [],
+        {"affected.json": ("crates_affected", {"crates": ["users-proto"]})},
+        {"crate:users-proto"},
+    ),
+    (
+        "closure-answer-naming-an-unknown-crate-is-unknown",
+        ["crates.lock"],
+        [],
+        {"affected.json": ("crates_affected", {"crates": ["users-proto", "gone"]})},
+        CRATES | QUEUE,
+    ),
+    (
+        "tree-claims-its-crate-and-domains",
+        ["schemas/events/a.proto"],
+        [],
+        {"affected.json": ("crates_affected", {"crates": ["events-proto"]})},
+        {"crate:events-proto"} | QUEUE,
+    ),
+    (
+        "file-at-tree-root-claims-every-tree",
+        ["schemas/buf.yaml"],
+        [],
+        {"affected.json": ("crates_affected", {"crates": ["events-proto", "users-proto"]})},
+        {"crate:events-proto", "crate:users-proto"} | QUEUE,
+    ),
+    ("undeclared-tree-widens", ["schemas/orders/a.proto"], [], {}, UNIVERSE),
+    ("family-member-claims-while-it-exists", ["ci/gamma.yml"], [], {}, {"back:gamma", "front:gamma"}),
+    ("missing-family-member-widens", ["ci/gamma.yml"], [], WITHOUT_GAMMA, UNIVERSE),
+    ("segment-lane-takes-the-directory", ["svc/api/main.go"], [], {}, {"svc:api"}),
+    ("segment-lane-outside-the-inventory-widens", ["svc/new/main.go"], [], {}, UNIVERSE),
+    ("unavailable-next-hands-to-next-rule", ["web/agent/a.js"], [], WITHOUT_GAMMA, FRONT_ALL - {"front:gamma"}),
+    ("unavailable-next-claims-while-available", ["web/agent/a.js"], [], {}, {"back:gamma", "front:gamma"}),
+    ("evidence-rule-claims-its-files", ["shared/registry.json"], [], {}, {"extra"}),
+    (
+        "evidence-rule-without-its-fact-claims-and-goes-on",
+        ["shared/registry.json"],
+        [],
+        {"extra-files.json": None},
+        BACK_ALL | {"extra"},
+    ),
+    ("if-target-skips-without-the-target", ["shared/registry.json"], [], WITHOUT_GAMMA, BACK_ALL - {"back:gamma"}),
+    ("linked-package-adds-its-importers", ["shared/queue-lib/a.ts"], [], {}, BACK_ALL | {"q:b"}),
+    (
+        "linked-without-evidence-uses-fallback",
+        ["shared/queue-lib/a.ts"],
+        [],
+        {"queue-links.json": None},
+        BACK_ALL | QUEUE,
+    ),
+    ("partition-file-claims-its-importers", ["queue/src/a/shared.ts"], [], {}, QUEUE),
+    ("partition-file-claims-mapped-lane", ["queue/src/a/x.ts"], [], {}, {"q:a"}),
+    ("partition-unmapped-file-claims-owner", ["queue/src/b/y.ts"], [], {}, {"q:b"}),
+    ("partition-entry-point-claims-all", ["queue/src/main.ts"], [], {}, QUEUE),
+    ("partition-declaration-claims-all", ["queue/src/a/x.d.ts"], [], {}, QUEUE),
+    ("partition-deleted-file-claims-all", ["queue/src/a/x.ts"], ["queue/src/a/x.ts"], {}, QUEUE),
+    ("partition-outside-root-claims-all", ["queue/tests/x.ts"], [], {}, QUEUE),
+    ("partition-without-map-claims-all", ["queue/src/a/x.ts"], [], {"queue-map.json": None}, QUEUE),
+    (
+        "partition-map-with-an-empty-lane-set-is-unknown",
+        ["queue/src/a/x.ts", "queue/src/b/y.ts"],
+        [],
+        queue_map({"queue/src/a/x.ts": []}),
+        QUEUE,
+    ),
+    (
+        "partition-map-naming-a-stray-lane-is-unknown",
+        ["queue/src/a/x.ts"],
+        [],
+        queue_map({"queue/src/a/x.ts": ["q:z"]}),
+        QUEUE,
+    ),
+    (
+        "partition-map-without-the-owner-is-unknown",
+        ["queue/src/a/x.ts"],
+        [],
+        queue_map({"queue/src/a/x.ts": ["q:b"]}),
+        QUEUE,
+    ),
+    (
+        "partition-package-with-an-empty-lane-set-is-unknown",
+        ["shared/queue-lib/a.ts"],
+        [],
+        queue_map({}, {"@m/shared": []}),
+        BACK_ALL | QUEUE,
+    ),
+    (
+        "crate-takes-the-longest-directory",
+        ["crates/core/sub/lib.rs"],
+        [],
+        {"affected.json": ("crates_affected", {"crates": ["core-sub"]})},
+        {"crate:core-sub"},
+    ),
+    (
+        "answer-omitting-a-seed-claims-every-crate",
+        ["crates/core/sub/lib.rs"],
+        [],
+        {"affected.json": ("crates_affected", {"crates": ["users-proto"]})},
+        CRATES | QUEUE,
+    ),
+    ("crate-file-without-inventory-is-unknown", ["crates/users/lib.rs"], [], {"crates.json": None}, UNKNOWN),
+    ("file-in-no-crate-goes-on", ["crates/Cargo.toml"], [], {}, CRATES | QUEUE),
+    ("unplaced-crate-directory-widens", ["crates/stray/a.rs"], [], {}, UNIVERSE),
+    ("unit-frontend-claims-its-frontend-lane", ["apps/alpha/client/a.ts"], [], {}, {"front:alpha"}),
+    (
+        "unit-backend-cascades-to-importers-of-importers",
+        ["apps/delta/server/a.py"],
+        [],
+        {},
+        {"back:delta", "back:alpha", "back:beta"},
+    ),
+    (
+        "importer-outside-the-units-claims-all-backend",
+        ["apps/delta/server/a.py"],
+        [],
+        {"graph.json": watched_fact({"alpha": ["delta"], "omega": ["delta"], "delta": []}, {})},
+        BACK_ALL,
+    ),
+    ("unit-other-file-claims-both", ["apps/alpha/data.bin"], [], {}, {"front:alpha", "back:alpha", "back:beta"}),
+    ("isolated-internal-file-keeps-own-lane", ["apps/gamma/server/internal.py"], [], {}, {"back:gamma", "extra"}),
+    ("isolated-watched-file-cascades", ["apps/gamma/server/api.py"], [], {}, {"back:gamma", "back:beta", "extra"}),
+    (
+        "contract-declaration-cascades-for-isolated-unit",
+        ["apps/gamma/build.json"],
+        [],
+        {},
+        {"front:gamma", "back:gamma", "back:beta", "extra"},
+    ),
+    (
+        "isolated-unit-outside-its-closure-keeps-own-lane",
+        ["apps/gamma/server/internal.py"],
+        [],
+        {},
+        {"back:gamma", "extra"},
+    ),
+    ("isolated-unit-closure-file-cascades", ["apps/gamma/server/api.py"], [], {}, {"back:gamma", "back:beta", "extra"}),
+    (
+        "incomplete-answer-isolates-nothing-and-keeps-the-graph",
+        ["apps/gamma/server/internal.py"],
+        [],
+        {"graph.json": watched_fact({"beta": ["gamma"], "gamma": []}, {"gamma": []}, complete=False)},
+        {"back:gamma", "back:beta", "extra"},
+    ),
+    (
+        "ignored-unit-with-an-importer-is-not-detached",
+        ["apps/epsilon/server/a.py"],
+        [],
+        {"graph.json": watched_fact({"beta": ["epsilon"]}, {})},
+        BACK_ALL,
+    ),
+    (
+        "dirty-answer-reads-as-no-graph",
+        ["apps/alpha/server/a.py"],
+        [],
+        {"graph.json": watched_fact({"alpha": []}, {}, dirty=True)},
+        BACK_ALL,
+    ),
+    ("detached-unit-keeps-own-lane", ["apps/epsilon/server/a.py"], [], {}, {"back:epsilon"}),
+    ("unmapped-unit-claims-all-backend", ["apps/zeta/server/a.py"], [], {}, BACK_ALL),
+    ("unmapped-unit-contract-claims-all-backend", ["apps/zeta/build.json"], [], {}, BACK_ALL | {"front:zeta"}),
+    ("deleted-backend-file-claims-all-backend", ["apps/alpha/server/a.py"], ["apps/alpha/server/a.py"], {}, BACK_ALL),
+    (
+        "deleted-other-unit-file-claims-all-backend",
+        ["apps/gamma/config.json"],
+        ["apps/gamma/config.json"],
+        {},
+        BACK_ALL | {"front:gamma", "extra"},
+    ),
+    ("unknown-graph-claims-all-backend", ["apps/alpha/server/a.py"], [], {"graph.json": None}, BACK_ALL),
+    (
+        "seeded-cascade-without-imports-claims-all-backend",
+        ["apps/gamma/server/api.py"],
+        [],
+        {"graph.json": watched_fact({"beta": "gamma"}, {"gamma": ["apps/gamma/server/api.py"]})},
+        BACK_ALL | {"extra"},
+    ),
+    ("unknown-unit-widens", ["apps/omega/a.py"], [], {}, UNIVERSE),
+    ("workspace-file-claims-frontend-only", ["apps/gamma/pkgs/ui/logo.svg"], [], {}, {"front:gamma"}),
+    (
+        "excluded-workspace-package-keeps-backend",
+        ["apps/gamma/pkgs/private/logo.svg"],
+        [],
+        {},
+        {"front:gamma", "back:gamma", "extra"},
+    ),
+    ("workspace-own-file-claims-frontend-only", ["apps/gamma/workspace.yaml"], [], {}, {"front:gamma"}),
+    ("unit-markdown-claims-backend-only", ["apps/alpha/guides/a.md"], [], {}, {"back:alpha", "back:beta"}),
+    ("file-claiming-nothing-widens", ["apps/gamma/pkgs/ui/guides/a.md"], [], {}, UNIVERSE),
+]
+
+
+@pytest.mark.parametrize(
+    ("files", "deleted", "overrides", "expected"), [case[1:] for case in CASES], ids=[case[0] for case in CASES]
+)
+def test_lanes_claim(
+    tmp_path: Path, files: list[str], deleted: list[str], overrides: dict[str, Any], expected: Any
+) -> None:
+    assert answer(tmp_path, files, deleted, overrides) == expected
+
+
+def lanes_cli(tmp_path: Path, files: list[str], extra: list[str] | None = None) -> tuple[int, Path]:
+    """Runs `lanes` on the facts already written under tmp_path/facts, with tmp_path as the root."""
+    facts = tmp_path / "facts"
+    changed = tmp_path / "changed.txt"
+    changed.write_text("".join(f"{file}\n" for file in files))
+    out = tmp_path / "lanes.json"
+    argv = ["lanes", "--root", str(tmp_path), "--config", str(LANES_TOML), "--files", str(changed)]
+    argv += ["--evidence-dir", str(facts), "--out", str(out), *(extra or [])]
+    return Cli().run(argv), out
+
+
+def run_lanes(
+    tmp_path: Path, files: list[str], overrides: dict[str, Any], extra: list[str] | None = None
+) -> tuple[int, Path]:
+    write_facts(tmp_path / "facts", overrides)
+    return lanes_cli(tmp_path, files, extra)
+
+
+def test_lanes_json_names_unknown_and_the_evidence_it_missed(tmp_path: Path) -> None:
+    # data.bin is in the tree, so its backend claim reads the graph; a deleted file would skip it.
+    (tmp_path / "apps" / "alpha").mkdir(parents=True)
+    (tmp_path / "apps" / "alpha" / "data.bin").write_text("")
+    files = ["apps/alpha/data.bin", "crates/stray/a.rs"]
+    code, out = run_lanes(tmp_path, files, {"graph.json": None, "crates.json": None})
+    assert code == 0
+    report = json.loads(out.read_text())
+    assert report["status"] == "unknown"
+    assert report["targets"] is None
+    assert report["evidence_missing"] == ["crates", "graph"]
+
+
+def test_lanes_json_names_a_closure_answer_that_names_an_unknown_crate(tmp_path: Path) -> None:
+    affected = {"affected.json": ("crates_affected", {"crates": ["gone"]})}
+    code, out = run_lanes(tmp_path, ["crates/users/lib.rs"], affected)
+    assert code == 0
+    report = json.loads(out.read_text())
+    assert set(CRATES) <= set(report["targets"])
+    assert "affected" in report["evidence_missing"]
+
+
+def test_lanes_json_names_the_evidence_the_universe_missed(tmp_path: Path) -> None:
+    # The tripwire widens without reading a fact, so only the universe finds the crate inventory missing.
+    code, out = run_lanes(tmp_path, ["ci/policy.toml"], {"crates.json": None})
+    assert code == 0
+    report = json.loads(out.read_text())
+    assert report["status"] == "unknown"
+    assert report["evidence_missing"] == ["crates"]
+
+
+def test_lanes_json_names_a_reached_fact_the_model_lacks_as_missing(tmp_path: Path) -> None:
+    code, out = run_lanes(tmp_path, ["web.lock"], {"reached.json": ("reached", {"lanes": ["q:typo"]})})
+    assert code == 0
+    assert json.loads(out.read_text())["evidence_missing"] == ["reached"]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    ["web/../ci/policy.toml", "/ci/policy.toml", "./ci/policy.toml", "web/a\x7f.js"],
+    ids=["dot-dot", "absolute", "dot", "control-character"],
+)
+def test_lanes_refuses_a_changed_path_it_would_misread(tmp_path: Path, changed: str) -> None:
+    code, out = run_lanes(tmp_path, [changed], {})
+    assert code == EXIT_NO_PLAN
+    assert not out.exists()
+
+
+def test_lanes_keeps_the_changed_path_as_written(tmp_path: Path) -> None:
+    # Trimmed, " web/a.js" would read as web/a.js and claim the web lanes instead of widening.
+    code, out = run_lanes(tmp_path, [" web/a.js", '"web/caf\\303\\251.js"'], {}, ["--per-file"])
+    assert code == 0
+    report = json.loads(out.read_text())
+    assert [entry["file"] for entry in report["files"]] == [" web/a.js", "web/café.js"]
+    assert [entry["widened"] for entry in report["files"]] == [True, False]
+
+
+def test_lanes_json_writes_per_file_claims_and_reads_deletions_from_the_tree(tmp_path: Path) -> None:
+    (tmp_path / "queue" / "src" / "a").mkdir(parents=True)
+    (tmp_path / "queue" / "src" / "a" / "shared.ts").write_text("")
+    code, out = run_lanes(tmp_path, ["queue/src/a/shared.ts", "queue/src/a/x.ts"], {}, ["--per-file"])
+    assert code == 0
+    report = json.loads(out.read_text())
+    assert report["status"] == "enumerated"
+    # x.ts is absent from the tree, so it reads as deleted and claims every queue lane.
+    assert report["files"] == [
+        {"file": "queue/src/a/shared.ts", "claim": ["q:a", "q:b"], "widened": False},
+        {"file": "queue/src/a/x.ts", "claim": ["q:a", "q:b"], "widened": False},
+    ]
+
+
+def test_lanes_json_keeps_evidence_only_the_per_file_claims_read_apart(tmp_path: Path) -> None:
+    # The tripwire widens the change before the unit file is read, so only its claim alone consults the graph.
+    (tmp_path / "apps" / "alpha" / "server").mkdir(parents=True)
+    (tmp_path / "apps" / "alpha" / "server" / "a.py").write_text("")
+    code, out = run_lanes(tmp_path, ["ci/policy.toml", "apps/alpha/server/a.py"], {"graph.json": None}, ["--per-file"])
+    assert code == 0
+    report = json.loads(out.read_text())
+    assert report["evidence_missing"] == []
+    assert report["per_file_evidence_missing"] == ["graph"]
+    assert [entry["widened"] for entry in report["files"]] == [True, False]
+
+
+def test_lanes_json_names_each_tripwire_claim_with_languages_resolved(tmp_path: Path) -> None:
+    files = ["ci/checks/py.yaml", "ci/checks/odd.yaml", "ci/full.yml", "ci/notes.md", "web/a.js"]
+    code, out = run_lanes(tmp_path, files, {})
+    assert code == 0
+    assert json.loads(out.read_text())["tripwires"] == [
+        {"file": "ci/checks/py.yaml", "claim": ["domain:back"]},
+        {"file": "ci/checks/odd.yaml", "claim": ["widen"]},
+        {"file": "ci/full.yml", "claim": ["domain:back", "domain:front"]},
+    ]
+
+
+@pytest.mark.parametrize("as_model", [False, True], ids=["policy", "model"])
+@pytest.mark.parametrize("broken", [False, True], ids=["sound", "broken"])
+def test_check_refuses_a_broken_lanes_table(tmp_path: Path, as_model: bool, broken: bool) -> None:
+    policy_text = (LANES_TOML.parent / "postmono.toml").read_text() + "\n" + LANES_TOML.read_text()
+    if broken:
+        policy_text = policy_text.replace('lanes = ["domain:back-all"] }', 'lanes = ["domain:nowhere"] }', 1)
+    policy = tmp_path / "postmono.toml"
+    policy.write_text(policy_text)
+    argv = ["check", "--config", str(policy)]
+    if as_model:
+        model = tmp_path / "model.json"
+        model.write_text(json.dumps(tomllib.loads(policy_text)))
+        argv = ["check", "--model", str(model)]
+    assert Cli().run(argv) == (EXIT_NO_PLAN if broken else 0)
+
+
+def test_stale_head_stamp_reads_as_unknown(tmp_path: Path) -> None:
+    facts = tmp_path / "facts"
+    write_facts(facts, {})
+    envelope = json.loads((facts / "queue-map.json").read_text())
+    (facts / "queue-map.json").write_text(json.dumps({**envelope, "head": "old"}))
+    model = LaneModelReader(LANES_TOML).read()
+    engine = LaneEngine(model, LaneFacts(model, facts, "new", None))
+    assert engine.answer(["queue/src/a/x.ts"], frozenset()).targets == ("q:a", "q:b")
+
+
+def committed_root(root: Path) -> tuple[str, str]:
+    """A repo with two commits, so HEAD~1 and HEAD resolve. Returns the base and head SHAs."""
+    git(root, "init", "--quiet")
+    (root / "a.txt").write_text("base\n")
+    git(root, "add", "a.txt")
+    git(root, "commit", "--quiet", "-m", "base")
+    (root / "a.txt").write_text("head\n")
+    git(root, "commit", "--quiet", "-am", "head")
+    return git(root, "rev-parse", "HEAD~1"), git(root, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize(
+    ("unstamped", "require", "missing"),
+    [
+        (None, True, []),
+        (("affected.json", "base"), False, []),
+        (("affected.json", "base"), True, ["affected"]),
+        (("affected.json", "head"), True, ["affected"]),
+        (("crates.json", "head"), True, ["crates"]),
+    ],
+    ids=[
+        "stamps-match",
+        "missing-stamp-not-required",
+        "diff-fact-needs-a-base-stamp",
+        "diff-fact-needs-a-head-stamp",
+        "tree-fact-needs-a-head-stamp",
+    ],
+)
+def test_require_stamps_reads_an_unstamped_fact_as_unknown(
+    tmp_path: Path, unstamped: tuple[str, str] | None, require: bool, missing: list[str]
+) -> None:
+    base, head = committed_root(tmp_path)
+    # The crate closure reads the crate inventory, a tree fact, and the closure answer, a diff fact.
+    write_facts(tmp_path / "facts", {"affected.json": ("crates_affected", {"crates": ["users-proto"]})}, head, base)
+    if unstamped is not None:
+        file, key = unstamped
+        path = tmp_path / "facts" / file
+        path.write_text(json.dumps({**json.loads(path.read_text()), key: None}))
+    # Only a run that requires stamps resolves revisions, so the other compares the SHAs as given.
+    extra = ["--head", "HEAD", "--base", "HEAD~1", "--require-stamps"] if require else ["--head", head, "--base", base]
+    code, out = lanes_cli(tmp_path, ["crates.lock"], extra)
+    assert code == 0
+    report = json.loads(out.read_text())
+    assert report["evidence_missing"] == missing
+    assert report["head"] == head
+
+
+@pytest.mark.parametrize("problem", ["no-base", "another-checkout"])
+def test_require_stamps_writes_nothing_without_the_revisions_checked_out(tmp_path: Path, problem: str) -> None:
+    base, head = committed_root(tmp_path)
+    write_facts(tmp_path / "facts", {}, head, base)
+    extra = ["--head", head, "--require-stamps"]
+    if problem == "another-checkout":
+        git(tmp_path, "checkout", "--quiet", base)
+        extra += ["--base", base]
+    code, out = lanes_cli(tmp_path, ["web/a.js"], extra)
+    assert code == EXIT_NO_PLAN
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    ("files", "overrides"),
+    [([], {}), (["web/a.js"], {"units.json": None}), (["web/a.js"], {"units.json": ("units", {"units": "alpha"})})],
+    ids=["no-changed-file", "units-missing", "units-mistyped"],
+)
+def test_lanes_writes_nothing_without_files_or_units(
+    tmp_path: Path, files: list[str], overrides: dict[str, Any]
+) -> None:
+    code, out = run_lanes(tmp_path, files, overrides)
+    assert code == EXIT_NO_PLAN
+    assert not out.exists()
+
+
+def test_model_checks_shared_domains_once(tmp_path: Path) -> None:
+    # Each domain names the two before it, so walking every path again would take about 2^40 steps.
+    chain = ['d0 = { lanes = ["core"] }', 'd1 = { lanes = ["domain:d0"] }']
+    chain += [f'd{index} = {{ lanes = ["domain:d{index - 1}", "domain:d{index - 2}"] }}' for index in range(2, 40)]
+    config = tmp_path / "lanes.toml"
+    domains = "[lanes.domains]\n" + "\n".join(chain) + "\n"
+    config.write_text(LANES_TOML.read_text().replace("[lanes.domains]\n", domains))
+    assert "d39" in LaneModelReader(config).read().domains
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ('lanes = ["domain:back-all"] }', 'lanes = ["domain:nowhere"] }', "undefined domain"),
+        ('lanes = ["domain:back-all"] }', 'lanes = ["undeclared"] }', "undefined target"),
+        ('queue = { lanes = ["q:a", "q:b"] }', 'queue = { lanes = ["q:a", "domain:web-only"] }', "cycle"),
+        ('from = "extra_files"', 'from = "nothing"', "does not define"),
+        ('{ id = "prose", kind', '{ id = "prose", knd = "inert", kind', "unknown keys knd"),
+        ('"!apps/**/guides/**"', '"!../apps/**/guides/**"', "no relative path inside the repo"),
+        ('root = "apps"', 'root = "/apps"', "no relative path inside the repo"),
+        ('"mirror/" = "ci/"', '"mirror/" = "../ci/"', "no directory prefix inside the repo"),
+        ('backend_lane = "back:{unit}"', 'backend_lane = "bak:{unit}"', "backend_lane"),
+        ('frontend_lane = "front:{unit}"', 'frontend_lane = "front:{unit}:x"', "frontend_lane"),
+        ('backend_lane = "back:{unit}"', 'backend_lane = "svc:{unit}"', "backend_lane"),
+        ('lane = "q:b" }', 'lane = "q:c" }', "outside the partition"),
+        ('lanes = ["q:a", "q:b"]\nroot', 'lanes = ["q:a", "q:z"]\nroot', "no target"),
+        ('family = "crate:"', 'family = "crat:"', "family"),
+        ('family = "crate:"', 'family = "svc:"', "family"),
+        ('only_inert = "notes"', 'only_inert = "note"', "only_inert"),
+    ],
+    ids=[
+        "undefined-domain",
+        "undefined-target",
+        "domain-cycle",
+        "undefined-evidence",
+        "unknown-key",
+        "glob-outside-repo",
+        "root-outside-repo",
+        "alias-outside-repo",
+        "backend-lane-outside-the-unit-families",
+        "frontend-lane-with-text-after-the-unit",
+        "backend-lane-in-a-family-of-other-members",
+        "owner-lane-outside-the-partition",
+        "partition-lane-that-is-no-target",
+        "crate-family-not-declared",
+        "crate-family-of-other-members",
+        "only-inert-that-is-no-target",
+    ],
+)
+def test_model_refuses_names_it_cannot_resolve(tmp_path: Path, old: str, new: str, message: str) -> None:
+    text = LANES_TOML.read_text()
+    assert old in text
+    config = tmp_path / "lanes.toml"
+    config.write_text(text.replace(old, new, 1))
+    with pytest.raises(ConfigError, match=message):
+        LaneModelReader(config).read()
+
+
+def test_binding_lanes_that_name_the_crate_closure_claim_no_mark(tmp_path: Path) -> None:
+    config = tmp_path / "lanes.toml"
+    config.write_text(
+        LANES_TOML.read_text().replace('binding_lanes = ["domain:queue"]', 'binding_lanes = ["domain:lock"]', 1)
+    )
+    write_facts(tmp_path / "facts", {})
+    changed = tmp_path / "changed.txt"
+    changed.write_text("crates/core/lib.rs\n")
+    out = tmp_path / "lanes.json"
+    argv = ["lanes", "--root", str(tmp_path), "--config", str(config), "--files", str(changed)]
+    argv += ["--evidence-dir", str(tmp_path / "facts"), "--out", str(out)]
+    assert Cli().run(argv) == 0
+    targets = json.loads(out.read_text())["targets"]
+    assert "crate:core-lib" in targets
+    assert not [target for target in targets if target.startswith("\0")]
+
+
+def test_lanes_resolve_shared_domains_once(tmp_path: Path) -> None:
+    # Each domain names the two before it, so resolving every path again would take about 2^40 steps.
+    chain = ['d0 = { lanes = ["core"] }', 'd1 = { lanes = ["domain:d0"] }']
+    chain += [f'd{index} = {{ lanes = ["domain:d{index - 1}", "domain:d{index - 2}"] }}' for index in range(2, 40)]
+    text = LANES_TOML.read_text().replace("[lanes.domains]\n", "[lanes.domains]\n" + "\n".join(chain) + "\n")
+    text = text.replace(
+        'paths = ["shared/**"], lanes = ["domain:back-all"] }', 'paths = ["shared/**"], lanes = ["domain:d39"] }', 1
+    )
+    config = tmp_path / "lanes.toml"
+    config.write_text(text)
+    write_facts(tmp_path / "facts", {})
+    changed = tmp_path / "changed.txt"
+    changed.write_text("shared/a.py\n")
+    out = tmp_path / "lanes.json"
+    argv = ["lanes", "--root", str(tmp_path), "--config", str(config), "--files", str(changed)]
+    argv += ["--evidence-dir", str(tmp_path / "facts"), "--out", str(out)]
+    assert Cli().run(argv) == 0
+    assert json.loads(out.read_text())["targets"] == ["core"]
