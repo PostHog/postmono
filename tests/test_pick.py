@@ -917,8 +917,20 @@ PASSES_NOT_A_FLAG = {
         {"graph": {"beta": "alpha"}},
         {"groups": {"gamma": {"claimed": "gamma/product.yaml", "passes": True}}},
         PASSES_NOT_A_FLAG,
+        {"covers": "**/*.py"},
+        {"covers": ["**/*.py", "!apps/**", "apps/gamma/**"]},
     ],
-    ids=["dirty", "dirty-null", "head-null", "incomplete", "graph-not-lists", "closure-omitted", "passes-not-a-flag"],
+    ids=[
+        "dirty",
+        "dirty-null",
+        "head-null",
+        "incomplete",
+        "graph-not-lists",
+        "closure-omitted",
+        "passes-not-a-flag",
+        "covers-not-a-list",
+        "covers-include-after-exclusion",
+    ],
 )
 def test_watched_answer_that_cannot_describe_the_tree_reads_as_unknown(change: dict[str, Any], tmp_path: Path) -> None:
     answer = {**watched_answer(DEFAULT_EVIDENCE["graph.json"]), **change}
@@ -935,6 +947,23 @@ def test_watched_answer_counts_a_claiming_unit_that_fails_as_not_isolated(tmp_pa
     case = {"stage": "review", "diff": ["M\tapps/gamma/internal.py"], "evidence": {"graph.json": answer}}
     plan, _ = CaseRun(case, tmp_path / "run").pick()
     assert {"kind": "dependent", "witness": ["apps/gamma/internal.py"]} in plan["targets"]["beta"]["obligations"]
+
+
+@pytest.mark.parametrize("covers, contract", [(None, False), (["**/*.py", "!apps/gamma/internal.py"], True)])
+def test_watched_answer_covers_decides_which_files_of_an_isolated_unit_are_internal(
+    covers: list[str] | None, contract: bool, tmp_path: Path
+) -> None:
+    answer = watched_answer(DEFAULT_EVIDENCE["graph.json"])
+    if covers is not None:
+        answer["covers"] = covers
+    case = {"stage": "review", "diff": ["M\tapps/gamma/internal.py"], "evidence": {"graph.json": answer}}
+    plan, _ = CaseRun(case, tmp_path / "run").pick()
+    witnessed = {
+        target
+        for target, entry in plan["targets"].items()
+        if target != "gamma" and any("apps/gamma/internal.py" in o["witness"] for o in entry.get("obligations", []))
+    }
+    assert bool(witnessed) is contract
 
 
 @pytest.mark.parametrize(

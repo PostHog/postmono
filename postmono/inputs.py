@@ -546,6 +546,19 @@ class WatchedAnswerReader:
             return f"malformed: {where} passes is not true or false"
         return ""
 
+    def _covers_problem(self) -> str:
+        if "covers" not in self.data:
+            return ""
+        covers = self.data["covers"]
+        if not self._is_strings(covers) or not covers:
+            return f"malformed: {self.file} covers is not a list of globs"
+        # The answer means "matches an include and no exclusion", where GlobSet lets the last match decide. The two
+        # agree only while every exclusion comes after every include.
+        first_exclusion = next((index for index, pattern in enumerate(covers) if pattern.startswith("!")), len(covers))
+        if any(not pattern.startswith("!") for pattern in covers[first_exclusion:]):
+            return f"malformed: {self.file} covers lists an include after an exclusion"
+        return ""
+
     def halves(self) -> WatchedHalves:
         """Reads the group graph and the watched sets apart, so a fault in one leaves the other.
 
@@ -594,12 +607,13 @@ class WatchedAnswerReader:
 
     def graph(self) -> GraphEvidence:
         halves = self.halves()
-        if halves.problem or halves.imports is None or halves.sets is None:
-            return GraphEvidence(False, False, halves.problem, GlobSet([]), frozenset(), {}, {})
-        # The answer has no covers field. It scans every Python source and every closure file, so a change to either
-        # is one its graph accounts for.
+        problem = halves.problem or self._covers_problem()
+        if problem or halves.imports is None or halves.sets is None:
+            return GraphEvidence(False, False, problem, GlobSet([]), frozenset(), {}, {})
+        # `covers` names the scanned sources. An answer without it is taken to scan every Python source. Closure files
+        # are read too, so a change to one is always a change the graph accounts for.
         closure_files = {file for files in halves.sets.closures.values() for file in files}
-        covers = GlobSet(["**/*.py"], literal_paths=closure_files)
+        covers = GlobSet(self.data.get("covers", ["**/*.py"]), literal_paths=closure_files)
         return GraphEvidence(
             present=True,
             complete=True,

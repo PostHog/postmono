@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**The `watched` answer can state its `covers`.** A format 2 answer may list the globs its scan read, such as
+`["**/*.py", "!docs/**"]`, with exclusions after includes. `pick` then trusts the graph only for those files, so a
+changed file the scan skipped counts as a contract change of an isolated unit. Without the field, the answer still
+covers every Python file. A malformed `covers` makes the answer unknown.
+
 **Merge-queue lanes.** `postmono lanes` writes `lanes.json`, the merge-queue lanes a change claims, from a new
 `[lanes]` table in the policy file and a set of lane fact files. Two changes may run in parallel only when their
 lane sets do not overlap. A file no rule claims, and unknown evidence, claim every lane. The lanes read the

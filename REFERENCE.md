@@ -244,9 +244,9 @@ Hoglint's `hoglint watched --level <level>` is one producer that writes it:
 - A unit is isolated when the answer is complete and the group's `passes` is true.
 - `claimed` is the file that claims the level for the group, or null when nothing claims it. It does not decide isolation, but a value that is neither a path nor null makes the answer unknown.
 - `graph` is the `imports` table.
-- The answer has no `covers`: it covers every Python file and every closure file.
+- `covers`, when present, lists the globs the scan read, with every `!` exclusion after every include. Without it, the answer covers every Python file. Every closure file is covered either way.
 
-It reads as unknown when `head` is not a string, `dirty` is not exactly `false`, `complete` is not exactly `true` (the reason lists `problems`), a group has no `closure` list, or a group's `passes` is not exactly true or false.
+It reads as unknown when `head` is not a string, `dirty` is not exactly `false`, `complete` is not exactly `true` (the reason lists `problems`), a group has no `closure` list, a group's `passes` is not exactly true or false, or `covers` is present but not a non-empty list of globs with every exclusion after every include.
 Its `head` stamp is compared like any evidence file's. It has no `base`, since it describes the head tree only.
 
 ### Selector evidence
