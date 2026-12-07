@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from test_pick import CASES, DEFAULT_EVIDENCE, CaseRun, stages
+from test_pick import CASES, DEFAULT_EVIDENCE, CaseRun, deferred_parts, defers_nothing, stages
 
 STAGES = {stage["name"]: stage for stage in stages()}
 EVIDENCE_FILES = ("graph.json", "chooser.json", "links.json", "schema-reach.json")
@@ -68,12 +68,7 @@ class PlanCoverage:
     def deferred_to(self, need: Need) -> list[str]:
         """The stages that a row of this plan defers the need to."""
         target = self.targets[need.target]
-        if target["verdict"] == "deferred":
-            return target["later"]
-        if target["verdict"] != "run" or need.variant is None:
-            return []
-        decision = target["variants"][need.variant]
-        return decision.get("later", []) + decision.get("rest_later", [])
+        return [later for later, variant in deferred_parts(target) if variant in (None, need.variant)]
 
 
 class CasePlans:
@@ -82,6 +77,10 @@ class CasePlans:
     def __init__(self, case: dict[str, Any], workdir: Path) -> None:
         run = CaseRun(case, workdir)
         self.by_stage = {name: PlanCoverage(run.pick(stage=name)[0]) for name in STAGES}
+
+
+def is_terminal(stage: dict[str, Any]) -> bool:
+    return bool(stage.get("everything")) or defers_nothing(stage)
 
 
 class CoverageCheck:
@@ -108,10 +107,6 @@ class CoverageCheck:
         if is_terminal(STAGES[stage]):
             return False
         return any(self.after.by_stage[later].covers(need) for later in after.deferred_to(need))
-
-
-def is_terminal(stage: dict[str, Any]) -> bool:
-    return bool(stage.get("everything")) or not (stage.get("defer") or stage.get("after_full_pass"))
 
 
 def evidence_of(case: dict[str, Any]) -> dict[str, Any]:

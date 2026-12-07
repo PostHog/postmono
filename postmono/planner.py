@@ -116,7 +116,7 @@ class ObligationBuilder:
             self.unclaimed.append(file)
 
     def _join(self, unit_files: dict[str, list[str]], shared_files: list[str]) -> None:
-        """Places each changed `[admit] joins` or `joins_always` file like an admitted one, once another file started
+        """Places each changed `[admit] joins` file like an admitted one, once another file started
         the plan.
 
         A `[shared]` change in the diff does not stop the placement. If it did, a diff that adds a `[shared]` file to
@@ -127,7 +127,7 @@ class ObligationBuilder:
         for file in self.changes.files:
             if file in self.admitted:
                 continue
-            if self.config.joins.match(file) or self.config.joins_always.match(file):
+            if self.config.joins.match(file):
                 self._place(file, unit_files, shared_files, data_applies=True)
 
     def _links(self, unit_files: dict[str, list[str]], shared_files: list[str]) -> None:

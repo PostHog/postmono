@@ -9,7 +9,6 @@ paths = [
 ]
 start_only = ["**/owners.yaml"]
 joins = ["apps/*/vendor/**"]
-joins_always = ["apps/*/vendor/fixtures/**"]
 runtime = ["apps/*/prompts/**/*.md", "templates/home.md"]
 
 [units]
