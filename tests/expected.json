@@ -1,13 +1,18 @@
 {
     "alpha_code_beside_file_outside_units_review": {
         "admission": {
+            "ignored": [
+                "ci/release.sh"
+            ],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -31,6 +36,22 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            },
+            {
+                "admitted_by": null,
+                "matched_rules": [],
+                "path": "ci/release.sh",
+                "targets": []
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -130,13 +151,16 @@
     },
     "alpha_code_beside_gamma_model_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -160,6 +184,27 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma",
+                    "models"
+                ],
+                "path": "apps/gamma/models.py",
+                "targets": [
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -266,13 +311,29 @@
     },
     "alpha_code_chooser_disabled_full_pass_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "selector_untrusted",
+                "from_kind": "unit_cascade",
+                "source": "chooser",
+                "targets": [
+                    "beta",
+                    "core",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "switched off for this run",
                 "sees_cascades": false,
                 "sha256": "06a95d795e3c96306b408565edf239b2fabeb8e6c8ed2f9fb1361818f3b3a204",
@@ -296,6 +357,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": true,
         "inputs": {
@@ -393,13 +464,29 @@
     },
     "alpha_code_chooser_empty_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "cascade_selects_nothing",
+                "from_kind": "unit_cascade",
+                "source": "chooser",
+                "targets": [
+                    "beta",
+                    "core",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "39629f3bf09828b7a3bb887055d254a38dec60047382eadd007ef7a625e212bd",
@@ -423,6 +510,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -520,13 +617,29 @@
     },
     "alpha_code_chooser_failed_full_pass_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "selector_untrusted",
+                "from_kind": "unit_cascade",
+                "source": "chooser",
+                "targets": [
+                    "beta",
+                    "core",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "durations missing",
                 "sees_cascades": false,
                 "sha256": "5dad159fe0e2fa150ec65dd635cd25bbcb1b0749a2de1238231f61e166d7f248",
@@ -550,6 +663,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": true,
         "inputs": {
@@ -647,6 +770,7 @@
     },
     "alpha_code_chooser_full_run_full_pass_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -666,11 +790,25 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [
+            {
+                "code": "selector_full_run",
+                "source": "chooser",
+                "targets": [
+                    "beta",
+                    "core",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "selector_full"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [
                     "apps/alpha/api.py is read by path"
                 ],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "9a647e3edd620cab2586de5bc97ae0a671151902b72752ad0e7fa1d5876a4ea3",
@@ -694,6 +832,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": true,
         "inputs": {
@@ -844,6 +992,7 @@
     },
     "alpha_code_chooser_full_run_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -855,11 +1004,25 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [
+            {
+                "code": "selector_full_run",
+                "source": "chooser",
+                "targets": [
+                    "beta",
+                    "core",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "selector_full"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [
                     "apps/alpha/api.py is read by path"
                 ],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "9a647e3edd620cab2586de5bc97ae0a671151902b72752ad0e7fa1d5876a4ea3",
@@ -883,6 +1046,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -1014,13 +1187,29 @@
     },
     "alpha_code_chooser_not_run_full_pass_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "cascade_selects_nothing",
+                "from_kind": "unit_cascade",
+                "source": "chooser",
+                "targets": [
+                    "beta",
+                    "core",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "no file the chooser reads changed",
                 "sees_cascades": true,
                 "sha256": "5e9b59323f6f74be66ed70d2ff054cadf029a3582dc47e02035890e1844b37cc",
@@ -1044,6 +1233,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": true,
         "inputs": {
@@ -1141,13 +1340,29 @@
     },
     "alpha_code_chooser_slow_only_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "cascade_selects_nothing",
+                "from_kind": "unit_cascade",
+                "source": "chooser",
+                "targets": [
+                    "beta",
+                    "core",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "970351c5edcfb15b04104a6abfcf630b3f5cd3f6d7f2b680f1ea36c3b290e8b8",
@@ -1171,6 +1386,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -1274,6 +1499,7 @@
     },
     "alpha_code_facts_head_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -1285,9 +1511,11 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -1311,6 +1539,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -1434,6 +1672,7 @@
     },
     "alpha_code_named_row_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -1445,9 +1684,11 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -1471,6 +1712,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -1593,6 +1844,7 @@
     },
     "alpha_code_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -1604,9 +1856,11 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -1630,6 +1884,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -1750,8 +2014,193 @@
         },
         "testless": []
     },
+    "alpha_code_selector_names_ignored_web_test_review": {
+        "admission": {
+            "ignored": [
+                "apps/alpha/web/views/test_helper.py"
+            ],
+            "started": true,
+            "uncertain": []
+        },
+        "decisions": {
+            "review.defer[3]": {
+                "later": "gate",
+                "unless_models": true,
+                "unless_outside_units": true,
+                "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
+            }
+        },
+        "diagnostics": [],
+        "evidence": {
+            "chooser": {
+                "full_run": [],
+                "present": true,
+                "reason": "",
+                "sees_cascades": true,
+                "sha256": "171569b267c85f4db4c52fe7c77a3b15f2ffeed403dd104a23c88d3925f22b42",
+                "status": "ok"
+            },
+            "imports": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "cd9b7b90fb568a2e9029e9dea88eb577ce2883b2627c8ebd4ae43ee91258058f"
+            },
+            "links": {
+                "present": true,
+                "reason": "",
+                "sha256": "584977a5d36ef1685d4c354c536544e0bfa07eb97e7a031e01e515ec5e992c89"
+            },
+            "schema": {
+                "complete": false,
+                "present": false,
+                "reason": "not read: no trigger changed",
+                "triggered": false
+            }
+        },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            },
+            {
+                "admitted_by": null,
+                "matched_rules": [
+                    "unit:alpha",
+                    "tests",
+                    "tests_beside"
+                ],
+                "path": "apps/alpha/web/views/test_helper.py",
+                "targets": []
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:6dc80c9980bf6c2257ef087c1786662066c8584abd8270967482520fd54dbb07",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [
+            "alpha",
+            "beta"
+        ],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "changed",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "beta": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "obligations": [
+                    {
+                        "kind": "dependent",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    },
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "core": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "full": false,
+                "obligations": [
+                    {
+                        "kind": "selected",
+                        "witness": [
+                            "apps/alpha/web/views/test_helper.py"
+                        ]
+                    },
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "variants": {
+                    "fast": {
+                        "files": [
+                            "apps/alpha/web/views/test_helper.py"
+                        ],
+                        "rest_later": [
+                            "gate"
+                        ],
+                        "run": "subset"
+                    },
+                    "slow": {
+                        "later": [
+                            "gate"
+                        ],
+                        "run": "deferred"
+                    }
+                },
+                "verdict": "run"
+            },
+            "delta": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "later": [
+                    "gate"
+                ],
+                "obligations": [
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "deferred"
+            },
+            "gamma": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "later": [
+                    "gate"
+                ],
+                "obligations": [
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "deferred"
+            }
+        },
+        "testless": []
+    },
     "alpha_model_local": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -1765,9 +2214,11 @@
                 "why": ""
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -1791,6 +2242,17 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha",
+                    "models"
+                ],
+                "path": "apps/alpha/models.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -1923,6 +2385,9 @@
     },
     "alpha_tests_beside_docs_and_web_review": {
         "admission": {
+            "ignored": [
+                "apps/gamma/web/style.css"
+            ],
             "started": true,
             "uncertain": []
         },
@@ -1935,9 +2400,11 @@
                 "why": "the chooser's subset runs, unless a schema change reaches past it"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -1961,6 +2428,36 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha",
+                    "tests"
+                ],
+                "path": "apps/alpha/test_api.py",
+                "targets": "all"
+            },
+            {
+                "admitted_by": null,
+                "matched_rules": [
+                    "unit:gamma",
+                    "tests_beside"
+                ],
+                "path": "apps/gamma/web/style.css",
+                "targets": []
+            },
+            {
+                "admitted_by": "link",
+                "matched_rules": [
+                    "tests_beside",
+                    "empty_ok_beside:core",
+                    "link:apps/alpha/GUIDE.md"
+                ],
+                "path": "docs/README.md",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -2089,6 +2586,7 @@
     },
     "alpha_tests_beside_gamma_internal_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -2100,9 +2598,11 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -2126,6 +2626,27 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha",
+                    "tests"
+                ],
+                "path": "apps/alpha/test_api.py",
+                "targets": "all"
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma"
+                ],
+                "path": "apps/gamma/impl.py",
+                "targets": [
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -2252,6 +2773,7 @@
     },
     "alpha_tests_beside_owners_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -2263,9 +2785,11 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -2289,6 +2813,26 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha",
+                    "tests"
+                ],
+                "path": "apps/alpha/test_api.py",
+                "targets": "all"
+            },
+            {
+                "admitted_by": "start_only",
+                "matched_rules": [
+                    "unit:beta",
+                    "start_only"
+                ],
+                "path": "apps/beta/owners.yaml",
+                "targets": []
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -2411,6 +2955,7 @@
     },
     "alpha_tests_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -2423,9 +2968,11 @@
                 "why": "the chooser's subset runs, unless a schema change reaches past it"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -2449,6 +2996,17 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha",
+                    "tests"
+                ],
+                "path": "apps/alpha/test_api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -2571,6 +3129,7 @@
     },
     "alpha_web_module_deleted_beside_gamma_contract_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -2582,9 +3141,23 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [
+            {
+                "code": "deleted_under_unit",
+                "source": "apps/alpha/web/views/helper.py",
+                "targets": [
+                    "alpha",
+                    "beta",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -2608,6 +3181,34 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": null,
+                "matched_rules": [
+                    "unit:alpha",
+                    "tests_beside"
+                ],
+                "path": "apps/alpha/web/views/helper.py",
+                "targets": [
+                    "alpha",
+                    "beta",
+                    "delta",
+                    "gamma"
+                ]
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma"
+                ],
+                "path": "apps/gamma/api.py",
+                "targets": [
+                    "beta",
+                    "core",
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -2724,13 +3325,18 @@
     },
     "alpha_web_module_deleted_beside_gamma_internal_review": {
         "admission": {
+            "ignored": [
+                "apps/alpha/web/views/helper.py"
+            ],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -2754,6 +3360,27 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": null,
+                "matched_rules": [
+                    "unit:alpha",
+                    "tests_beside"
+                ],
+                "path": "apps/alpha/web/views/helper.py",
+                "targets": []
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma"
+                ],
+                "path": "apps/gamma/internal.py",
+                "targets": [
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -2795,6 +3422,7 @@
     },
     "beta_linked_docs_beside_data_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -2806,9 +3434,11 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -2832,6 +3462,31 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "inputs:apps/alpha/catalog/**",
+                    "unit:alpha",
+                    "data"
+                ],
+                "path": "apps/alpha/catalog/items.json",
+                "targets": [
+                    "alpha",
+                    "gamma"
+                ]
+            },
+            {
+                "admitted_by": "link",
+                "matched_rules": [
+                    "tests_beside",
+                    "empty_ok_beside:core",
+                    "link:apps/beta/GUIDE.md"
+                ],
+                "path": "docs/README.md",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -2958,6 +3613,7 @@
     },
     "beta_linked_docs_beside_shared_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -2974,9 +3630,11 @@
                 "why": "the chooser's subset runs, unless a schema change reaches past it"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -3000,6 +3658,26 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "link",
+                "matched_rules": [
+                    "tests_beside",
+                    "empty_ok_beside:core",
+                    "link:apps/beta/GUIDE.md"
+                ],
+                "path": "docs/README.md",
+                "targets": "all"
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -3154,13 +3832,29 @@
     },
     "chooser_blind_alpha_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "selector_blind",
+                "from_kind": "unit_cascade",
+                "source": "chooser",
+                "targets": [
+                    "beta",
+                    "core",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": false,
                 "sha256": "4ce0261bea15addf8db3446467e699f571fcfa52cac6189f0567fb038bf54897",
@@ -3184,6 +3878,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -3287,13 +3991,24 @@
     },
     "chooser_full_run_omitted_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "selector_untrusted",
+                "from_kind": "outside_selector",
+                "source": "chooser",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "malformed: chooser.json has no full_run",
                 "sees_cascades": false,
                 "sha256": "1c2f5a1959bd8da76ceb5e36cf4e44adba9dc936c1ff7bfb0d1e4c4d4bd4f52d",
@@ -3317,6 +4032,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -3406,13 +4131,29 @@
     },
     "chooser_not_run_blind_full_pass_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "selector_untrusted",
+                "from_kind": "unit_cascade",
+                "source": "chooser",
+                "targets": [
+                    "beta",
+                    "core",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "malformed: chooser.json is not_run but sets sees_cascades",
                 "sees_cascades": false,
                 "sha256": "f191a03735075a683bf85e29826dca85d14dce4de895029b1eb4e18051a3ba63",
@@ -3436,6 +4177,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": true,
         "inputs": {
@@ -3533,13 +4284,24 @@
     },
     "chooser_not_run_full_run_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "selector_untrusted",
+                "from_kind": "outside_selector",
+                "source": "chooser",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "malformed: chooser.json is not_run but sets full_run",
                 "sees_cascades": false,
                 "sha256": "f3e48f12fece54232d5f323b46589d76978a2808ee4838bfa59c47bc0ab64871",
@@ -3563,6 +4325,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -3652,13 +4424,24 @@
     },
     "chooser_not_run_subset_list_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "selector_untrusted",
+                "from_kind": "outside_selector",
+                "source": "chooser",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "malformed: chooser.json subset is not an object",
                 "sees_cascades": false,
                 "sha256": "73e11b2ddaa9fa143079618b98e9bf6264fea7d93b1a34f597c2020482833e49",
@@ -3682,6 +4465,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -3771,13 +4564,24 @@
     },
     "chooser_not_run_units_null_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "selector_untrusted",
+                "from_kind": "outside_selector",
+                "source": "chooser",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "malformed: chooser.json units is not a list of strings",
                 "sees_cascades": false,
                 "sha256": "e8307c8134708b225eda13b23492641044c283d686049cbb082c092b0a176da1",
@@ -3801,6 +4605,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -3890,13 +4704,24 @@
     },
     "chooser_subset_empty_path_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "selector_untrusted",
+                "from_kind": "outside_selector",
+                "source": "chooser",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "malformed: chooser.json subset names '', which is no test path",
                 "sees_cascades": false,
                 "sha256": "6bf6b9f4696c1b98699b3a1b92246d61b2436b4e6d78c2ebe82a795addff9f5d",
@@ -3920,6 +4745,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -4009,13 +4844,29 @@
     },
     "chooser_subset_omitted_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "selector_untrusted",
+                "from_kind": "test_cascade",
+                "source": "chooser",
+                "targets": [
+                    "beta",
+                    "core",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "malformed: chooser.json has no subset",
                 "sees_cascades": false,
                 "sha256": "1c1e6cba0246843c4cfb0adfe30aa2fa3cecd9ef8aa64b09038a27775d33704e",
@@ -4039,6 +4890,17 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha",
+                    "tests"
+                ],
+                "path": "apps/alpha/test_api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -4136,13 +4998,24 @@
     },
     "chooser_subset_string_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "selector_untrusted",
+                "from_kind": "outside_selector",
+                "source": "chooser",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "malformed: chooser.json subset.fast is not a list of strings",
                 "sees_cascades": false,
                 "sha256": "8bf6abcc1965cefe7caccec234e8bcc7cb4d527125b95cca5803342c9c5edb99",
@@ -4166,6 +5039,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -4255,13 +5138,24 @@
     },
     "chooser_units_omitted_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "selector_untrusted",
+                "from_kind": "outside_selector",
+                "source": "chooser",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "malformed: chooser.json has no units",
                 "sees_cascades": false,
                 "sha256": "d06d84e6ab4e6b27b0b419fd2e1887bd2b4e7fbbbdea6eb20a4de51a99273ab7",
@@ -4285,6 +5179,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -4374,13 +5278,29 @@
     },
     "chooser_unknown_unit_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "selector_untrusted",
+                "from_kind": "unit_cascade",
+                "source": "chooser",
+                "targets": [
+                    "beta",
+                    "core",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "chooser names omega, which is no unit directory",
                 "sees_cascades": false,
                 "sha256": "1334b371b34f2a8a0a053424b1eaf8290533b949b1a9ac8602e381fc95cbf0fd",
@@ -4404,6 +5324,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -4501,13 +5431,24 @@
     },
     "chooser_unknown_variant_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "selector_untrusted",
+                "from_kind": "outside_selector",
+                "source": "chooser",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "malformed: chooser.json subset names wrong, which no suite reading it runs",
                 "sees_cascades": false,
                 "sha256": "f7c9750829e3c89e8a7976865e8c9c639de647a1e0f5432640ab985ea5d2bb8f",
@@ -4531,6 +5472,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -4620,6 +5571,7 @@
     },
     "core_skipped_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -4629,9 +5581,11 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -4655,6 +5609,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -4756,13 +5720,16 @@
     },
     "data_input_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -4786,6 +5753,21 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "inputs:apps/alpha/catalog/**",
+                    "unit:alpha",
+                    "data"
+                ],
+                "path": "apps/alpha/catalog/items.yaml",
+                "targets": [
+                    "alpha",
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -4837,6 +5819,7 @@
     },
     "delta_contract_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -4853,9 +5836,11 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -4879,6 +5864,21 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:delta"
+                ],
+                "path": "libs/delta/api.py",
+                "targets": [
+                    "alpha",
+                    "beta",
+                    "core",
+                    "delta"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -4980,6 +5980,7 @@
     },
     "delta_contract_with_shared_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -4989,9 +5990,11 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -5015,6 +6018,29 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:delta"
+                ],
+                "path": "libs/delta/api.py",
+                "targets": [
+                    "alpha",
+                    "beta",
+                    "core",
+                    "delta"
+                ]
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -5146,6 +6172,7 @@
     },
     "delta_deleted_file_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -5162,9 +6189,23 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [
+            {
+                "code": "deleted_under_unit",
+                "source": "libs/delta/old.py",
+                "targets": [
+                    "alpha",
+                    "beta",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -5188,6 +6229,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:delta"
+                ],
+                "path": "libs/delta/old.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -5313,6 +6364,7 @@
     },
     "delta_internal_with_shared_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -5322,9 +6374,11 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -5348,6 +6402,28 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:delta"
+                ],
+                "path": "libs/delta/internal.py",
+                "targets": [
+                    "alpha",
+                    "beta",
+                    "delta"
+                ]
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -5480,15 +6556,98 @@
         },
         "testless": []
     },
-    "docs_only_review": {
+    "docs_linked_into_alpha_only_review": {
         "admission": {
+            "ignored": [
+                "docs/README.md"
+            ],
             "started": false,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
+                "reason": "",
+                "sees_cascades": true,
+                "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
+                "status": "ok"
+            },
+            "imports": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "cd9b7b90fb568a2e9029e9dea88eb577ce2883b2627c8ebd4ae43ee91258058f"
+            },
+            "links": {
+                "present": true,
+                "reason": "",
+                "sha256": "950d0140b9d123283ad0b4ef70b01d391f0ee6158c89e174030fed2ad9bf9156"
+            },
+            "schema": {
+                "complete": false,
+                "present": false,
+                "reason": "not read: no trigger changed",
+                "triggered": false
+            }
+        },
+        "files": [
+            {
+                "admitted_by": null,
+                "matched_rules": [
+                    "tests_beside",
+                    "empty_ok_beside:core",
+                    "link:apps/alpha/GUIDE.md"
+                ],
+                "path": "docs/README.md",
+                "targets": []
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:6dc80c9980bf6c2257ef087c1786662066c8584abd8270967482520fd54dbb07",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "verdict": "unaffected"
+            },
+            "beta": {
+                "verdict": "unaffected"
+            },
+            "core": {
+                "verdict": "unaffected"
+            },
+            "delta": {
+                "verdict": "unaffected"
+            },
+            "gamma": {
+                "verdict": "unaffected"
+            }
+        },
+        "testless": []
+    },
+    "docs_only_review": {
+        "admission": {
+            "ignored": [
+                "apps/alpha/README.md",
+                "docs/README.md"
+            ],
+            "started": false,
+            "uncertain": []
+        },
+        "decisions": {},
+        "diagnostics": [],
+        "evidence": {
+            "chooser": {
+                "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -5512,6 +6671,27 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": null,
+                "matched_rules": [
+                    "unit:alpha",
+                    "tests_beside",
+                    "empty_ok_beside:core"
+                ],
+                "path": "apps/alpha/README.md",
+                "targets": []
+            },
+            {
+                "admitted_by": null,
+                "matched_rules": [
+                    "tests_beside",
+                    "empty_ok_beside:core"
+                ],
+                "path": "docs/README.md",
+                "targets": []
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -5542,6 +6722,7 @@
     },
     "gamma_contract_skipped_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -5553,9 +6734,11 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -5579,6 +6762,20 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma"
+                ],
+                "path": "apps/gamma/api.py",
+                "targets": [
+                    "beta",
+                    "core",
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -5665,6 +6862,7 @@
     },
     "gamma_deleted_test_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -5676,9 +6874,23 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [
+            {
+                "code": "deleted_under_unit",
+                "source": "apps/gamma/tests/test_x.py",
+                "targets": [
+                    "alpha",
+                    "beta",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -5702,6 +6914,17 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma",
+                    "tests"
+                ],
+                "path": "apps/gamma/tests/test_x.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -5818,13 +7041,16 @@
     },
     "gamma_internal_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -5848,6 +7074,18 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma"
+                ],
+                "path": "apps/gamma/internal.py",
+                "targets": [
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -5889,6 +7127,7 @@
     },
     "gamma_vendor_beside_alpha_tests_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -5907,9 +7146,11 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -5933,6 +7174,32 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha",
+                    "tests"
+                ],
+                "path": "apps/alpha/test_api.py",
+                "targets": "all"
+            },
+            {
+                "admitted_by": "joins",
+                "matched_rules": [
+                    "unit:gamma",
+                    "tests_beside",
+                    "joins",
+                    "empty_ok_beside:core"
+                ],
+                "path": "apps/gamma/vendor/notes.md",
+                "targets": [
+                    "beta",
+                    "core",
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -6067,6 +7334,7 @@
     },
     "gamma_vendor_beside_shared_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -6076,9 +7344,11 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -6102,6 +7372,28 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "joins",
+                "matched_rules": [
+                    "unit:gamma",
+                    "joins"
+                ],
+                "path": "apps/gamma/vendor/client.py",
+                "targets": [
+                    "beta",
+                    "gamma"
+                ]
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -6232,6 +7524,7 @@
     },
     "gamma_vendor_deleted_beside_shared_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -6241,9 +7534,23 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [
+            {
+                "code": "deleted_under_unit",
+                "source": "apps/gamma/vendor/client.py",
+                "targets": [
+                    "alpha",
+                    "beta",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -6267,6 +7574,25 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "joins",
+                "matched_rules": [
+                    "unit:gamma",
+                    "joins"
+                ],
+                "path": "apps/gamma/vendor/client.py",
+                "targets": "all"
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -6412,6 +7738,7 @@
     },
     "gamma_vendor_fixture_beside_shared_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -6421,9 +7748,11 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -6447,6 +7776,29 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "joins",
+                "matched_rules": [
+                    "unit:gamma",
+                    "joins"
+                ],
+                "path": "apps/gamma/vendor/fixtures/rows.json",
+                "targets": [
+                    "beta",
+                    "core",
+                    "gamma"
+                ]
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -6574,13 +7926,18 @@
     },
     "gamma_vendor_only_review": {
         "admission": {
+            "ignored": [
+                "apps/gamma/vendor/client.py"
+            ],
             "started": false,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -6604,6 +7961,17 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": null,
+                "matched_rules": [
+                    "unit:gamma",
+                    "joins"
+                ],
+                "path": "apps/gamma/vendor/client.py",
+                "targets": []
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -6634,6 +8002,7 @@
     },
     "gamma_vendor_schema_beside_shared_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -6643,9 +8012,11 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -6669,6 +8040,29 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "joins",
+                "matched_rules": [
+                    "unit:gamma",
+                    "joins"
+                ],
+                "path": "apps/gamma/vendor/schemas/item.json",
+                "targets": [
+                    "beta",
+                    "core",
+                    "gamma"
+                ]
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -6796,6 +8190,7 @@
     },
     "gamma_vendor_schema_copy_beside_beta_code_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -6807,9 +8202,11 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -6834,6 +8231,31 @@
                 "triggered": true
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:beta"
+                ],
+                "path": "apps/beta/views.py",
+                "targets": "all"
+            },
+            {
+                "admitted_by": "joins",
+                "matched_rules": [
+                    "unit:gamma",
+                    "joins",
+                    "reach:schema"
+                ],
+                "path": "apps/gamma/vendor/fixtures/schema.json",
+                "targets": [
+                    "beta",
+                    "core",
+                    "delta",
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -6966,6 +8388,7 @@
     },
     "gamma_watched_test_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -6977,9 +8400,11 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -7003,6 +8428,21 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma",
+                    "tests"
+                ],
+                "path": "apps/gamma/test_api_contract.py",
+                "targets": [
+                    "beta",
+                    "core",
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -7089,13 +8529,18 @@
     },
     "gamma_web_files_review": {
         "admission": {
+            "ignored": [
+                "apps/gamma/web/style.css"
+            ],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -7119,6 +8564,28 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": null,
+                "matched_rules": [
+                    "unit:gamma",
+                    "tests_beside"
+                ],
+                "path": "apps/gamma/web/style.css",
+                "targets": []
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma",
+                    "tests_beside"
+                ],
+                "path": "apps/gamma/web/view.py",
+                "targets": [
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -7160,13 +8627,23 @@
     },
     "graph_covers_omitted_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "graph_unusable",
+                "source": "imports",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -7190,6 +8667,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/old.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -7282,13 +8769,23 @@
     },
     "graph_imports_omitted_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "graph_unusable",
+                "source": "imports",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -7312,6 +8809,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma"
+                ],
+                "path": "apps/gamma/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -7404,13 +8911,23 @@
     },
     "graph_incomplete_gate": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "graph_unusable",
+                "source": "imports",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -7434,6 +8951,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma"
+                ],
+                "path": "apps/gamma/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -7526,13 +9053,23 @@
     },
     "graph_incomplete_link_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "graph_unusable",
+                "source": "imports",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -7556,6 +9093,17 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:delta",
+                    "link:apps/gamma/vendor/impl.py"
+                ],
+                "path": "libs/delta/impl.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -7660,13 +9208,23 @@
     },
     "graph_isolated_omitted_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "graph_unusable",
+                "source": "imports",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -7690,6 +9248,17 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma",
+                    "tests"
+                ],
+                "path": "apps/gamma/tests/test_x.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -7782,13 +9351,23 @@
     },
     "graph_isolated_watched_omitted_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "graph_unusable",
+                "source": "imports",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -7812,6 +9391,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma"
+                ],
+                "path": "apps/gamma/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -7904,13 +9493,23 @@
     },
     "graph_missing_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "graph_unusable",
+                "source": "imports",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -7933,6 +9532,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:beta"
+                ],
+                "path": "apps/beta/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -8025,13 +9634,23 @@
     },
     "graph_units_omitted_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "graph_unusable",
+                "source": "imports",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -8055,6 +9674,17 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma",
+                    "tests"
+                ],
+                "path": "apps/gamma/tests/test_x.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -8147,13 +9777,23 @@
     },
     "graph_unknown_import_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "graph_unusable",
+                "source": "imports",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -8177,6 +9817,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:delta"
+                ],
+                "path": "libs/delta/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -8269,6 +9919,7 @@
     },
     "graph_unlisted_unit_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -8281,9 +9932,18 @@
                 "why": "the chooser's subset runs, unless a schema change reaches past it"
             }
         },
+        "diagnostics": [
+            {
+                "code": "unit_not_in_graph",
+                "source": "gamma",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -8307,6 +9967,17 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma",
+                    "tests"
+                ],
+                "path": "apps/gamma/test_api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -8444,13 +10115,23 @@
     },
     "graph_watched_string_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "graph_unusable",
+                "source": "imports",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -8474,6 +10155,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma"
+                ],
+                "path": "apps/gamma/api.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -8566,13 +10257,16 @@
     },
     "link_into_isolated_unit_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -8596,6 +10290,20 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:delta",
+                    "link:apps/gamma/vendor/impl.py"
+                ],
+                "path": "libs/delta/impl.py",
+                "targets": [
+                    "delta",
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -8647,6 +10355,7 @@
     },
     "link_to_data_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -8658,9 +10367,11 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -8684,6 +10395,19 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "inputs:apps/alpha/catalog/**",
+                    "unit:alpha",
+                    "data",
+                    "link:apps/alpha/catalog/current.json"
+                ],
+                "path": "apps/alpha/catalog/items.json",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -8812,13 +10536,23 @@
     },
     "links_missing_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "links_unknown",
+                "source": "links",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -8841,6 +10575,21 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "inputs:apps/alpha/catalog/**",
+                    "unit:alpha",
+                    "data"
+                ],
+                "path": "apps/alpha/catalog/items.json",
+                "targets": [
+                    "alpha",
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -8940,13 +10689,23 @@
     },
     "links_omitted_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "links_unknown",
+                "source": "links",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -8970,6 +10729,18 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:delta"
+                ],
+                "path": "libs/delta/impl.py",
+                "targets": [
+                    "delta"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -9062,6 +10833,7 @@
     },
     "nightly_no_diff": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -9070,9 +10842,11 @@
                 "why": "the stage runs every unit and every variant"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -9096,6 +10870,7 @@
                 "triggered": false
             }
         },
+        "files": [],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -9155,13 +10930,16 @@
     },
     "owners_beside_gamma_vendor_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -9185,6 +10963,28 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "start_only",
+                "matched_rules": [
+                    "unit:beta",
+                    "start_only"
+                ],
+                "path": "apps/beta/owners.yaml",
+                "targets": []
+            },
+            {
+                "admitted_by": "joins",
+                "matched_rules": [
+                    "unit:gamma",
+                    "joins"
+                ],
+                "path": "apps/gamma/vendor/client.py",
+                "targets": [
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -9226,13 +11026,16 @@
     },
     "owners_only_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -9256,6 +11059,17 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "start_only",
+                "matched_rules": [
+                    "unit:beta",
+                    "start_only"
+                ],
+                "path": "apps/beta/owners.yaml",
+                "targets": []
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -9286,6 +11100,7 @@
     },
     "run_all_local": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -9299,9 +11114,11 @@
                 "why": ""
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -9325,6 +11142,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "run_all"
+                ],
+                "path": "build.lock",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -9425,6 +11252,7 @@
     },
     "runtime_prompt_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -9436,9 +11264,11 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -9462,6 +11292,21 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "runtime",
+                "matched_rules": [
+                    "unit:gamma",
+                    "empty_ok_beside:core"
+                ],
+                "path": "apps/gamma/prompts/system.md",
+                "targets": [
+                    "beta",
+                    "core",
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -9548,6 +11393,7 @@
     },
     "runtime_template_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -9557,9 +11403,11 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -9583,6 +11431,18 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "runtime",
+                "matched_rules": [
+                    "shared",
+                    "tests_beside",
+                    "empty_ok_beside:core"
+                ],
+                "path": "templates/home.md",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -9704,6 +11564,7 @@
     },
     "schema_reach_complete_without_targets_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -9713,9 +11574,18 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [
+            {
+                "code": "reach_unknown",
+                "source": "schema",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -9740,6 +11610,17 @@
                 "triggered": true
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared",
+                    "reach:schema"
+                ],
+                "path": "shared/schema.json",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -9870,6 +11751,7 @@
     },
     "schema_reach_malformed_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -9879,9 +11761,18 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [
+            {
+                "code": "reach_unknown",
+                "source": "schema",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -9906,6 +11797,17 @@
                 "triggered": true
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared",
+                    "reach:schema"
+                ],
+                "path": "shared/schema.json",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -10036,6 +11938,7 @@
     },
     "schema_reach_missing_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -10045,9 +11948,18 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [
+            {
+                "code": "reach_unknown",
+                "source": "schema",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -10071,6 +11983,17 @@
                 "triggered": true
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared",
+                    "reach:schema"
+                ],
+                "path": "shared/schema.json",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -10201,6 +12124,7 @@
     },
     "schema_reach_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -10210,9 +12134,11 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -10237,6 +12163,17 @@
                 "triggered": true
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared",
+                    "reach:schema"
+                ],
+                "path": "shared/schema.json",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -10356,8 +12293,9 @@
         },
         "testless": []
     },
-    "schema_with_alpha_full_pass_review": {
+    "schema_reach_unknown_target_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -10367,9 +12305,204 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [
+            {
+                "code": "reach_unknown_target",
+                "source": "schema",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
+                "reason": "",
+                "sees_cascades": true,
+                "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
+                "status": "ok"
+            },
+            "imports": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "cd9b7b90fb568a2e9029e9dea88eb577ce2883b2627c8ebd4ae43ee91258058f"
+            },
+            "links": {
+                "present": true,
+                "reason": "",
+                "sha256": "584977a5d36ef1685d4c354c536544e0bfa07eb97e7a031e01e515ec5e992c89"
+            },
+            "schema": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "019341d70599e2d4eb3db7b4334b6f489001ef8466bfe95803e01afb2285f415",
+                "triggered": true
+            }
+        },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared",
+                    "reach:schema"
+                ],
+                "path": "shared/schema.json",
+                "targets": "all"
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:6dc80c9980bf6c2257ef087c1786662066c8584abd8270967482520fd54dbb07",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "decisions": [
+                    "review.defer[1]"
+                ],
+                "obligations": [
+                    {
+                        "kind": "outside_selector",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    },
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "schema names unknown target omega"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "beta": {
+                "decisions": [
+                    "review.defer[1]"
+                ],
+                "obligations": [
+                    {
+                        "kind": "outside_selector",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    },
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "schema names unknown target omega"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "core": {
+                "decisions": [
+                    "review.defer[1]"
+                ],
+                "full": true,
+                "obligations": [
+                    {
+                        "kind": "selected",
+                        "witness": [
+                            "shared/test_core.py"
+                        ]
+                    },
+                    {
+                        "kind": "outside_selector",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    },
+                    {
+                        "kind": "reach",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    },
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "schema names unknown target omega"
+                        ]
+                    }
+                ],
+                "variants": {
+                    "fast": {
+                        "run": "full"
+                    },
+                    "slow": {
+                        "run": "full"
+                    }
+                },
+                "verdict": "run"
+            },
+            "delta": {
+                "decisions": [
+                    "review.defer[1]"
+                ],
+                "obligations": [
+                    {
+                        "kind": "outside_selector",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    },
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "schema names unknown target omega"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "gamma": {
+                "decisions": [
+                    "review.defer[1]"
+                ],
+                "obligations": [
+                    {
+                        "kind": "outside_selector",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    },
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "schema names unknown target omega"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            }
+        },
+        "testless": []
+    },
+    "schema_with_alpha_full_pass_review": {
+        "admission": {
+            "ignored": [],
+            "started": true,
+            "uncertain": []
+        },
+        "decisions": {
+            "review.defer[1]": {
+                "later": "gate",
+                "why": "the chooser's subset runs"
+            }
+        },
+        "diagnostics": [],
+        "evidence": {
+            "chooser": {
+                "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -10394,6 +12527,25 @@
                 "triggered": true
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared",
+                    "reach:schema"
+                ],
+                "path": "shared/schema.json",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": true,
         "inputs": {
@@ -10539,6 +12691,7 @@
     },
     "schema_with_alpha_tests_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -10548,9 +12701,11 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -10575,6 +12730,26 @@
                 "triggered": true
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha",
+                    "tests"
+                ],
+                "path": "apps/alpha/test_api.py",
+                "targets": "all"
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared",
+                    "reach:schema"
+                ],
+                "path": "shared/schema.json",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -10720,13 +12895,24 @@
     },
     "shared_chooser_failed_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "selector_untrusted",
+                "from_kind": "outside_selector",
+                "source": "chooser",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "durations missing",
                 "sees_cascades": false,
                 "sha256": "5dad159fe0e2fa150ec65dd635cd25bbcb1b0749a2de1238231f61e166d7f248",
@@ -10750,6 +12936,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -10839,6 +13035,7 @@
     },
     "shared_chooser_missing_local": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -10852,9 +13049,19 @@
                 "why": ""
             }
         },
+        "diagnostics": [
+            {
+                "code": "selector_untrusted",
+                "from_kind": "outside_selector",
+                "source": "chooser",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": false,
                 "reason": "chooser.json is missing",
                 "sees_cascades": false,
                 "status": "not_run"
@@ -10877,6 +13084,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -10982,6 +13199,7 @@
     },
     "shared_empty_ok_beside_owners_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -10991,9 +13209,18 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [
+            {
+                "code": "shared_selects_nothing",
+                "source": "shared/scripts/tool.py",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "39629f3bf09828b7a3bb887055d254a38dec60047382eadd007ef7a625e212bd",
@@ -11017,6 +13244,26 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "start_only",
+                "matched_rules": [
+                    "shared",
+                    "start_only"
+                ],
+                "path": "shared/owners.yaml",
+                "targets": []
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared",
+                    "empty_ok:core"
+                ],
+                "path": "shared/scripts/tool.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -11141,6 +13388,7 @@
     },
     "shared_empty_ok_deleted_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -11150,9 +13398,18 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [
+            {
+                "code": "shared_selects_nothing",
+                "source": "shared/scripts/tool.py",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "39629f3bf09828b7a3bb887055d254a38dec60047382eadd007ef7a625e212bd",
@@ -11176,6 +13433,17 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared",
+                    "empty_ok:core"
+                ],
+                "path": "shared/scripts/tool.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -11300,6 +13568,9 @@
     },
     "shared_empty_ok_review": {
         "admission": {
+            "ignored": [
+                "docs/README.md"
+            ],
             "started": true,
             "uncertain": []
         },
@@ -11309,9 +13580,11 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "39629f3bf09828b7a3bb887055d254a38dec60047382eadd007ef7a625e212bd",
@@ -11335,6 +13608,37 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma"
+                ],
+                "path": "apps/gamma/internal.py",
+                "targets": [
+                    "beta",
+                    "gamma"
+                ]
+            },
+            {
+                "admitted_by": null,
+                "matched_rules": [
+                    "tests_beside",
+                    "empty_ok_beside:core"
+                ],
+                "path": "docs/README.md",
+                "targets": []
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared",
+                    "empty_ok:core"
+                ],
+                "path": "shared/scripts/tool.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -11444,6 +13748,7 @@
     },
     "shared_empty_selection_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -11453,9 +13758,24 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [
+            {
+                "code": "shared_selects_nothing",
+                "source": "shared/core.py",
+                "targets": "all",
+                "to_kind": "uncertain"
+            },
+            {
+                "code": "shared_selects_nothing",
+                "source": "shared/scripts/tool.py",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "39629f3bf09828b7a3bb887055d254a38dec60047382eadd007ef7a625e212bd",
@@ -11479,6 +13799,25 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared",
+                    "empty_ok:core"
+                ],
+                "path": "shared/scripts/tool.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -11613,6 +13952,7 @@
     },
     "shared_full_run_full_pass_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -11626,11 +13966,21 @@
                 "why": "a full run already passed, unless a schema change reaches past it"
             }
         },
+        "diagnostics": [
+            {
+                "code": "selector_full_run",
+                "from_kind": "outside_selector",
+                "source": "chooser",
+                "targets": "all",
+                "to_kind": "selector_full"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [
                     "shared/core.py is a high fan-out file"
                 ],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "14b9492f620357ef116c8fd7d4a70c7b03d2adada36be93ee8cc632a47de3f3a",
@@ -11654,6 +14004,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": true,
         "inputs": {
@@ -11784,6 +14144,7 @@
     },
     "shared_graph_missing_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -11793,9 +14154,23 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [
+            {
+                "code": "shared_without_graph",
+                "source": "imports",
+                "targets": [
+                    "alpha",
+                    "beta",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -11818,6 +14193,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -11951,6 +14336,7 @@
     },
     "shared_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -11960,9 +14346,11 @@
                 "why": "the chooser's subset runs"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "2ae7eb6abf504ac86a4b813e33071b179e5111ce9761cf06c0f6dddbd45b074a",
@@ -11986,6 +14374,16 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -12110,15 +14508,25 @@
     },
     "unclaimed_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": [
                 "apps/loose.py"
             ]
         },
         "decisions": {},
+        "diagnostics": [
+            {
+                "code": "unclaimed_file",
+                "source": "apps/loose.py",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -12142,6 +14550,14 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [],
+                "path": "apps/loose.py",
+                "targets": "all"
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {
@@ -12226,6 +14642,7 @@
     },
     "watched_link_into_isolated_unit_review": {
         "admission": {
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
@@ -12237,9 +14654,11 @@
                 "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
             }
         },
+        "diagnostics": [],
         "evidence": {
             "chooser": {
                 "full_run": [],
+                "present": true,
                 "reason": "",
                 "sees_cascades": true,
                 "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
@@ -12263,6 +14682,22 @@
                 "triggered": false
             }
         },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:delta",
+                    "link:apps/gamma/vendor/impl.py"
+                ],
+                "path": "libs/delta/impl.py",
+                "targets": [
+                    "beta",
+                    "core",
+                    "delta",
+                    "gamma"
+                ]
+            }
+        ],
         "format": 1,
         "full_pass": false,
         "inputs": {

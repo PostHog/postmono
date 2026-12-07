@@ -33,6 +33,10 @@ class PlanExplainer:
             lines.append("no admitted file: nothing starts")
         for file in self.plan["admission"]["uncertain"]:
             lines.append(f"admitted but claimed by no rule: {file}")
+        for file in self.plan["admission"]["ignored"]:
+            lines.append(f"ignored, not admitted: {file}")
+        for record in self.plan["diagnostics"]:
+            lines.append(self._diagnostic(record))
         for target, entry in self.plan["targets"].items():
             if entry["verdict"] == "unaffected":
                 continue
@@ -43,6 +47,14 @@ class PlanExplainer:
                 why = self.plan["decisions"].get(decision, {}).get("why", "")
                 lines.append(f"    {decision}: {why}" if why else f"    {decision}")
         return lines
+
+    def _diagnostic(self, record: dict[str, Any]) -> str:
+        targets = "every target" if record["targets"] == "all" else ", ".join(record["targets"])
+        if "from_kind" in record:
+            change = f"turns {record['from_kind']} into {record['to_kind']}"
+        else:
+            change = f"adds {record['to_kind']}"
+        return f"widened by {record['code']} ({record['source']}): {change} for {targets}"
 
     def _headline(self, target: str, entry: dict[str, Any]) -> str:
         verdict = entry["verdict"]

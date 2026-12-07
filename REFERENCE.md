@@ -21,6 +21,7 @@ Start with the [README](README.md) to learn what PostMono does and why a change 
 | admitted file  | A changed file that the policy treats as a code change, so it can give targets obligations. See [Admission](#1-admission).                                                                                                                             |
 | placed file    | An admitted file that PostMono has given to its owner unit, which then has a `changed` obligation, or to the `[shared]` changes. Only placed files start cascades and walks through the import graph.                                                  |
 | claimed file   | An admitted file that some rule gives an obligation: a unit owns it, or it matches `[shared]`, `[run_all]`, an `[[inputs]]` path or a reach trigger. An admitted file that no rule claims is `uncertain` for every target.                             |
+| ignored file   | A changed file that the plan neither lets in nor places, and that stands behind no obligation. See [Ignored files](#ignored-files).                                                                                                                    |
 | obligation     | A reason a target has to run, with a kind such as `changed` or `dependent`. See [the kinds table](#2-obligations).                                                                                                                                     |
 | witness        | The files or reasons behind an obligation. `--explain` prints them after each kind.                                                                                                                                                                    |
 | isolated unit  | A unit that other targets can reach only through a fixed list of its files, its watched files. The graph evidence says which units are isolated. A change to any other file of the unit reaches no other target, unless a `[shared]` file changed too. |
@@ -57,7 +58,7 @@ postmono check --root .
 `pick` and `check` read the policy from `<root>/postmono.toml` (`--root` defaults to `.`), or from the file that `--config` names.
 `--model <file>` takes the policy as JSON instead, a model built from the policy file: the same tables, read through the same checks.
 See [Policies built from the repo](#policies-built-from-the-repo).
-`--explain` prints the written plan: one line per target that is not `unaffected`, then its obligations with their witnesses, then the stage rows that deferred any of them.
+`--explain` prints the written plan: its ignored files, one line per diagnostic, then one line per target that is not `unaffected`, then its obligations with their witnesses, then the stage rows that deferred any of them.
 The evidence directory must lie outside `--root`; see [Where evidence is read from](#where-evidence-is-read-from).
 Without `--evidence-dir`, every evidence source reads as missing, so the plan widens.
 
@@ -271,6 +272,7 @@ Its `head` stamp is compared like any evidence file's. It has no `base`, since i
 - `disabled` means the selector is switched off for the run, so it gave no answer. The planner reads it like `failed`: untrusted, and blind to cascades.
 
 A missing file reads as `not_run` too, but stays untrusted: the planner runs in full what the subset would have narrowed.
+The plan's evidence summary tells the two apart with `present`.
 The producer rules for `not_run`, and the reasons a selector file reads as unknown, are in [Edge cases](#selector-files-that-read-as-unknown).
 
 ### Reach evidence
@@ -326,13 +328,89 @@ The plan lists every unit and suite with a verdict: `run`, `deferred` (with `lat
 
 - Each entry carries its obligations and the ids of the rows that removed any of them. `decisions` explains each row, with its `later` stage and its `why`.
 - A suite entry has `full` and, per variant, `{"run": "full"}`, `{"run": "subset", "files": [...], "rest_later": [...]}` or `{"run": "deferred", "later": [...]}`.
-- `admission` says whether anything `started` the plan, and lists under `uncertain` the admitted files that no rule claims.
-- `reached` lists the units with a `changed`, `input`, `dependent` or `transitive_dependent` obligation.
+- `admission` says whether anything `started` the plan, lists under `uncertain` the admitted files that no rule claims, and lists under `ignored` the changed files that the plan leaves out. See [Ignored files](#ignored-files).
+- `diagnostics` lists each place that widened the obligations, with a code. See [Diagnostics](#diagnostics).
+- `files` has one record per changed file: how it got into the plan, the rules that match it and the targets it stands behind. See [Files](#files).
+- `reached` lists the units with a `changed`, `input`, `dependent` or `transitive_dependent` obligation. It is empty when nothing started.
 - `inputs` holds the digests of the policy and the facts, and `facts_head` when the facts carry a `head`.
 - `testless` repeats `[units] testless`, less names with no unit directory: units whose directory holds no test module, which a runner gives no job whatever their verdict.
 - The `evidence` summary has one entry per evidence source, with the reason the source was not used, if any. It also has `sha256`, the hex digest of the file's bytes, for every file `pick` read, so a recorded artifact can be checked against what the plan used.
+  A selector entry has `present`: false when its file could not be read, because it is missing, unreadable, of another format or stamped for another revision. Its `not_run` status is then no answer.
 
 The same inputs give the same bytes.
+
+**Reading a plan.** Format 1 can get new keys in any object of the plan. A reader must ignore keys it does not know.
+A change that removes a key, renames it or changes what it means sets a new `format`.
+
+### Ignored files
+
+`admission.ignored` lists, sorted, each changed file whose [file record](#files) has `admitted_by` null and no targets:
+
+- `[admit]` does not let it in: it matches neither `runtime` nor `paths`. A start-only file is not ignored, because it starts the plan.
+- The plan did not place it through a joining rule or a link, or placed it while nothing started. A joining file that counts for nothing beside a `[shared]` change is ignored.
+- It stands behind no target's obligation. So a deleted file under a unit that makes every unit `uncertain` (see [Deleted files](#deleted-files)) is not ignored.
+
+Some checks of the whole diff still read an ignored file, and can change the kind of another file's obligation:
+
+- [Test cascades](#test-cascades) need every changed file of the diff to be a unit's test file or to match `data` or `tests_beside`.
+- [Empty subsets](#empty-subsets) need every other changed file to belong to a unit or to match `empty_ok_beside`.
+- The row conditions `unless_models` and `unless_outside_units` judge every changed file.
+
+### Diagnostics
+
+`diagnostics` lists one record per place that adds `uncertain` or `selector_full` to a target, or converts one kind into another.
+The witnesses stay as they are; a diagnostic only says which cause widened which targets.
+
+```json
+{
+  "code": "selector_untrusted",
+  "source": "chooser",
+  "targets": ["alpha", "core"],
+  "from_kind": "outside_selector",
+  "to_kind": "uncertain"
+}
+```
+
+- `code` is one of the codes below.
+- `source` is the evidence source, the path or the unit behind the cause, as the table says.
+- `targets` is `"all"` when the record widened every target, or else a sorted list of target ids.
+- `to_kind` is the kind the record added or converted into. `from_kind` is there only for a conversion: the kind the targets had before.
+
+Records with the same code, source and kinds merge into one. The list is sorted by code, source, `from_kind` and `to_kind`.
+A plan that nothing started lists no diagnostics: nothing started, so no obligation counts.
+
+| Code                      | `source`                     | Cause                                                                                         |
+| ------------------------- | ---------------------------- | --------------------------------------------------------------------------------------------- |
+| `unclaimed_file`          | the path                     | an admitted or placed path that no rule claims                                                |
+| `links_unknown`           | the links source             | the links evidence is missing or malformed                                                    |
+| `graph_unusable`          | the graph source, or `graph` | a unit file changed and no usable graph exists                                                |
+| `unit_not_in_graph`       | the unit                     | the graph's units table leaves out a unit whose file changed                                  |
+| `deleted_under_unit`      | the deleted file             | a deleted file under a unit, while the plan walks importers ([Deleted files](#deleted-files)) |
+| `shared_without_graph`    | the graph source, or `graph` | a `[shared]` file changed and no usable graph exists                                          |
+| `shared_selects_nothing`  | the `[shared]` file          | a trusted selector selects no test for a suite ([Empty subsets](#empty-subsets))              |
+| `reach_unknown`           | the reach source             | a reach source was triggered, and its file is missing or incomplete                           |
+| `reach_unknown_target`    | the reach source             | a reach file names a target that does not exist                                               |
+| `cascade_selects_nothing` | the selector                 | a trusted selector selects no test in a suite's `subset_needs` variants for a unit cascade    |
+| `selector_untrusted`      | the selector                 | the selector failed, is disabled or its file is missing, so its kinds become `uncertain`      |
+| `selector_blind`          | the selector                 | the selector is blind to cascades, so the cascade kinds become `uncertain`                    |
+| `selector_full_run`       | the selector                 | the selector requests a full run: `selector_full` is added beside `unit_cascade`, or converts |
+
+### Files
+
+`files` has one record per changed file, sorted by path:
+
+```json
+{
+  "path": "apps/gamma/vendor/client.py",
+  "admitted_by": null,
+  "matched_rules": ["unit:gamma", "joins"],
+  "targets": []
+}
+```
+
+- `admitted_by` is the `[admit]` key that let the file in: `runtime`, `paths`, or `start_only` for a file that starts the plan and asks for nothing. For a file the plan placed without letting it in, it is `joins` or `link`. Otherwise it is null. A placement counts only once something started the plan.
+- `matched_rules` lists every rule whose globs match the path, in this order: `run_all`, `inputs:<path>` per `[[inputs]]` row, `shared`, `unit:<id>`, `tests`, `models`, `data`, `tests_beside`, `start_only`, `joins`, `reach:<source>`, `empty_ok:<suite>`, `empty_ok_beside:<suite>`, and `link:<path>` per link path the change counts at. A file can match several rules. A match gives obligations only through a file that `admitted_by` names.
+- `targets` lists the targets with an obligation that the file witnesses, at its own path or at a link path, or that a diagnostic with the file as its `source` widened. A `selected` witness does not count: it is a test file that the selector named. `targets` is `"all"` for every target, and empty when nothing started.
 
 ## Checking the policy
 

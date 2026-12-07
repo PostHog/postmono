@@ -10,10 +10,11 @@ from typing import Any
 
 import pytest
 
-from postmono.cli import EXIT_NO_PLAN, Cli
+from postmono.cli import EXIT_NO_PLAN, Cli, PlanExplainer
 from postmono.config import ConfigError, ConfigReader
 from postmono.globs import GlobSet
 from postmono.inputs import ChangeReader, ChangeSet
+from postmono.planner import Cause
 
 TESTS = Path(__file__).parent
 MODEL_REPO = TESTS / "model_monorepo"
@@ -135,6 +136,8 @@ def test_invariants_hold_on_every_stage(name: str, tmp_path: Path) -> None:
     for (name, full_pass), (plan, raw) in plans.items():
         assert run.pick(stage=name, full_pass=full_pass)[1] == raw, "two runs gave different bytes"
         stage = by_stage[name]
+        if not plan["admission"]["started"]:
+            assert plan["reached"] == [], "a plan that nothing started reached units"
         targets = plan["targets"]
         if stage.get("everything"):
             skips = run.facts().get("skips", {})
@@ -155,6 +158,109 @@ def test_invariants_hold_on_every_stage(name: str, tmp_path: Path) -> None:
                     assert later_target["verdict"] in ("run", "skipped"), f"{name} defers {target_id} to {later}"
                     if part is not None and later_target["verdict"] == "run":
                         assert later_target["variants"][part] == {"run": "full"}
+
+
+def test_every_diagnostic_code_has_a_reviewed_plan() -> None:
+    expected = json.loads(EXPECTED_FILE.read_text())
+    recorded = {record["code"] for plan in expected.values() for record in plan["diagnostics"]}
+    codes = {value for name, value in vars(Cause).items() if name.isupper() and isinstance(value, str)}
+    assert codes == recorded
+
+
+@pytest.mark.parametrize(
+    "name,ignored,file,diagnostic,line",
+    [
+        (
+            "gamma_vendor_beside_shared_review",
+            [],
+            {
+                "path": "apps/gamma/vendor/client.py",
+                "admitted_by": "joins",
+                "matched_rules": ["unit:gamma", "joins"],
+                "targets": ["beta", "gamma"],
+            },
+            None,
+            None,
+        ),
+        (
+            "unclaimed_review",
+            [],
+            {"path": "apps/loose.py", "admitted_by": "paths", "matched_rules": [], "targets": "all"},
+            {"code": "unclaimed_file", "source": "apps/loose.py", "targets": "all", "to_kind": "uncertain"},
+            "widened by unclaimed_file (apps/loose.py): adds uncertain for every target",
+        ),
+        (
+            "chooser_blind_alpha_review",
+            [],
+            {"path": "apps/alpha/api.py", "admitted_by": "paths", "matched_rules": ["unit:alpha"], "targets": "all"},
+            {
+                "code": "selector_blind",
+                "source": "chooser",
+                "targets": ["beta", "core", "delta", "gamma"],
+                "from_kind": "unit_cascade",
+                "to_kind": "uncertain",
+            },
+            "widened by selector_blind (chooser): turns unit_cascade into uncertain for beta, core, delta, gamma",
+        ),
+        (
+            "alpha_code_selector_names_ignored_web_test_review",
+            ["apps/alpha/web/views/test_helper.py"],
+            {
+                "path": "apps/alpha/web/views/test_helper.py",
+                "admitted_by": None,
+                "matched_rules": ["unit:alpha", "tests", "tests_beside"],
+                "targets": [],
+            },
+            None,
+            "ignored, not admitted: apps/alpha/web/views/test_helper.py",
+        ),
+        (
+            "docs_linked_into_alpha_only_review",
+            ["docs/README.md"],
+            {
+                "path": "docs/README.md",
+                "admitted_by": None,
+                "matched_rules": ["tests_beside", "empty_ok_beside:core", "link:apps/alpha/GUIDE.md"],
+                "targets": [],
+            },
+            None,
+            "ignored, not admitted: docs/README.md",
+        ),
+        (
+            "owners_only_review",
+            [],
+            {
+                "path": "apps/beta/owners.yaml",
+                "admitted_by": "start_only",
+                "matched_rules": ["unit:beta", "start_only"],
+                "targets": [],
+            },
+            None,
+            None,
+        ),
+    ],
+    ids=[
+        "joining-file-beside-shared",
+        "unclaimed-file",
+        "conversion",
+        "selected-test-file-witnesses-nothing",
+        "link-placement-before-start",
+        "start-only-file",
+    ],
+)
+def test_plan_names_ignored_files_each_widening_and_each_files_rules(
+    name: str,
+    ignored: list[str],
+    file: dict[str, Any],
+    diagnostic: dict[str, Any] | None,
+    line: str | None,
+    tmp_path: Path,
+) -> None:
+    plan, _ = CaseRun(CASES[name], tmp_path).pick()
+    assert plan["admission"]["ignored"] == ignored
+    assert file in plan["files"]
+    assert plan["diagnostics"] == ([diagnostic] if diagnostic else [])
+    assert line is None or line in PlanExplainer(plan).lines()
 
 
 def test_shared_selector_answers_each_suite_only_for_its_own_variants(tmp_path: Path) -> None:
@@ -522,6 +628,7 @@ def test_a_stamp_for_another_revision_reads_as_missing(
         assert evidence["present"] is (reason == "")
     else:
         assert evidence["status"] == ("ok" if reason == "" else "not_run")
+        assert evidence["present"] is (reason == "")
     assert evidence["reason"].startswith(reason.replace("HEAD", head))
     file = "graph.json" if source == "imports" else "chooser.json"
     assert evidence["sha256"] == hashlib.sha256((tmp_path / "evidence" / file).read_bytes()).hexdigest()
