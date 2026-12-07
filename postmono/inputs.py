@@ -145,6 +145,23 @@ class Revisions:
     base: str | None
     head: str | None
 
+    def stamp_problem(self, file: str, data: dict[str, Any], require_stamps: bool, reads_base: bool) -> str:
+        """Why the file's base or head stamp rules it out, or "" when the stamps fit these revisions.
+
+        Every producer reads the head tree, so a required stamp is always the head. A producer that also reads the
+        base, such as a selector, a reach or a diff lane fact, answers for one diff only, so it needs a base stamp too.
+        The graph and the links describe the head tree alone, and Hoglint writes no base stamp.
+        """
+        for key, expected in (("base", self.base), ("head", self.head)):
+            stamp = data.get(key)
+            if stamp is None:
+                if require_stamps and (key == "head" or reads_base):
+                    return f"{file} has no {key} stamp"
+                continue
+            if expected is not None and stamp != expected:
+                return f"{file} describes {key} {stamp}, not {expected}"
+        return ""
+
 
 class RevisionReader:
     def sha(self, root: Path, revision: str) -> str:
@@ -579,23 +596,6 @@ class EvidenceReader:
             return None, f"{file} resolves to {path}, inside --root {root}"
         return path, ""
 
-    def _stamp_problem(self, file: str, data: dict[str, Any], reads_base: bool) -> str:
-        """Why the file's base or head stamp rules it out, or "" when the stamps fit this run.
-
-        Every producer reads the head tree, so a required stamp is always the head. A producer that also reads the
-        base, such as a selector or a reach, answers for one diff only, so it needs a base stamp too. The graph and the
-        links describe the head tree alone, and Hoglint writes no base stamp.
-        """
-        for key, expected in (("base", self.revisions.base), ("head", self.revisions.head)):
-            stamp = data.get(key)
-            if stamp is None:
-                if self.require_stamps and (key == "head" or reads_base):
-                    return f"{file} has no {key} stamp"
-                continue
-            if expected is not None and stamp != expected:
-                return f"{file} describes {key} {stamp}, not {expected}"
-        return ""
-
     def _load(
         self, file: str, formats: tuple[int, ...] = (FORMAT,), reads_base: bool = False
     ) -> tuple[dict[str, Any] | None, str]:
@@ -615,7 +615,7 @@ class EvidenceReader:
             return None, f"{file} is unreadable: {error}"
         if not isinstance(data, dict) or data.get("format") not in formats:
             return None, f"{file} is not format {' or '.join(str(number) for number in formats)}"
-        reason = self._stamp_problem(file, data, reads_base)
+        reason = self.revisions.stamp_problem(file, data, self.require_stamps, reads_base)
         if reason:
             return None, reason
         return data, ""

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from postmono.inputs import InputError, WatchedAnswerReader
+from postmono.inputs import InputError, Revisions, WatchedAnswerReader
 from postmono.lanes_model import LaneModel
 
 FORMAT = 1
@@ -94,7 +94,7 @@ class LaneFacts:
         self.model = model
         self.directory = directory
         self.head = head
-        self.base = base
+        self.revisions = Revisions(base=base, head=head)
         self.require_stamps = require_stamps
         self.read: set[str] = set()
         self.missing: set[str] = set()
@@ -120,15 +120,9 @@ class LaneFacts:
             raise BadFact(f"{evidence.file} has kind {raw.get('kind')!r}, not {evidence.kind!r}")
         if raw.get("complete") is not True:
             raise BadFact(f"{evidence.file} says it is incomplete")
-        reads_base = evidence.kind in DIFF_KINDS
-        for key, expected in (("head", self.head), ("base", self.base)):
-            stamp = raw.get(key)
-            if stamp is None:
-                if self.require_stamps and (key == "head" or reads_base):
-                    raise BadFact(f"{evidence.file} has no {key} stamp")
-                continue
-            if expected is not None and stamp != expected:
-                raise BadFact(f"{evidence.file} describes {key} {stamp}, not {expected}")
+        problem = self.revisions.stamp_problem(evidence.file, raw, self.require_stamps, evidence.kind in DIFF_KINDS)
+        if problem:
+            raise BadFact(problem)
         return raw.get("data")
 
     def _get(self, name: str, parse: Any) -> Any:
