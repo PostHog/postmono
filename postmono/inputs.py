@@ -1,6 +1,7 @@
 import json
 import hashlib
 import subprocess
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -252,6 +253,34 @@ class Inventory:
         return None
 
 
+class ImportGraph:
+    """Who imports whom, indexed by the imported unit so a walk visits each import once."""
+
+    def __init__(self, imports: Mapping[str, Iterable[str]]) -> None:
+        self.importers_of: dict[str, set[str]] = {}
+        for importer, imported in imports.items():
+            for unit in imported:
+                self.importers_of.setdefault(unit, set()).add(importer)
+
+    def importers(self, units: Iterable[str]) -> dict[str, int]:
+        """Each unit that imports one of `units`, directly or through other units, with its shortest hop count."""
+        start = set(units)
+        depth: dict[str, int] = {}
+        frontier = start
+        hops = 0
+        while frontier:
+            hops += 1
+            reached = set()
+            for unit in frontier:
+                for importer in self.importers_of.get(unit, ()):
+                    if importer not in depth and importer not in start:
+                        reached.add(importer)
+            for importer in reached:
+                depth[importer] = hops
+            frontier = reached
+        return depth
+
+
 @dataclass(frozen=True)
 class GraphEvidence:
     """Which units are isolated, which files form each one's contract, and who imports whom."""
@@ -269,19 +298,7 @@ class GraphEvidence:
 
     def importers(self, units: set[str]) -> dict[str, int]:
         """Each unit that imports one of `units`, with its shortest hop count."""
-        depth: dict[str, int] = {}
-        frontier = set(units)
-        hops = 0
-        while frontier:
-            hops += 1
-            frontier = {
-                importer
-                for importer, imported in self.imports.items()
-                if imported & frontier and importer not in depth and importer not in units
-            }
-            for importer in frontier:
-                depth[importer] = hops
-        return depth
+        return ImportGraph(self.imports).importers(units)
 
 
 @dataclass(frozen=True)

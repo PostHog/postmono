@@ -1,6 +1,8 @@
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import PurePosixPath
 
+from postmono.inputs import ImportGraph
 from postmono.lane_facts import LaneFacts
 from postmono.lanes_model import DOMAIN_PREFIX, SEGMENT_TEMPLATE, UNIT_TEMPLATE, Domain, LaneModel, LaneRule
 
@@ -448,6 +450,12 @@ class LaneEngine:
             return self._backend_claim(unit, file, relative, run)
         return Outcome.DONE
 
+    @cached_property
+    def import_graph(self) -> ImportGraph | None:
+        """The graph's imports, indexed once: the facts do not change while the engine lasts."""
+        imports = self.facts.graph(self.model.units.graph).imports
+        return None if imports is None else ImportGraph(imports)
+
     def _cascade(self, run: LaneRun) -> str:
         """Names every unit that imports a seed, directly or through other units.
 
@@ -457,19 +465,15 @@ class LaneEngine:
         """
         if not run.seeds:
             return Outcome.DONE
-        imports = self.facts.graph(self.model.units.graph).imports
-        if imports is None:
+        import_graph = self.import_graph
+        if import_graph is None:
+            return self._claim_all_backend("", run)
+        importers = import_graph.importers(run.seeds)
+        # A graph that names a unit the inventory lacks disagrees with it, so it is read as no graph.
+        if not importers.keys() <= self.unit_ids:
             return self._claim_all_backend("", run)
         lane = self.model.units.backend_lane
-        reached = set(run.seeds)
-        frontier = set(run.seeds)
-        while frontier:
-            frontier = {unit for unit, imported in imports.items() if unit not in reached and set(imported) & frontier}
-            reached |= frontier
-        # A graph that names a unit the inventory lacks disagrees with it, so it is read as no graph.
-        if not reached <= self.unit_ids:
-            return self._claim_all_backend("", run)
-        for unit in reached - run.seeds:
+        for unit in importers:
             run.targets.add(lane.replace(UNIT_TEMPLATE, unit))
         return Outcome.DONE
 
