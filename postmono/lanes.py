@@ -59,6 +59,8 @@ class LaneEngine:
         self.model = model
         self.facts = facts
         self.unit_ids = frozenset(facts.units())
+        # Domains can share subdomains, so each (domain, file) pair resolves once rather than once per path to it.
+        self._domains: dict[tuple[str, str], frozenset[str] | None] = {}
 
     # --- Inventories and refs ---
 
@@ -117,13 +119,21 @@ class LaneEngine:
     def _resolve(self, ref: str, file: str) -> set[str] | None:
         """The lanes a ref names for this file, or None when they cannot be named in full."""
         if ref.startswith(DOMAIN_PREFIX):
-            return self._domain(self.model.domains[ref[len(DOMAIN_PREFIX) :]], file)
+            return self._cached_domain(ref[len(DOMAIN_PREFIX) :], file)
         if SEGMENT_TEMPLATE.search(ref):
             return self._segment_lane(ref, file)
         if ref.endswith("*") and ref[:-1] in self.model.families:
             members = self._members(ref[:-1])
             return None if members is None else {ref[:-1] + member for member in members}
         return self._listed(ref)
+
+    def _cached_domain(self, name: str, file: str) -> set[str] | None:
+        key = (name, file)
+        if key not in self._domains:
+            lanes = self._domain(self.model.domains[name], file)
+            self._domains[key] = None if lanes is None else frozenset(lanes)
+        cached = self._domains[key]
+        return None if cached is None else set(cached)
 
     def _segment_lane(self, ref: str, file: str) -> set[str] | None:
         segments = file.split("/")

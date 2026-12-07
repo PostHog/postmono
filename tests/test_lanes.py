@@ -614,3 +614,23 @@ def test_binding_lanes_that_name_the_crate_closure_claim_no_mark(tmp_path: Path)
     targets = json.loads(out.read_text())["targets"]
     assert "crate:core-lib" in targets
     assert not [target for target in targets if target.startswith("\0")]
+
+
+def test_lanes_resolve_shared_domains_once(tmp_path: Path) -> None:
+    # Each domain names the two before it, so resolving every path again would take about 2^40 steps.
+    chain = ['d0 = { lanes = ["core"] }', 'd1 = { lanes = ["domain:d0"] }']
+    chain += [f'd{index} = {{ lanes = ["domain:d{index - 1}", "domain:d{index - 2}"] }}' for index in range(2, 40)]
+    text = LANES_TOML.read_text().replace("[lanes.domains]\n", "[lanes.domains]\n" + "\n".join(chain) + "\n")
+    text = text.replace(
+        'paths = ["shared/**"], lanes = ["domain:back-all"] }', 'paths = ["shared/**"], lanes = ["domain:d39"] }', 1
+    )
+    config = tmp_path / "lanes.toml"
+    config.write_text(text)
+    write_facts(tmp_path / "facts", {})
+    changed = tmp_path / "changed.txt"
+    changed.write_text("shared/a.py\n")
+    out = tmp_path / "lanes.json"
+    argv = ["lanes", "--root", str(tmp_path), "--config", str(config), "--files", str(changed)]
+    argv += ["--evidence-dir", str(tmp_path / "facts"), "--out", str(out)]
+    assert Cli().run(argv) == 0
+    assert json.loads(out.read_text())["targets"] == ["core"]
