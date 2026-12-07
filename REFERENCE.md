@@ -64,7 +64,7 @@ Without `--evidence-dir`, every evidence source reads as missing, so the plan wi
 **Exit codes.**
 
 - `0`: `pick` wrote the plan, or `check` found the policy valid.
-- `2`: no plan was written. The policy, the facts or the diff could not be read, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything.
+- `2`: no plan was written. The policy, the facts or the diff could not be read, the facts name another head than `--head`, the facts carry no `head` under `--require-stamps`, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything.
 
 A diff line must have the status `A`, `M`, `D` or `T` and one path, relative and with no empty, `.` or `..` segment.
 So a rename line from a diff without `--no-renames` is refused, with exit 2.
@@ -150,7 +150,7 @@ The current stage's rows remove kinds per group (`units`, or a suite id) and sen
 - `defer` rows always apply. `after_full_pass` rows apply only when the facts say a full run passed.
 - `"*"` is every kind that no other row of the stage lists for that group.
 - `why` is free text that the plan and `--explain` show for the row.
-- The plan names a row `<stage>.defer[<n>]` or `<stage>.after_full_pass[<n>]`, counted from 0 in its list.
+- The plan names a row `<stage>.defer[<n>]` or `<stage>.after_full_pass[<n>]`, counted from 0 in its list. A row can carry an optional `id`, and the plan then names it `<stage>.<id>`, so adding or moving a row does not rename the others. An `id` is lowercase letters, digits, `-` and `_`, starting with a letter, so it cannot spell a generated id. An `id` is unique in its stage, across `defer` and `after_full_pass`.
 
 A row can carry conditions. It applies only when all of them hold:
 
@@ -302,11 +302,22 @@ A missing or malformed links file, one without a `links` list or with a path spe
 The job that resolves the stage writes it:
 
 ```json
-{ "stage": "ready", "full_pass": false, "skips": { "some_unit": "quarantined" }, "stage_source": "pull_request" }
+{
+  "stage": "ready",
+  "full_pass": false,
+  "skips": { "some_unit": "quarantined" },
+  "stage_source": "pull_request",
+  "head": "<full sha>"
+}
 ```
 
 `skips` maps a unit to the reason an operator skips it.
 `stage_source` says what decided the stage, and the plan repeats it.
+`head` is the optional full SHA the job resolved the stage for.
+With `--base` and `--head`, facts with a `head` other than `--head` write no plan, so the stage and the skips never reach another commit.
+With `--require-stamps`, facts without a `head` write no plan either.
+A diff file names no revision, so with `--diff-file` the `head` is not compared.
+`full_pass` is not bound to the head: it may describe earlier heads of the same change.
 In a local run, `--stage <name>` stands in for the file, with `full_pass` false and no skips.
 
 ## plan.json
@@ -317,7 +328,7 @@ The plan lists every unit and suite with a verdict: `run`, `deferred` (with `lat
 - A suite entry has `full` and, per variant, `{"run": "full"}`, `{"run": "subset", "files": [...], "rest_later": [...]}` or `{"run": "deferred", "later": [...]}`.
 - `admission` says whether anything `started` the plan, and lists under `uncertain` the admitted files that no rule claims.
 - `reached` lists the units with a `changed`, `input`, `dependent` or `transitive_dependent` obligation.
-- `inputs` holds the digests of the policy and the facts.
+- `inputs` holds the digests of the policy and the facts, and `facts_head` when the facts carry a `head`.
 - `testless` repeats `[units] testless`, less names with no unit directory: units whose directory holds no test module, which a runner gives no job whatever their verdict.
 - The `evidence` summary has one entry per evidence source, with the reason the source was not used, if any. It also has `sha256`, the hex digest of the file's bytes, for every file `pick` read, so a recorded artifact can be checked against what the plan used.
 
@@ -335,6 +346,9 @@ The same inputs give the same bytes.
 - a glob that, less a leading `!`, is not a relative path spelled as git spells one: no leading `/`, and no empty, `.` or `..` segment. `[units] glob` takes no `!` pattern.
 
 With `--root`, it also refuses an `[[inputs]]` row that names a unit with no directory.
+It also warns, on standard error and with exit code 0, about each glob of `[admit]`, `[units] tests`, `models`, `data` and `tests_beside`, `[shared]`, `[run_all]`, `[[inputs]]`, the suites' `empty_ok` lists and the evidence triggers that matches no file git tracks under `--root`.
+Such a glob is often a path that a rename or a deletion left behind, and an admitting or claiming glob that drifted from its files stops seeing them.
+It is a warning, not a refusal, because a glob can name a path that does not exist yet.
 `pick` runs the same checks, apart from the `--root` one, so a policy that `check` refuses writes no plan.
 
 ## Edge cases
@@ -389,6 +403,26 @@ So does a `subset` key that is no variant of a suite whose `subset_from` names t
 So does a `subset` entry that is no repo path, such as an empty name, since it would stand for a selected test that does not exist.
 A trusted answer whose `units` names a unit with no directory reads as `failed`, since it may have meant a unit it left out.
 A suite counts only the files under its own variants, so a selector that several suites share can leave one of them with an empty selection.
+
+## Rules kept from a replaced planner
+
+Several rules above match the planner that a policy replaced, so that a replay against that planner can prove the policy runs at least what it ran.
+Parity alone is no reason to keep a rule once that planner is gone.
+Each rule below has the reason it holds on its own, or the condition under which it has to be decided again.
+A rule that widens is safe by the trust rule and only costs runs. A rule that narrows rests on the reason in the table.
+
+| Rule                                                                                                                | Effect  | Reason it holds without parity                                                                                                   | Decide again when                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| A link outside an isolated unit's `watched` list makes the unit `changed` and nothing more                           | narrows | The graph says code outside an isolated unit reads only its `watched` files, so no other unit reads the link                      | The graph producer stops listing links it follows in `watched`                                         |
+| Beside a `[shared]` change, test files cascade as `test_cascade` without the whole-diff check                         | narrows | Weak. Another unit's code does not import test files, and a selector that sees cascades follows the tests that do                  | The replaced planner is retired: apply the whole-diff check with or without a `[shared]` change        |
+| An empty selection counts as complete when every changed file is `empty_ok`, a unit file or `empty_ok_beside`         | narrows | The selector follows imports out of each `empty_ok` file, so an empty answer means no test imports one                            | A selector stops following imports for those paths                                                    |
+| A `[shared]` change walks the importers of every changed unit file, and of no unit when it reached none              | widens  | Safe; costs runs                                                                                                                 | The policy wants to narrow the walk to declared inputs, as a decision of its own                       |
+| A start-only file stops an empty selection from counting as complete                                                 | widens  | Safe; costs runs                                                                                                                 | Same                                                                                                  |
+| A deleted unit file, or a changed `watched` test file, counts as a contract change of an isolated unit              | widens  | The graph describes the head tree, so it cannot clear a deleted file, and a `watched` test file is read from outside the unit     | Never: holds on its own                                                                               |
+| A missing or failed selection keeps every cascade `uncertain`, after a full pass too                                 | widens  | An answer that is not there narrows nothing                                                                                      | Never                                                                                                 |
+| A unit cascade whose trusted subset is empty for `subset_needs` becomes `uncertain`                                  | widens  | An empty subset can come from a selector that read no changed file, so it says nothing about the cascade                          | Never                                                                                                 |
+| A `[shared]` change without a usable graph makes every unit `uncertain`                                              | widens  | Only the graph says which units the change reaches                                                                               | Never                                                                                                 |
+| `[units] data` does not stop the cascade of a link's path                                                            | widens  | A link's target can be read as code from where the link sits                                                                     | Never                                                                                                 |
 
 ## Writing an adapter
 

@@ -574,12 +574,15 @@ class Planner:
         for suite in self.config.suites:
             targets[suite.id] = applier.suite(suite, obligations) if started else {"verdict": "unaffected"}
         reached = [unit for unit in self.inventory.ids if obligations.kinds(unit) & set(REACHED_KINDS)]
+        inputs = {"config": self.config.digest, "facts": self.facts.digest}
+        if self.facts.head is not None:
+            inputs["facts_head"] = self.facts.head
         return {
             "format": PLAN_FORMAT,
             "stage": stage.name,
             "stage_source": self.facts.stage_source,
             "full_pass": self.facts.full_pass,
-            "inputs": {"config": self.config.digest, "facts": self.facts.digest},
+            "inputs": inputs,
             "evidence": self._evidence_summary(builder),
             "admission": {"started": started, "uncertain": builder.unclaimed},
             "reached": reached,

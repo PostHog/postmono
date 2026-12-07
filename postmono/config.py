@@ -1,9 +1,11 @@
+import re
 import json
+import bisect
 import hashlib
 import tomllib
 import itertools
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from postmono.globs import GlobOverlap, GlobSet, is_literal
@@ -28,6 +30,7 @@ ALL_OTHER_KINDS = "*"
 UNITS_GROUP = "units"
 EVIDENCE_KINDS = ("graph", "selector", "reach", "links")
 FULL_PASS_FACT = "full_pass"
+ROW_NAME = re.compile(r"[a-z][a-z0-9_-]*")
 MODEL_KEYS = ("builder",)
 TOP_LEVEL_KEYS = ("admit", "units", "suites", "shared", "run_all", "inputs", "evidence", "stages")
 ADMIT_KEYS = ("paths", "start_only", "runtime", "joins")
@@ -38,6 +41,7 @@ INPUT_KEYS = ("path", "units")
 EVIDENCE_KEYS = ("kind", "file", "triggers")
 STAGE_KEYS = ("name", "defer", "after_full_pass", "everything")
 ROW_KEYS = (
+    "id",
     "groups",
     "kinds",
     "later",
@@ -194,6 +198,31 @@ class Config:
             return self.admits(pattern)
         admitting = [*self.admit.include, *self.runtime.include]
         return any(GlobOverlap(pattern, include).exists() for include in admitting)
+
+    def rule_globs(self) -> list[tuple[str, GlobSet]]:
+        """Each glob set that fires a rule, as `(label, globs)`, so it only sees files that `[admit]` admits."""
+        named = [("[run_all] paths", self.run_all)]
+        named += [("[[inputs]] path", rule.paths) for rule in self.inputs]
+        named += [(f"evidence {source.name!r} triggers", source.triggers) for source in self.evidence]
+        return named
+
+    def named_globs(self) -> list[tuple[str, GlobSet]]:
+        """Each path glob set of the policy, as `(label, globs)`, with the label naming its table and key."""
+        named = [
+            ("[admit] paths", self.admit),
+            ("[admit] start_only", self.start_only),
+            ("[admit] runtime", self.runtime),
+            ("[admit] joins", self.joins),
+            ("[units] tests", self.tests),
+            ("[units] models", self.models),
+            ("[units] data", self.data),
+            ("[units] tests_beside", self.tests_beside),
+            ("[shared] paths", self.shared),
+        ]
+        for suite in self.suites:
+            named += [(f"suite {suite.id!r} empty_ok", suite.empty_ok)]
+            named += [(f"suite {suite.id!r} empty_ok_beside", suite.empty_ok_beside)]
+        return named + self.rule_globs()
 
 
 class ConfigReader:
@@ -396,12 +425,28 @@ class ConfigReader:
         self._keys(table, STAGE_KEYS, f"stage {name!r}")
         defer = self._rows(table, "defer", f"stage {name!r} defer")
         after_full_pass = self._rows(table, "after_full_pass", f"stage {name!r} after_full_pass")
-        rows = [self._row(name, f"{name}.defer[{index}]", row, None) for index, row in enumerate(defer)]
+        rows = [self._row(name, self._row_id(name, "defer", index, row), row, None) for index, row in enumerate(defer)]
         rows += [
-            self._row(name, f"{name}.after_full_pass[{index}]", row, FULL_PASS_FACT)
+            self._row(name, self._row_id(name, "after_full_pass", index, row), row, FULL_PASS_FACT)
             for index, row in enumerate(after_full_pass)
         ]
+        seen: set[str] = set()
+        for row in rows:
+            if row.id in seen:
+                raise ConfigError(f"stage {name!r} has more than one row with the id {row.id!r}")
+            seen.add(row.id)
         return Stage(name=name, rows=tuple(rows), everything=self._flag(table, "everything", f"stage {name!r}"))
+
+    def _row_id(self, stage: str, kind: str, index: int, table: dict[str, Any]) -> str:
+        """The row's own `id` as `<stage>.<id>`, or the generated `<stage>.<kind>[<index>]` when it has none."""
+        generated = f"{stage}.{kind}[{index}]"
+        if "id" not in table:
+            return generated
+        row_name = table["id"]
+        # The shape rule also keeps a name from spelling a generated id such as `defer[0]`.
+        if not isinstance(row_name, str) or not ROW_NAME.fullmatch(row_name):
+            raise ConfigError(f"{generated} id must be lowercase letters, digits, `-` or `_`, starting with a letter")
+        return f"{stage}.{row_name}"
 
     def _row(self, stage: str, row_id: str, table: dict[str, Any], fact: str | None) -> DeferRow:
         self._keys(table, ROW_KEYS, row_id)
@@ -447,6 +492,41 @@ class ConfigChecker:
             if missing:
                 raise ConfigError(f"[[inputs]] {rule.path!r} names {', '.join(missing)}, which is no unit directory")
 
+    def unmatched_globs(self, tracked: list[str]) -> list[str]:
+        """Each policy glob that matches no tracked file, as a warning. Needs the repo, so `check --root` runs it.
+
+        A glob that matches nothing is often a path that a rename or a deletion left behind, and an admitting or
+        claiming glob that drifted away from its files stops seeing them. Some globs name paths that do not exist yet,
+        so this warns and does not refuse.
+        """
+        files = sorted(tracked)
+        warnings: list[str] = []
+        for where, globs in self.config.named_globs():
+            for pattern in globs.include:
+                if not self._matches_any(pattern, files):
+                    warnings.append(f"{where} names {pattern!r}, which matches no tracked file")
+        return warnings
+
+    def _matches_any(self, pattern: str, files: list[str]) -> bool:
+        """Matches only the files under the pattern's leading directories that hold no wildcard."""
+        if is_literal(pattern):
+            path = str(PurePosixPath(pattern))
+            index = bisect.bisect_left(files, path)
+            return index < len(files) and files[index] == path
+        directories: list[str] = []
+        for segment in pattern.split("/")[:-1]:
+            if not is_literal(segment):
+                break
+            directories.append(segment)
+        prefix = "/".join(directories) + "/" if directories else ""
+        globs = GlobSet([pattern])
+        for file in files[bisect.bisect_left(files, prefix) :]:
+            if not file.startswith(prefix):
+                return False
+            if globs.match(file):
+                return True
+        return False
+
     def _check_evidence(self) -> None:
         if len(self.config.evidence_of_kind("graph")) > 1:
             raise ConfigError("only one graph evidence source is allowed")
@@ -467,16 +547,10 @@ class ConfigChecker:
 
     def _check_admitted(self) -> None:
         """A rule only sees admitted files, so a path admission never lets through is a rule that never fires."""
-        named = [("[run_all]", pattern) for pattern in self.config.run_all.include]
-        named += [("[[inputs]]", pattern) for rule in self.config.inputs for pattern in rule.paths.include]
-        named += [
-            (f"evidence {source.name!r} triggers", pattern)
-            for source in self.config.evidence
-            for pattern in source.triggers.include
-        ]
-        for where, pattern in named:
-            if not self.config.may_admit(pattern):
-                raise ConfigError(f"{where} names {pattern!r}, which [admit] never admits")
+        for where, globs in self.config.rule_globs():
+            for pattern in globs.include:
+                if not self.config.may_admit(pattern):
+                    raise ConfigError(f"{where} names {pattern!r}, which [admit] never admits")
 
     def _check_stage_names(self) -> None:
         names = self.config.stage_names()
