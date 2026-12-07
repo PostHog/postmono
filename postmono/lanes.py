@@ -6,8 +6,8 @@ from postmono.inputs import ImportGraph
 from postmono.lane_facts import Crate, LaneFacts
 from postmono.lanes_model import DOMAIN_PREFIX, SEGMENT_TEMPLATE, UNIT_TEMPLATE, Domain, LaneModel, LaneRule
 
-# Internal marks, never part of an answer. A domain whose crate radius only the closure answer can state claims
-# CLOSURE, which the end of the run resolves.
+# An internal mark, never part of an answer. A domain whose crate radius only the closure answer can state resolves
+# to CLOSURE. It stays in the resolved set, so an exclude can still remove it, until the run claims the set.
 CLOSURE = "\0closure"
 # How tripwire_claim spells a languages domain that names no single ref for the file.
 WIDENING_REF = "widen"
@@ -23,14 +23,21 @@ class Outcome:
 
 
 class LaneRun:
-    """The state of one run: the lanes claimed so far, the units whose importers the cascade names, and how many
-    files were inert."""
+    """The state of one run: the lanes claimed so far, the units whose importers the cascade names, whether a claim
+    needs the crate closure, and how many files were inert."""
 
     def __init__(self, deleted: frozenset[str]) -> None:
         self.deleted = deleted
         self.targets: set[str] = set()
         self.seeds: set[str] = set()
+        self.needs_closure = False
         self.inert = 0
+
+    def claim(self, lanes: set[str]) -> None:
+        """Adds resolved lanes. CLOSURE among them leaves the crate radius to the end of the run."""
+        if CLOSURE in lanes:
+            self.needs_closure = True
+        self.targets |= lanes - {CLOSURE}
 
 
 @dataclass(frozen=True)
@@ -265,7 +272,7 @@ class LaneEngine:
         claimed = self._resolve_all(rule.lanes, file)
         if claimed is None:
             return Outcome.NEXT if rule.unavailable == "next" else Outcome.WIDEN
-        run.targets |= claimed
+        run.claim(claimed)
         return Outcome.NEXT if rule.kind == "add" else Outcome.DONE
 
     def _file(self, file: str, run: LaneRun) -> str:
@@ -274,7 +281,7 @@ class LaneEngine:
             claimed = self._resolve_all(tripwire.lanes, file)
             if claimed is None:
                 return Outcome.WIDEN
-            run.targets |= claimed
+            run.claim(claimed)
             return Outcome.DONE
         for rule in self.model.rules:
             if not self._applies(rule, file):
@@ -353,10 +360,8 @@ class LaneEngine:
         """Claimed crates are seeds; the closure answer names what they reach. A missing answer, or one that omits a
         seed, claims every crate."""
         family = self.model.crates.family
-        needs_closure = CLOSURE in run.targets
-        run.targets.discard(CLOSURE)
         seeds = [target[len(family) :] for target in run.targets if target.startswith(family)]
-        if not needs_closure and not seeds:
+        if not run.needs_closure and not seeds:
             return Outcome.DONE
         crates = self.facts.crates(self.model.crates.evidence)
         if crates is None:
@@ -414,7 +419,7 @@ class LaneEngine:
             resolved = self._resolve(ref, file)
             if resolved is None:
                 return Outcome.WIDEN
-            run.targets |= resolved
+            run.claim(resolved)
         if file in run.deleted:
             # The graph is read from the head tree, so a deleted file's importers are unknown.
             return self._claim_all_backend(file, run)
@@ -438,7 +443,7 @@ class LaneEngine:
         lanes = self._resolve(self.model.units.all_backend, file)
         if lanes is None:
             return Outcome.WIDEN
-        run.targets |= lanes
+        run.claim(lanes)
         return Outcome.DONE
 
     def _unit(self, file: str, run: LaneRun) -> str:
