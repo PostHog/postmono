@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from postmono.inputs import InputError, Revisions, WatchedAnswerReader
+from postmono.inputs import EvidenceFields, InputError, MalformedEvidence, Revisions, WatchedAnswerReader
 from postmono.lanes_model import LaneModel
 
 FORMAT = 1
@@ -46,33 +46,26 @@ class Graph:
     watched: Watched | None
 
 
-class BadFact(Exception):
+class BadFact(MalformedEvidence):
     pass
 
 
-class FactData:
-    """Typed reads from a fact's `data`. A wrong type raises BadFact, so the fact reads as unknown."""
+class FactData(EvidenceFields):
+    """Typed reads from a fact's `data`. A wrong type raises MalformedEvidence, so the fact reads as unknown.
 
-    def __init__(self, data: Any, where: str) -> None:
-        if not isinstance(data, dict):
-            raise BadFact(f"{where} data is not an object")
-        self.data = data
-        self.where = where
+    Unlike pick's evidence, every field a fact names is required: a missing list or table reads as unknown, not empty.
+    """
 
-    def strings(self, key: str, value: Any = None) -> tuple[str, ...]:
-        value = self.data.get(key) if value is None else value
-        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-            raise BadFact(f"{self.where} {key} is not a list of strings")
-        return tuple(value)
+    def strings(self, key: str) -> list[str]:
+        self.require(key)
+        return super().strings(key)
 
     def table(self, key: str) -> dict[str, Any]:
-        value = self.data.get(key)
-        if not isinstance(value, dict):
-            raise BadFact(f"{self.where} {key} is not an object")
-        return value
+        self.require(key)
+        return super().table(key)
 
     def string_sets(self, key: str) -> dict[str, frozenset[str]]:
-        return {name: frozenset(self.strings(f"{key}.{name}", value)) for name, value in self.table(key).items()}
+        return {name: frozenset(value) for name, value in self.string_lists(key).items()}
 
 
 class LaneFacts:
@@ -131,7 +124,7 @@ class LaneFacts:
         self.read.add(name)
         try:
             value = parse(FactData(self._envelope(name), self.model.evidence[name].file))
-        except BadFact as error:
+        except MalformedEvidence as error:
             self.problems[name] = str(error)
             self.missing.add(name)
             value = None
@@ -146,13 +139,13 @@ class LaneFacts:
     def units(self) -> tuple[str, ...]:
         """The units are required: without them no rule can tell a unit file from a stray one."""
         name = self.model.units_evidence
-        units = self._get(name, lambda data: data.strings("units"))
+        units = self._get(name, lambda data: tuple(data.strings("units")))
         if units is None:
             raise InputError(f"unit evidence {name!r} is unusable: {self.problems[name]}")
         return units
 
     def names(self, name: str) -> tuple[str, ...] | None:
-        return self._get(name, lambda data: data.strings("names"))
+        return self._get(name, lambda data: tuple(data.strings("names")))
 
     def crates(self, name: str) -> tuple[Crate, ...] | None:
         def parse(data: FactData) -> tuple[Crate, ...] | None:
@@ -206,7 +199,7 @@ class LaneFacts:
             globs = {}
             for unit, entry in data.table("units").items():
                 fields = FactData(entry, f"{data.where} unit {unit}")
-                globs[unit] = WorkspaceGlobs(fields.strings("include"), fields.strings("exclude"))
+                globs[unit] = WorkspaceGlobs(tuple(fields.strings("include")), tuple(fields.strings("exclude")))
             return globs
 
         return self._get(name, parse)
@@ -221,7 +214,7 @@ class LaneFacts:
         return self._get(name, lambda data: frozenset(data.strings("lanes")))
 
     def crates_affected(self, name: str) -> tuple[str, ...] | None:
-        return self._get(name, lambda data: data.strings("crates"))
+        return self._get(name, lambda data: tuple(data.strings("crates")))
 
     def graph(self, name: str) -> Graph:
         """The graph and the watched sets of Hoglint's answer, each None when unknown. The evidence counts as missing
