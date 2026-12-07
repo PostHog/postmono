@@ -370,6 +370,15 @@ def test_lanes_json_names_unknown_and_the_evidence_it_missed(tmp_path: Path) -> 
     assert report["evidence_missing"] == ["crates", "graph"]
 
 
+def test_lanes_json_names_a_closure_answer_that_names_an_unknown_crate(tmp_path: Path) -> None:
+    affected = {"affected.json": ("crates_affected", {"crates": ["gone"]})}
+    code, out = run_lanes(tmp_path, ["crates/users/lib.rs"], affected)
+    assert code == 0
+    report = json.loads(out.read_text())
+    assert set(CRATES) <= set(report["targets"])
+    assert "affected" in report["evidence_missing"]
+
+
 def test_lanes_json_names_the_evidence_the_universe_missed(tmp_path: Path) -> None:
     # The tripwire widens without reading a fact, so only the universe finds the crate inventory missing.
     code, out = run_lanes(tmp_path, ["ci/policy.toml"], {"crates.json": None})

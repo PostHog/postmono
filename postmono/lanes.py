@@ -361,8 +361,13 @@ class LaneEngine:
 
     def _affected(self, names: frozenset[str]) -> tuple[str, ...] | None:
         """The closure answer, or None when it is missing or names a crate the inventory does not hold."""
-        answer = self.facts.crates_affected(self.model.crates.affected)
-        if answer is None or any(name not in names for name in answer):
+        name = self.model.crates.affected
+        answer = self.facts.crates_affected(name)
+        if answer is None:
+            return None
+        strangers = sorted(crate for crate in answer if crate not in names)
+        if strangers:
+            self.facts.distrust(name, f"it names {', '.join(strangers)}, which the crate inventory does not hold")
             return None
         return answer
 
