@@ -496,9 +496,6 @@ class WatchedAnswerReader:
         self.file = file
         self.data = data
 
-    def _is_strings(self, value: Any) -> bool:
-        return isinstance(value, list) and all(isinstance(item, str) for item in value)
-
     def _stamp_problem(self) -> str:
         """Why the answer cannot describe any one revision, or "" when it can."""
         # The reader compares the head stamp with the plan's revision. A null head means the producer saw no commit,
@@ -517,31 +514,31 @@ class WatchedAnswerReader:
         return f"{self.file} says it is incomplete" + (f": {listed}" if listed else "")
 
     def _missing_key_problem(self) -> str:
-        for key in ("groups", "graph"):
-            if key not in self.data:
-                return f"malformed: {self.file} has no {key}"
+        fields = EvidenceFields(self.data, self.file)
+        try:
+            fields.require("groups")
+            fields.require("graph")
+        except MalformedEvidence as error:
+            return f"malformed: {error}"
         return ""
 
     def _graph_problem(self) -> str:
-        if "graph" not in self.data:
-            return f"malformed: {self.file} has no graph"
-        graph = self.data["graph"]
-        if not isinstance(graph, dict):
-            return f"malformed: {self.file} graph is not an object"
-        for group, imported in graph.items():
-            if not self._is_strings(imported):
-                return f"malformed: {self.file} graph.{group} is not a list of strings"
+        fields = EvidenceFields(self.data, self.file)
+        try:
+            fields.require("graph")
+            fields.string_lists("graph")
+        except MalformedEvidence as error:
+            return f"malformed: {error}"
         return ""
 
     def _closure_problem(self, group: str, entry: Any) -> str:
-        where = f"{self.file} group {group}"
-        if not isinstance(entry, dict):
-            return f"malformed: {where} is not an object"
-        # An empty closure would read as "no contract file changed" for an isolated unit, so it must be named.
-        if "closure" not in entry:
-            return f"malformed: {where} has no closure"
-        if not self._is_strings(entry["closure"]):
-            return f"malformed: {where} closure is not a list of strings"
+        try:
+            fields = EvidenceFields(entry, f"{self.file} group {group}")
+            # An empty closure would read as "no contract file changed" for an isolated unit, so it must be named.
+            fields.require("closure")
+            fields.strings("closure")
+        except MalformedEvidence as error:
+            return f"malformed: {error}"
         return ""
 
     def _flag_problem(self, group: str, entry: dict[str, Any]) -> str:
@@ -549,21 +546,29 @@ class WatchedAnswerReader:
         claimed = entry.get("claimed")
         if claimed is not None and not isinstance(claimed, str):
             return f"malformed: {where} claimed is not a path or null"
-        if not isinstance(entry.get("passes"), bool):
-            return f"malformed: {where} passes is not true or false"
+        try:
+            EvidenceFields(entry, where).flag("passes")
+        except MalformedEvidence as error:
+            return f"malformed: {error}"
         return ""
 
     def _covers_problem(self) -> str:
         if "covers" not in self.data:
             return ""
-        covers = self.data["covers"]
-        if not self._is_strings(covers) or not covers:
-            return f"malformed: {self.file} covers is not a list of globs"
+        try:
+            covers = EvidenceFields(self.data, self.file).strings("covers")
+        except MalformedEvidence as error:
+            return f"malformed: {error}"
+        if not covers:
+            return f"malformed: {self.file} covers is empty"
         # The answer means "matches an include and no exclusion", where GlobSet lets the last match decide. The two
         # agree only while every exclusion comes after every include.
-        first_exclusion = next((index for index, pattern in enumerate(covers) if pattern.startswith("!")), len(covers))
-        if any(not pattern.startswith("!") for pattern in covers[first_exclusion:]):
-            return f"malformed: {self.file} covers lists an include after an exclusion"
+        seen_exclusion = False
+        for pattern in covers:
+            if pattern.startswith("!"):
+                seen_exclusion = True
+            elif seen_exclusion:
+                return f"malformed: {self.file} covers lists an include after an exclusion"
         return ""
 
     def halves(self) -> WatchedHalves:
@@ -620,17 +625,19 @@ class WatchedAnswerReader:
         # `covers` names the scanned sources. An answer without it is taken to scan every Python source. Closure files
         # are read too, so a change to one is always a change the graph accounts for.
         closure_files = {file for files in halves.sets.closures.values() for file in files}
-        patterns = self.data.get("covers", ["**/*.py"])
-        includes = [pattern for pattern in patterns if not pattern.startswith("!")]
+        covers = GlobSet(self.data.get("covers", ["**/*.py"]), literal_paths=closure_files)
+        # Exclusions bound what the answer accounts for, not what code can import. Without one the two sets are equal,
+        # and can_be_imported falls back to covers.
+        importable = GlobSet(covers.include, literal_paths=closure_files) if covers.ordered else None
         return GraphEvidence(
             present=True,
             complete=True,
             reason="",
-            covers=GlobSet(patterns, literal_paths=closure_files),
+            covers=covers,
             isolated=halves.sets.isolated,
             watched=halves.sets.closures,
             imports={group: imported for group, imported in halves.imports.items() if imported},
-            importable=GlobSet(includes, literal_paths=closure_files),
+            importable=importable,
         )
 
 
