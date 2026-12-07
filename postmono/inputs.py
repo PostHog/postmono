@@ -322,9 +322,16 @@ class GraphEvidence:
     isolated: frozenset[str]
     watched: dict[str, frozenset[str]]
     imports: dict[str, frozenset[str]]
+    # The files code can import, where they differ from `covers`: a file the scan leaves out still resolves as an
+    # import target, so other files' edges can name it.
+    importable: GlobSet | None = None
 
     def usable(self) -> bool:
         return self.present and self.complete
+
+    def can_be_imported(self, file: str) -> bool:
+        globs = self.covers if self.importable is None else self.importable
+        return globs.match(file)
 
     def importers(self, units: set[str]) -> dict[str, int]:
         """Each unit that imports one of `units`, with its shortest hop count."""
@@ -613,15 +620,17 @@ class WatchedAnswerReader:
         # `covers` names the scanned sources. An answer without it is taken to scan every Python source. Closure files
         # are read too, so a change to one is always a change the graph accounts for.
         closure_files = {file for files in halves.sets.closures.values() for file in files}
-        covers = GlobSet(self.data.get("covers", ["**/*.py"]), literal_paths=closure_files)
+        patterns = self.data.get("covers", ["**/*.py"])
+        includes = [pattern for pattern in patterns if not pattern.startswith("!")]
         return GraphEvidence(
             present=True,
             complete=True,
             reason="",
-            covers=covers,
+            covers=GlobSet(patterns, literal_paths=closure_files),
             isolated=halves.sets.isolated,
             watched=halves.sets.closures,
             imports={group: imported for group, imported in halves.imports.items() if imported},
+            importable=GlobSet(includes, literal_paths=closure_files),
         )
 
 

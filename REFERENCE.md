@@ -244,7 +244,7 @@ Hoglint's `hoglint watched --level <level>` is one producer that writes it:
 - A unit is isolated when the answer is complete and the group's `passes` is true.
 - `claimed` is the file that claims the level for the group, or null when nothing claims it. It does not decide isolation, but a value that is neither a path nor null makes the answer unknown.
 - `graph` is the `imports` table.
-- `covers`, when present, lists the globs the scan read, with every `!` exclusion after every include. Without it, the answer covers every Python file. Every closure file is covered either way.
+- `covers`, when present, lists the globs the scan read, with every `!` exclusion after every include. Without it, the answer covers every Python file. Every closure file is covered either way. A changed file of an isolated unit that `covers` leaves out is a contract change, and a deleted one still counts as a deleted import target (see [Deleted files](#deleted-files)).
 
 It reads as unknown when `head` is not a string, `dirty` is not exactly `false`, `complete` is not exactly `true` (the reason lists `problems`), a group has no `closure` list, a group's `passes` is not exactly true or false, or `covers` is present but not a non-empty list of globs with every exclusion after every include.
 Its `head` stamp is compared like any evidence file's. It has no `base`, since it describes the head tree only.
@@ -515,7 +515,7 @@ Without a `[shared]` change in the diff, it also needs at least one changed unit
 ### Deleted files
 
 The graph describes the head tree, so no edge names a deleted module's importers.
-When the plan walks importers, a deleted file under a unit directory that the graph covers makes every unit `uncertain`, admitted or not.
+When the plan walks importers, a deleted file under a unit directory that the graph covers makes every unit `uncertain`, admitted or not. For a `watched` answer with `covers`, a file its exclusions leave out counts too, since other files can still import it.
 Without a walk a deletion widens nothing.
 
 ### Links
