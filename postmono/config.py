@@ -213,8 +213,6 @@ class Config:
             ("[admit] start_only", self.start_only),
             ("[admit] runtime", self.runtime),
             ("[admit] joins", self.joins),
-            ("[admit] joins_always", self.joins_always),
-            ("[admit] joins_with_shared", self.joins_with_shared),
             ("[units] tests", self.tests),
             ("[units] models", self.models),
             ("[units] data", self.data),
