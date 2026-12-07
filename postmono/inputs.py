@@ -451,6 +451,28 @@ class EvidenceFields:
         return lists
 
 
+@dataclass(frozen=True)
+class WatchedSets:
+    isolated: frozenset[str]
+    closures: dict[str, frozenset[str]]
+
+
+@dataclass(frozen=True)
+class WatchedHalves:
+    """A watched answer read once, as two halves. Each half is None when it cannot be read, and its problem says why.
+
+    `problem` says why the answer as a whole cannot describe this tree, or is "" when it can. It also names a
+    `claimed` that is no path or null and a `passes` that is not true or false, which the halves read past: a group
+    whose `passes` is not true is not isolated.
+    """
+
+    problem: str
+    imports: dict[str, frozenset[str]] | None
+    imports_problem: str
+    sets: WatchedSets | None
+    sets_problem: str
+
+
 class WatchedAnswerReader:
     """Reads graph evidence in the `watched` answer format 2: one group per unit, named by the unit id, with its
     verdict and `closure`, the files code outside the group runs, and `graph`, each group's imported groups.
@@ -458,14 +480,17 @@ class WatchedAnswerReader:
     The answer must describe exactly the tree the plan is for. `dirty` true means scanned files differ from `head`,
     so the closure may name files the tree no longer has, or miss files it gained. Anything less than a clean, complete
     answer reads as unknown, which widens the plan.
+
+    Pick and the merge-queue lanes both read the answer here. Pick needs the whole answer; the lanes use each half
+    that can be read.
     """
 
     def __init__(self, file: str, data: dict[str, Any]) -> None:
         self.file = file
         self.data = data
 
-    def _unknown(self, reason: str) -> GraphEvidence:
-        return GraphEvidence(False, False, reason, GlobSet([]), frozenset(), {}, {})
+    def _is_strings(self, value: Any) -> bool:
+        return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
     def _stamp_problem(self) -> str:
         """Why the answer cannot describe any one revision, or "" when it can."""
@@ -477,113 +502,113 @@ class WatchedAnswerReader:
             return f"{self.file} does not say its scanned files match its head (dirty is {self.data.get('dirty')!r})"
         return ""
 
-    def _problem(self) -> str:
-        """Why the answer cannot describe this tree, or "" when it can."""
-        stamp_problem = self._stamp_problem()
-        if stamp_problem:
-            return stamp_problem
-        if self.data.get("complete") is not True:
-            problems = self.data.get("problems")
-            listed = "; ".join(str(problem) for problem in problems) if isinstance(problems, list) else ""
-            return f"{self.file} says it is incomplete" + (f": {listed}" if listed else "")
+    def _complete_problem(self) -> str:
+        if self.data.get("complete") is True:
+            return ""
+        problems = self.data.get("problems")
+        listed = "; ".join(str(problem) for problem in problems) if isinstance(problems, list) else ""
+        return f"{self.file} says it is incomplete" + (f": {listed}" if listed else "")
+
+    def _missing_key_problem(self) -> str:
+        for key in ("groups", "graph"):
+            if key not in self.data:
+                return f"malformed: {self.file} has no {key}"
         return ""
 
+    def _graph_problem(self) -> str:
+        if "graph" not in self.data:
+            return f"malformed: {self.file} has no graph"
+        graph = self.data["graph"]
+        if not isinstance(graph, dict):
+            return f"malformed: {self.file} graph is not an object"
+        for group, imported in graph.items():
+            if not self._is_strings(imported):
+                return f"malformed: {self.file} graph.{group} is not a list of strings"
+        return ""
+
+    def _closure_problem(self, group: str, entry: Any) -> str:
+        where = f"{self.file} group {group}"
+        if not isinstance(entry, dict):
+            return f"malformed: {where} is not an object"
+        # An empty closure would read as "no contract file changed" for an isolated unit, so it must be named.
+        if "closure" not in entry:
+            return f"malformed: {where} has no closure"
+        if not self._is_strings(entry["closure"]):
+            return f"malformed: {where} closure is not a list of strings"
+        return ""
+
+    def _flag_problem(self, group: str, entry: dict[str, Any]) -> str:
+        where = f"{self.file} group {group}"
+        claimed = entry.get("claimed")
+        if claimed is not None and not isinstance(claimed, str):
+            return f"malformed: {where} claimed is not a path or null"
+        if not isinstance(entry.get("passes"), bool):
+            return f"malformed: {where} passes is not true or false"
+        return ""
+
+    def halves(self) -> WatchedHalves:
+        """Reads the group graph and the watched sets apart, so a fault in one leaves the other.
+
+        An incomplete answer, or a group without a readable closure, has no watched sets, which means no unit is
+        isolated, while its graph still names every importer. Every graph key is kept, an empty import list included,
+        because a key says the unit was walked.
+        """
+        stamp_problem = self._stamp_problem()
+        if stamp_problem:
+            return WatchedHalves(stamp_problem, None, stamp_problem, None, stamp_problem)
+        complete_problem = self._complete_problem()
+        missing_key_problem = self._missing_key_problem()
+        groups = self.data.get("groups")
+        if not isinstance(groups, dict):
+            groups_problem = missing_key_problem or f"malformed: {self.file} groups is not an object"
+            return WatchedHalves(complete_problem or groups_problem, None, groups_problem, None, groups_problem)
+
+        closure_problem = ""
+        group_problem = ""
+        isolated: set[str] = set()
+        closures: dict[str, frozenset[str]] = {}
+        for group, entry in groups.items():
+            problem = self._closure_problem(group, entry)
+            if problem:
+                closure_problem = closure_problem or problem
+                group_problem = group_problem or problem
+                continue
+            group_problem = group_problem or self._flag_problem(group, entry)
+            closures[group] = frozenset(entry["closure"])
+            # Isolation is passing the level. A level that no unit claims gives every group a null claimed, so the
+            # claim cannot be a condition.
+            if entry.get("passes") is True:
+                isolated.add(group)
+
+        graph_problem = self._graph_problem()
+        imports = None
+        if not graph_problem:
+            imports = {group: frozenset(imported) for group, imported in self.data["graph"].items()}
+        sets_problem = complete_problem or closure_problem
+        sets = None
+        if not sets_problem:
+            sets = WatchedSets(isolated=frozenset(isolated), closures=closures)
+        problems = (complete_problem, missing_key_problem, group_problem, graph_problem)
+        problem = next((problem for problem in problems if problem), "")
+        return WatchedHalves(problem, imports, graph_problem, sets, sets_problem)
+
     def graph(self) -> GraphEvidence:
-        problem = self._problem()
-        if problem:
-            return self._unknown(problem)
-        try:
-            fields = EvidenceFields(self.data, self.file)
-            fields.require("groups")
-            fields.require("graph")
-            groups = {
-                group: EvidenceFields(entry, f"{self.file} group {group}")
-                for group, entry in fields.table("groups").items()
-            }
-            watched: dict[str, frozenset[str]] = {}
-            isolated: set[str] = set()
-            for group, entry in groups.items():
-                # An empty closure would read as "no contract file changed" for an isolated unit, so it must be named.
-                entry.require("closure")
-                watched[group] = frozenset(entry.strings("closure"))
-                claimed = entry.data.get("claimed")
-                if claimed is not None and not isinstance(claimed, str):
-                    raise MalformedEvidence(f"{self.file} group {group} claimed is not a path or null")
-                # Isolation is passing the level. A level that no unit claims gives every group a null claimed,
-                # so the claim cannot be a condition.
-                if entry.flag("passes"):
-                    isolated.add(group)
-            imports = {
-                group: frozenset(imported) for group, imported in fields.string_lists("graph").items() if imported
-            }
-        except MalformedEvidence as error:
-            return self._unknown(f"malformed: {error}")
+        halves = self.halves()
+        if halves.problem or halves.imports is None or halves.sets is None:
+            return GraphEvidence(False, False, halves.problem, GlobSet([]), frozenset(), {}, {})
         # The answer has no covers field. It scans every Python source and every closure file, so a change to either
         # is one its graph accounts for.
-        closure_files = {file for files in watched.values() for file in files}
+        closure_files = {file for files in halves.sets.closures.values() for file in files}
         covers = GlobSet(["**/*.py"], literal_paths=closure_files)
         return GraphEvidence(
             present=True,
             complete=True,
             reason="",
             covers=covers,
-            isolated=frozenset(isolated),
-            watched=watched,
-            imports=imports,
+            isolated=halves.sets.isolated,
+            watched=halves.sets.closures,
+            imports={group: imported for group, imported in halves.imports.items() if imported},
         )
-
-    def halves(self) -> "WatchedHalves":
-        """Reads the group graph and the watched sets apart, so a fault in one leaves the other, as the merge-queue
-        lanes read the answer.
-
-        An incomplete answer, or a group without a readable closure, has no watched sets, which means no unit is
-        isolated, while its graph still names every importer. Every graph key is kept, an empty import list included,
-        because a key says the unit was walked.
-        """
-        groups = self.data.get("groups")
-        if self._stamp_problem() or not isinstance(groups, dict):
-            return WatchedHalves(imports=None, sets=None)
-        return WatchedHalves(imports=self._graph_half(), sets=self._sets_half(groups))
-
-    def _graph_half(self) -> dict[str, frozenset[str]] | None:
-        graph = self.data.get("graph")
-        if not isinstance(graph, dict):
-            return None
-        if not all(
-            isinstance(imported, list) and all(isinstance(item, str) for item in imported)
-            for imported in graph.values()
-        ):
-            return None
-        return {group: frozenset(imported) for group, imported in graph.items()}
-
-    def _sets_half(self, groups: dict[str, Any]) -> "WatchedSets | None":
-        if self.data.get("complete") is not True:
-            return None
-        isolated: set[str] = set()
-        closures: dict[str, frozenset[str]] = {}
-        for group, entry in groups.items():
-            closure = entry.get("closure") if isinstance(entry, dict) else None
-            # An empty closure would read as "no contract file changed" for an isolated unit, so it must be named.
-            if not isinstance(closure, list) or not all(isinstance(item, str) for item in closure):
-                return None
-            closures[group] = frozenset(closure)
-            if entry.get("passes") is True:
-                isolated.add(group)
-        return WatchedSets(isolated=frozenset(isolated), closures=closures)
-
-
-@dataclass(frozen=True)
-class WatchedSets:
-    isolated: frozenset[str]
-    closures: dict[str, frozenset[str]]
-
-
-@dataclass(frozen=True)
-class WatchedHalves:
-    """A watched answer read as two halves. Each is None when it cannot be read."""
-
-    imports: dict[str, frozenset[str]] | None
-    sets: WatchedSets | None
 
 
 class EvidenceReader:
