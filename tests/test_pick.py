@@ -10,10 +10,11 @@ from typing import Any
 
 import pytest
 
-from postmono.cli import EXIT_NO_PLAN, Cli
+from postmono.cli import EXIT_NO_PLAN, Cli, PlanExplainer
 from postmono.config import ConfigError, ConfigReader
 from postmono.globs import GlobSet
 from postmono.inputs import ChangeReader, ChangeSet, WatchedAnswerReader
+from postmono.planner import Cause
 from tests.helpers import git
 
 TESTS = Path(__file__).parent
@@ -49,6 +50,18 @@ DEFAULT_EVIDENCE: dict[str, Any] = {
 }
 
 
+def edited_policy(config: Path, edits: list[list[str]], workdir: Path) -> Path:
+    """A copy of the policy with each `[old, new]` edit applied once. A case that needs a policy key the model policy
+    lacks edits a copy, since any change to the model policy itself moves the config digest of every reviewed plan."""
+    text = config.read_text()
+    for old, new in edits:
+        assert old in text, f"policy edit finds no {old!r}"
+        text = text.replace(old, new, 1)
+    edited = workdir / "postmono.toml"
+    edited.write_text(text)
+    return edited
+
+
 class CaseRun:
     def __init__(
         self,
@@ -59,9 +72,9 @@ class CaseRun:
     ) -> None:
         self.case = case
         self.workdir = workdir
-        self.config = config
         self.model_path = model_path
         workdir.mkdir(parents=True, exist_ok=True)
+        self.config = edited_policy(config, case["policy_edits"], workdir) if "policy_edits" in case else config
         evidence = {**DEFAULT_EVIDENCE, **self.case.get("evidence", {})}
         for name, content in evidence.items():
             if content is not None:
@@ -108,6 +121,10 @@ def test_case_matches_reviewed_plan(name: str, tmp_path: Path) -> None:
     assert plan == json.loads(EXPECTED_FILE.read_text())[name]
 
 
+def defers_nothing(stage: dict[str, Any]) -> bool:
+    return not (stage.get("defer") or stage.get("after_full_pass"))
+
+
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_invariants_hold_on_every_stage(name: str, tmp_path: Path) -> None:
     run = CaseRun(CASES[name], tmp_path)
@@ -120,13 +137,15 @@ def test_invariants_hold_on_every_stage(name: str, tmp_path: Path) -> None:
     for (name, full_pass), (plan, raw) in plans.items():
         assert run.pick(stage=name, full_pass=full_pass)[1] == raw, "two runs gave different bytes"
         stage = by_stage[name]
+        if not plan["admission"]["started"]:
+            assert plan["reached"] == [], "a plan that nothing started reached units"
         targets = plan["targets"]
         if stage.get("everything"):
             skips = run.facts().get("skips", {})
             for target_id, target in targets.items():
                 assert target["verdict"] == ("skipped" if target_id in skips else "run")
                 assert all(variant == {"run": "full"} for variant in target.get("variants", {}).values())
-        if not stage.get("defer") and not stage.get("after_full_pass"):
+        if defers_nothing(stage):
             for target in targets.values():
                 assert target["verdict"] != "deferred"
                 assert target.get("full", True) is True
@@ -140,6 +159,109 @@ def test_invariants_hold_on_every_stage(name: str, tmp_path: Path) -> None:
                     assert later_target["verdict"] in ("run", "skipped"), f"{name} defers {target_id} to {later}"
                     if part is not None and later_target["verdict"] == "run":
                         assert later_target["variants"][part] == {"run": "full"}
+
+
+def test_every_diagnostic_code_has_a_reviewed_plan() -> None:
+    expected = json.loads(EXPECTED_FILE.read_text())
+    recorded = {record["code"] for plan in expected.values() for record in plan["diagnostics"]}
+    codes = {value for name, value in vars(Cause).items() if name.isupper() and isinstance(value, str)}
+    assert codes == recorded
+
+
+@pytest.mark.parametrize(
+    "name,ignored,file,diagnostic,line",
+    [
+        (
+            "gamma_vendor_beside_shared_review",
+            [],
+            {
+                "path": "apps/gamma/vendor/client.py",
+                "admitted_by": "joins",
+                "matched_rules": ["unit:gamma", "joins"],
+                "targets": ["beta", "gamma"],
+            },
+            None,
+            None,
+        ),
+        (
+            "unclaimed_review",
+            [],
+            {"path": "apps/loose.py", "admitted_by": "paths", "matched_rules": [], "targets": "all"},
+            {"code": "unclaimed_file", "source": "apps/loose.py", "targets": "all", "to_kind": "uncertain"},
+            "widened by unclaimed_file (apps/loose.py): adds uncertain for every target",
+        ),
+        (
+            "chooser_blind_alpha_review",
+            [],
+            {"path": "apps/alpha/api.py", "admitted_by": "paths", "matched_rules": ["unit:alpha"], "targets": "all"},
+            {
+                "code": "selector_blind",
+                "source": "chooser",
+                "targets": ["beta", "core", "delta", "gamma"],
+                "from_kind": "unit_cascade",
+                "to_kind": "uncertain",
+            },
+            "widened by selector_blind (chooser): turns unit_cascade into uncertain for beta, core, delta, gamma",
+        ),
+        (
+            "alpha_code_selector_names_ignored_web_test_review",
+            ["apps/alpha/web/views/test_helper.py"],
+            {
+                "path": "apps/alpha/web/views/test_helper.py",
+                "admitted_by": None,
+                "matched_rules": ["unit:alpha", "tests", "tests_beside"],
+                "targets": [],
+            },
+            None,
+            "ignored, not admitted: apps/alpha/web/views/test_helper.py",
+        ),
+        (
+            "docs_linked_into_alpha_only_review",
+            ["docs/README.md"],
+            {
+                "path": "docs/README.md",
+                "admitted_by": None,
+                "matched_rules": ["tests_beside", "empty_ok_beside:core", "link:apps/alpha/GUIDE.md"],
+                "targets": [],
+            },
+            None,
+            "ignored, not admitted: docs/README.md",
+        ),
+        (
+            "owners_only_review",
+            [],
+            {
+                "path": "apps/beta/owners.yaml",
+                "admitted_by": "start_only",
+                "matched_rules": ["unit:beta", "start_only"],
+                "targets": [],
+            },
+            None,
+            None,
+        ),
+    ],
+    ids=[
+        "joining-file-beside-shared",
+        "unclaimed-file",
+        "conversion",
+        "selected-test-file-witnesses-nothing",
+        "link-placement-before-start",
+        "start-only-file",
+    ],
+)
+def test_plan_names_ignored_files_each_widening_and_each_files_rules(
+    name: str,
+    ignored: list[str],
+    file: dict[str, Any],
+    diagnostic: dict[str, Any] | None,
+    line: str | None,
+    tmp_path: Path,
+) -> None:
+    plan, _ = CaseRun(CASES[name], tmp_path).pick()
+    assert plan["admission"]["ignored"] == ignored
+    assert file in plan["files"]
+    assert plan["diagnostics"] == ([diagnostic] if diagnostic else [])
+    assert line is None or line in PlanExplainer(plan).lines()
 
 
 def test_shared_selector_answers_each_suite_only_for_its_own_variants(tmp_path: Path) -> None:
@@ -267,6 +389,26 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
         ('why = "the chooser\'s subset runs"', "why = 1", "why must be a string"),
         ('name = "nightly"\neverything = true', 'name = "nightly"\ndefer = ["units"]', "defer must be an array"),
         ('subset_from = "chooser"\n\n[suites', "subset_from = 1\n\n[suites", "subset_from must be"),
+        (
+            'groups = ["units"]\nkinds = ["*"]\nlater = "review"\n',
+            'id = "Bad Id"\ngroups = ["units"]\nkinds = ["*"]\nlater = "review"\n',
+            "id must be lowercase",
+        ),
+        (
+            'groups = ["units"]\nkinds = ["*"]\nlater = "review"\n',
+            'id = "defer[0]"\ngroups = ["units"]\nkinds = ["*"]\nlater = "review"\n',
+            "id must be lowercase",
+        ),
+        (
+            'groups = ["units"]\nkinds = ["*"]\nlater = "review"\n',
+            'id = 1\ngroups = ["units"]\nkinds = ["*"]\nlater = "review"\n',
+            "id must be lowercase",
+        ),
+        (
+            'groups = ["units", "core"]\nkinds = ["transitive_dependent", "outside_selector", "test_cascade", "unit_cascade", "model_cascade", "selector_full"]\nlater = "gate"\n\n[[stages.defer]]\ngroups = ["units"]\nkinds = ["*"]\n',
+            'id = "same"\ngroups = ["units", "core"]\nkinds = ["transitive_dependent", "outside_selector", "test_cascade", "unit_cascade", "model_cascade", "selector_full"]\nlater = "gate"\n\n[[stages.defer]]\nid = "same"\ngroups = ["units"]\nkinds = ["*"]\n',
+            "more than one row with the id 'local.same'",
+        ),
     ],
     ids=[
         "unknown-kind",
@@ -307,15 +449,30 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
         "why-not-a-string",
         "defer-not-an-array",
         "units-subset-from-not-a-string",
+        "row-id-not-a-plain-name",
+        "row-id-spells-a-generated-id",
+        "row-id-not-a-string",
+        "row-id-twice-in-a-stage",
     ],
 )
 def test_config_check_refuses_unsound_policy(old: str, new: str, message: str, tmp_path: Path) -> None:
-    text = (MODEL_REPO / "postmono.toml").read_text()
-    assert old in text
-    config = tmp_path / "postmono.toml"
-    config.write_text(text.replace(old, new, 1))
+    config = edited_policy(MODEL_REPO / "postmono.toml", [[old, new]], tmp_path)
     with pytest.raises(ConfigError, match=message):
         ConfigReader(config).read()
+
+
+def test_a_row_id_names_the_row_in_the_plan(tmp_path: Path) -> None:
+    old = 'groups = ["units", "core"]\nkinds = ["unit_cascade"]'
+    config = edited_policy(MODEL_REPO / "postmono.toml", [[old, f'id = "cascade-waits"\n{old}']], tmp_path)
+    write_evidence(tmp_path, {})
+    (tmp_path / "diff.txt").write_text("M\tapps/alpha/api.py\n")
+    out = tmp_path / "plan.json"
+    argv = ["pick", "--root", str(MODEL_REPO), "--config", str(config), "--evidence-dir", str(tmp_path)]
+    argv += ["--diff-file", str(tmp_path / "diff.txt")]
+    assert Cli().run([*argv, "--stage", "review", "--out", str(out)]) == 0
+    decisions = json.loads(out.read_text())["decisions"]
+    assert "review.cascade-waits" in decisions
+    assert "review.defer[3]" not in decisions
 
 
 @pytest.mark.parametrize(
@@ -467,6 +624,7 @@ def test_a_stamp_for_another_revision_reads_as_missing(
         assert evidence["present"] is (reason == "")
     else:
         assert evidence["status"] == ("ok" if reason == "" else "not_run")
+        assert evidence["present"] is (reason == "")
     assert evidence["reason"].startswith(reason.replace("HEAD", head))
     file = "graph.json" if source == "imports" else "chooser.json"
     assert evidence["sha256"] == hashlib.sha256((tmp_path / "evidence" / file).read_bytes()).hexdigest()
@@ -602,12 +760,78 @@ def test_require_stamps_with_another_commit_checked_out_writes_no_plan(tmp_path:
     assert not out.exists()
 
 
+def facts_run(tmp_path: Path, facts_head: str | None, require: bool, diff_file: bool = False) -> tuple[int, Path]:
+    root = committed_repo(tmp_path)
+    head = git(root, "rev-parse", "HEAD")
+    write_evidence(tmp_path / "evidence", {"base": git(root, "rev-parse", "HEAD~1"), "head": head})
+    facts = {"stage": "review", "full_pass": False, "skips": {}}
+    if facts_head is not None:
+        facts["head"] = head if facts_head == "HEAD" else facts_head
+    facts_file = tmp_path / "facts.json"
+    facts_file.write_text(json.dumps(facts))
+    out = tmp_path / "plan.json"
+    argv = ["pick", "--root", str(root), "--evidence-dir", str(tmp_path / "evidence")]
+    if diff_file:
+        (tmp_path / "diff.txt").write_text("M\tapps/alpha/api.py\n")
+        argv += ["--diff-file", str(tmp_path / "diff.txt")]
+    else:
+        argv += ["--base", "HEAD~1", "--head", "HEAD"]
+    argv += ["--facts", str(facts_file), "--out", str(out)]
+    return Cli().run([*argv, "--require-stamps"] if require else argv), out
+
+
+@pytest.mark.parametrize("require", [False, True])
+def test_facts_head_of_another_commit_writes_no_plan(require: bool, tmp_path: Path) -> None:
+    code, out = facts_run(tmp_path, "1" * 40, require)
+    assert code == EXIT_NO_PLAN
+    assert not out.exists()
+
+
+def test_facts_head_that_is_not_a_string_writes_no_plan(tmp_path: Path) -> None:
+    facts_file = tmp_path / "facts.json"
+    facts_file.write_text(json.dumps({"stage": "review", "head": 7}))
+    (tmp_path / "diff.txt").write_text("M\tapps/alpha/api.py\n")
+    argv = ["pick", "--root", str(MODEL_REPO), "--diff-file", str(tmp_path / "diff.txt")]
+    assert Cli().run([*argv, "--facts", str(facts_file), "--out", str(tmp_path / "plan.json")]) == EXIT_NO_PLAN
+
+
+def test_facts_without_a_head_write_no_plan_only_under_require_stamps(tmp_path: Path) -> None:
+    assert facts_run(tmp_path / "strict", None, True)[0] == EXIT_NO_PLAN
+    code, out = facts_run(tmp_path / "loose", None, False)
+    assert code == 0
+    assert "facts_head" not in json.loads(out.read_text())["inputs"]
+
+
+def test_facts_head_of_this_commit_is_recorded_in_the_plan(tmp_path: Path) -> None:
+    code, out = facts_run(tmp_path, "HEAD", True)
+    assert code == 0
+    assert json.loads(out.read_text())["inputs"]["facts_head"] == git(tmp_path / "repo", "rev-parse", "HEAD")
+
+
+def test_a_diff_file_names_no_revision_so_facts_head_is_not_compared(tmp_path: Path) -> None:
+    assert facts_run(tmp_path, "1" * 40, False, diff_file=True)[0] == 0
+
+
 def test_check_with_root_refuses_an_inputs_unit_with_no_directory(tmp_path: Path) -> None:
-    text = (MODEL_REPO / "postmono.toml").read_text()
-    config = tmp_path / "postmono.toml"
-    config.write_text(text.replace('units = ["gamma"]', 'units = ["omega"]', 1))
+    config = edited_policy(MODEL_REPO / "postmono.toml", [['units = ["gamma"]', 'units = ["omega"]']], tmp_path)
     assert Cli().run(["check", "--root", str(MODEL_REPO)]) == 0
     assert Cli().run(["check", "--root", str(MODEL_REPO), "--config", str(config)]) == EXIT_NO_PLAN
+
+
+def test_check_with_root_warns_about_a_glob_that_matches_no_tracked_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = committed_repo(tmp_path)
+    edited_policy(root / "postmono.toml", [['"apps/*/vendor/**"', '"apps/*/vendr/**"']], root)
+    git(root, "commit", "--quiet", "-am", "rename")
+
+    assert Cli().run(["check", "--root", str(root)]) == 0
+
+    warnings = capsys.readouterr().err
+    assert "[admit] joins names 'apps/*/vendr/**', which matches no tracked file" in warnings
+    assert "evidence 'schema' triggers names 'shared/schema.json', which matches no tracked file" in warnings
+    assert "[admit] paths names 'apps/**'" not in warnings
+    assert "[run_all] paths names 'build.lock'" not in warnings
 
 
 def test_core_names_no_repo_and_no_stage() -> None:
@@ -757,9 +981,10 @@ def test_glob_set_matches(globs: GlobSet, path: str, expected: bool) -> None:
 
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_model_plans_like_the_policy_it_was_built_from(name: str, tmp_path: Path) -> None:
+    policy_run = CaseRun(CASES[name], tmp_path / "policy")
     model = tmp_path / "model.json"
-    model.write_text(json.dumps(tomllib.loads((MODEL_REPO / "postmono.toml").read_text())))
-    from_policy, _ = CaseRun(CASES[name], tmp_path / "policy").pick()
+    model.write_text(json.dumps(tomllib.loads(policy_run.config.read_text())))
+    from_policy, _ = policy_run.pick()
     from_model, _ = CaseRun(CASES[name], tmp_path / "model", model_path=model).pick()
 
     for plan in (from_policy, from_model):

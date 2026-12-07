@@ -123,9 +123,43 @@
             }
         }
     },
+    "alpha_code_facts_head_review": {
+        "facts": {
+            "stage": "review",
+            "full_pass": false,
+            "skips": {},
+            "stage_source": "test",
+            "head": "0123456789abcdef0123456789abcdef01234567"
+        },
+        "diff": ["M\tapps/alpha/api.py"]
+    },
+    "alpha_code_named_row_review": {
+        "stage": "review",
+        "diff": ["M\tapps/alpha/api.py"],
+        "policy_edits": [
+            [
+                "groups = [\"units\", \"core\"]\nkinds = [\"unit_cascade\"]",
+                "id = \"cascade-waits\"\ngroups = [\"units\", \"core\"]\nkinds = [\"unit_cascade\"]"
+            ]
+        ]
+    },
     "alpha_code_review": {
         "stage": "review",
         "diff": ["M\tapps/alpha/api.py"]
+    },
+    "alpha_code_selector_names_ignored_web_test_review": {
+        "stage": "review",
+        "diff": ["M\tapps/alpha/api.py", "M\tapps/alpha/web/views/test_helper.py"],
+        "evidence": {
+            "chooser.json": {
+                "format": 1,
+                "status": "ok",
+                "full_run": [],
+                "sees_cascades": true,
+                "subset": {"fast": ["apps/alpha/web/views/test_helper.py"]},
+                "units": []
+            }
+        }
     },
     "alpha_model_local": {
         "stage": "local",
@@ -406,6 +440,13 @@
     "docs_only_review": {
         "stage": "review",
         "diff": ["M\tdocs/README.md", "M\tapps/alpha/README.md"]
+    },
+    "docs_linked_into_alpha_only_review": {
+        "stage": "review",
+        "diff": ["M\tdocs/README.md"],
+        "evidence": {
+            "links.json": {"format": 1, "links": [{"link": "apps/alpha/GUIDE.md", "target": "docs/README.md"}]}
+        }
     },
     "gamma_contract_skipped_review": {
         "facts": {
@@ -898,6 +939,17 @@
                 "format": 1,
                 "complete": true,
                 "targets": ["core", "gamma"]
+            }
+        }
+    },
+    "schema_reach_unknown_target_review": {
+        "stage": "review",
+        "diff": ["M\tshared/schema.json"],
+        "evidence": {
+            "schema-reach.json": {
+                "format": 1,
+                "complete": true,
+                "targets": ["core", "omega"]
             }
         }
     },

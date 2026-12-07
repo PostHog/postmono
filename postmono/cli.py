@@ -5,7 +5,16 @@ from pathlib import Path
 from typing import Any
 
 from postmono.config import Config, ConfigChecker, ConfigError, ConfigReader
-from postmono.inputs import ChangeReader, EvidenceReader, FactsReader, InputError, Inventory, RevisionReader, Revisions
+from postmono.inputs import (
+    ChangeReader,
+    EvidenceReader,
+    FactsReader,
+    InputError,
+    Inventory,
+    RevisionReader,
+    Revisions,
+    TrackedFiles,
+)
 from postmono.lane_facts import LaneFacts
 from postmono.lanes import LaneEngine
 from postmono.lanes_model import LaneModel, LaneModelReader
@@ -27,6 +36,10 @@ class PlanExplainer:
             lines.append("no admitted file: nothing starts")
         for file in self.plan["admission"]["uncertain"]:
             lines.append(f"admitted but claimed by no rule: {file}")
+        for file in self.plan["admission"]["ignored"]:
+            lines.append(f"ignored, not admitted: {file}")
+        for record in self.plan["diagnostics"]:
+            lines.append(self._diagnostic(record))
         for target, entry in self.plan["targets"].items():
             if entry["verdict"] == "unaffected":
                 continue
@@ -37,6 +50,14 @@ class PlanExplainer:
                 why = self.plan["decisions"].get(decision, {}).get("why", "")
                 lines.append(f"    {decision}: {why}" if why else f"    {decision}")
         return lines
+
+    def _diagnostic(self, record: dict[str, Any]) -> str:
+        targets = "every target" if record["targets"] == "all" else ", ".join(record["targets"])
+        if "from_kind" in record:
+            change = f"turns {record['from_kind']} into {record['to_kind']}"
+        else:
+            change = f"adds {record['to_kind']}"
+        return f"widened by {record['code']} ({record['source']}): {change} for {targets}"
 
     def _headline(self, target: str, entry: dict[str, Any]) -> str:
         verdict = entry["verdict"]
@@ -172,12 +193,21 @@ class Cli:
             return LaneModelReader(args.model).read_declared(model=True)
         return LaneModelReader(args.config or (args.root or Path(".")) / "postmono.toml").read_declared(model=False)
 
+    def _glob_warnings(self, checker: ConfigChecker, root: Path) -> list[str]:
+        tracked = TrackedFiles().under(root)
+        if tracked is None:
+            return [f"could not list the files git tracks under {root}, so no glob was matched against them"]
+        return checker.unmatched_globs(tracked)
+
     def _check(self, args: argparse.Namespace) -> int:
         config = self._config(args)
         # A broken [lanes] table makes `lanes` exit 2 and the merge queue claim every lane, so check refuses it here.
         self._lane_model(args)
         if args.root is not None:
-            ConfigChecker(config).check_units(Inventory.scan(args.root, config).ids)
+            checker = ConfigChecker(config)
+            checker.check_units(Inventory.scan(args.root, config).ids)
+            for warning in self._glob_warnings(checker, args.root):
+                sys.stderr.write(f"postmono: warning: {warning}\n")
         sys.stdout.write(f"{args.model or args.config or (args.root or Path('.')) / 'postmono.toml'}: ok\n")
         return 0
 
@@ -240,7 +270,12 @@ class Cli:
             revisions = Revisions(base=base, head=head)
         else:
             changes = ChangeReader().from_file(args.diff_file)
-        facts = FactsReader().from_file(args.facts) if args.facts else FactsReader().for_stage(args.stage)
+        if args.facts:
+            facts_reader = FactsReader()
+            facts = facts_reader.from_file(args.facts)
+            facts_reader.check_head(facts, revisions, args.require_stamps)
+        else:
+            facts = FactsReader().for_stage(args.stage)
         reader = EvidenceReader(args.evidence_dir, root, revisions, args.require_stamps)
         evidence = reader.read(config, changes)
         plan = Planner(config, Inventory.scan(root, config), changes, evidence, facts).plan()

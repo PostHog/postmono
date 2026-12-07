@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from postmono.config import KINDS, UNITS_GROUP, Config, ConfigError, DeferRow, RowContext, Stage, Suite
@@ -11,11 +11,33 @@ NARROWABLE_KINDS = ("outside_selector", "test_cascade", "unit_cascade", "model_c
 REACHED_KINDS = ("changed", "input", "dependent", "transitive_dependent")
 
 
+class Cause:
+    """The codes of the plan's `diagnostics`, one per place that adds `uncertain` or `selector_full` or converts a
+    kind. A reader can count and group widenings by code, where the witnesses only hold prose."""
+
+    UNCLAIMED_FILE = "unclaimed_file"
+    LINKS_UNKNOWN = "links_unknown"
+    GRAPH_UNUSABLE = "graph_unusable"
+    UNIT_NOT_IN_GRAPH = "unit_not_in_graph"
+    DELETED_UNDER_UNIT = "deleted_under_unit"
+    SHARED_WITHOUT_GRAPH = "shared_without_graph"
+    SHARED_SELECTS_NOTHING = "shared_selects_nothing"
+    REACH_UNKNOWN = "reach_unknown"
+    REACH_UNKNOWN_TARGET = "reach_unknown_target"
+    CASCADE_SELECTS_NOTHING = "cascade_selects_nothing"
+    SELECTOR_UNTRUSTED = "selector_untrusted"
+    SELECTOR_BLIND = "selector_blind"
+    SELECTOR_FULL_RUN = "selector_full_run"
+    # The codes whose source is a path: a changed file, or the path a link makes a change land at.
+    FROM_A_PATH = (UNCLAIMED_FILE, DELETED_UNDER_UNIT, SHARED_SELECTS_NOTHING)
+
+
 class Obligations:
     """What each target must run before any stage defers anything, with the files or reasons behind it."""
 
     def __init__(self, targets: list[str]) -> None:
         self.targets = targets
+        self.all_targets = frozenset(targets)
         self.by_target: dict[str, dict[str, set[str]]] = {target: {} for target in targets}
 
     def add(self, target: str, kind: str, witnesses: list[str] | tuple[str, ...]) -> None:
@@ -29,15 +51,81 @@ class Obligations:
     def kinds(self, target: str) -> set[str]:
         return set(self.by_target[target])
 
-    def convert(self, target: str, kinds: tuple[str, ...], into: str, extra: tuple[str, ...] = ()) -> None:
+    def convert(self, target: str, kinds: tuple[str, ...], into: str, extra: tuple[str, ...] = ()) -> list[str]:
+        """Moves the witnesses of each of `kinds` the target has to `into`, and returns the kinds it moved."""
+        converted: list[str] = []
         for kind in kinds:
             witnesses = self.by_target[target].pop(kind, None)
             if witnesses is not None:
                 self.add(target, into, [*witnesses, *extra])
+                converted.append(kind)
+        return converted
+
+    def targets_by_witness(self) -> dict[str, set[str]]:
+        """The targets each witness stands behind. A `selected` witness is a test file that the selector named, not a
+        change, so it stands behind nothing."""
+        index: dict[str, set[str]] = {}
+        for target, entries in self.by_target.items():
+            for kind, witnesses in entries.items():
+                if kind == "selected":
+                    continue
+                for witness in witnesses:
+                    index.setdefault(witness, set()).add(target)
+        return index
+
+    def named(self, targets: set[str]) -> str | list[str]:
+        if targets and targets == self.all_targets:
+            return "all"
+        return sorted(targets)
 
     def listed(self, target: str) -> list[dict[str, Any]]:
         entries = self.by_target[target]
         return [{"kind": kind, "witness": sorted(entries[kind])} for kind in KINDS if kind in entries]
+
+
+@dataclass(frozen=True, order=True)
+class Widening:
+    """What one diagnostics record is about. Records with the same `Widening` merge."""
+
+    code: str
+    source: str
+    from_kind: str
+    to_kind: str
+
+
+class Diagnostics:
+    """Records each place that widens the obligations, with the targets it widened. Records with the same code,
+    source and kinds merge, so a cause that widens many targets one at a time is still one record."""
+
+    def __init__(self) -> None:
+        self.widened: dict[Widening, set[str]] = {}
+
+    def record(self, code: str, source: str, targets: list[str], to_kind: str, from_kind: str = "") -> None:
+        if not targets:
+            return
+        self.widened.setdefault(Widening(code, source, from_kind, to_kind), set()).update(targets)
+
+    def listed(self, obligations: Obligations) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
+        for widening, targets in sorted(self.widened.items()):
+            record: dict[str, Any] = {
+                "code": widening.code,
+                "source": widening.source,
+                "targets": obligations.named(targets),
+            }
+            if widening.from_kind:
+                record["from_kind"] = widening.from_kind
+            record["to_kind"] = widening.to_kind
+            records.append(record)
+        return records
+
+    def by_path(self) -> dict[str, set[str]]:
+        """The targets each path widened, from the records whose source is a changed path."""
+        widened_by_path: dict[str, set[str]] = {}
+        for widening, targets in self.widened.items():
+            if widening.code in Cause.FROM_A_PATH:
+                widened_by_path.setdefault(widening.source, set()).update(targets)
+        return widened_by_path
 
 
 class ObligationBuilder:
@@ -50,11 +138,16 @@ class ObligationBuilder:
         self.evidence = evidence
         self.suite_ids = [suite.id for suite in config.suites]
         self.obligations = Obligations([*inventory.ids, *self.suite_ids])
+        self.diagnostics = Diagnostics()
         self.admitted: list[str] = []
         self.started = False
         self.unclaimed: list[str] = []
         # The changed paths each placed link path stands for.
         self.link_sources: dict[str, set[str]] = {}
+        # The link paths at which each changed path counts as a change.
+        self.links_of: dict[str, set[str]] = {}
+        # How a changed file that is not admitted was placed: through a joining rule or a link.
+        self.placed_by: dict[str, str] = {}
         self.shared_changed = False
         self.triggered: dict[str, list[str]] = {}
         self.importers_walked = False
@@ -69,7 +162,7 @@ class ObligationBuilder:
         self._join(unit_files, shared_files)
         self._links(unit_files, shared_files)
         for file in self.unclaimed:
-            self.obligations.add_all("uncertain", [file])
+            self._uncertain_all(Cause.UNCLAIMED_FILE, file, [file])
         tests_only = self._tests_only(unit_files, shared_files)
         for owner, files in sorted(unit_files.items()):
             self._unit_cascade(owner, files, bool(shared_files), tests_only)
@@ -96,6 +189,28 @@ class ObligationBuilder:
             return True
         return False
 
+    def _source_name(self, kind: str) -> str:
+        """The name of the policy's evidence source of a kind it has at most one of, or the kind without one."""
+        sources = self.config.evidence_of_kind(kind)
+        return sources[0].name if sources else kind
+
+    def _widen(
+        self, code: str, source: str, targets: list[str], kind: str, witnesses: list[str] | tuple[str, ...]
+    ) -> None:
+        """Adds `kind` to each of `targets` and records why, so no widening can go without its record."""
+        for target in targets:
+            self.obligations.add(target, kind, witnesses)
+        self.diagnostics.record(code, source, targets, kind)
+
+    def _uncertain_all(self, code: str, source: str, witnesses: list[str]) -> None:
+        self._widen(code, source, self.obligations.targets, "uncertain", witnesses)
+
+    def _convert(
+        self, target: str, kinds: tuple[str, ...], into: str, witnesses: tuple[str, ...], code: str, source: str
+    ) -> None:
+        for kind in self.obligations.convert(target, kinds, into, witnesses):
+            self.diagnostics.record(code, source, [target], into, from_kind=kind)
+
     def _is_model_file(self, file: str) -> bool:
         if not self.config.models.match(file):
             return False
@@ -116,28 +231,20 @@ class ObligationBuilder:
             self.unclaimed.append(file)
 
     def _join(self, unit_files: dict[str, list[str]], shared_files: list[str]) -> None:
-        """Places each changed `[admit] joins` or `joins_always` file like an admitted one, once another file started
+        """Places each changed `[admit] joins` file like an admitted one, once another file started
         the plan.
 
-        With a `[shared]` change, the planner this policy replaced reaches units through their declared inputs, the
-        selector and the import graph, and runs the unit of a changed file under the paths `[admit] joins_with_shared`
-        names, with no cascade. So such a joining file makes its owner `changed`, and any other `joins` file counts for
-        nothing. A `joins_always` file is a declared input of that planner, so it is placed with a `[shared]` change too.
+        A `[shared]` change in the diff does not stop the placement. If it did, a diff that adds a `[shared]` file to
+        a joining file would run less than the same diff without it.
         """
         if not self.started:
             return
         for file in self.changes.files:
             if file in self.admitted:
                 continue
-            always = self.config.joins_always.match(file)
-            if not (always or self.config.joins.match(file)):
-                continue
-            if always or not shared_files:
+            if self.config.joins.match(file):
+                self.placed_by[file] = "joins"
                 self._place(file, unit_files, shared_files, data_applies=True)
-                continue
-            owner = self.inventory.owner_of(file)
-            if owner is not None and self.config.joins_with_shared.match(file):
-                self.obligations.add(owner, "changed", [file])
 
     def _links(self, unit_files: dict[str, list[str]], shared_files: list[str]) -> None:
         """Places each changed path that a tracked link runs through as a change at the link's own path.
@@ -149,10 +256,14 @@ class ObligationBuilder:
         if links is None:
             return
         if not links.present:
-            self.obligations.add_all("uncertain", [f"links evidence is unknown: {links.reason}"])
+            self._uncertain_all(
+                Cause.LINKS_UNKNOWN, self._source_name("links"), [f"links evidence is unknown: {links.reason}"]
+            )
             return
         graph = self.evidence.graph
         for change in links.linked_changes(self.changes.files):
+            self.placed_by.setdefault(change.changed, "link")
+            self.links_of.setdefault(change.changed, set()).add(change.path)
             owner = self.inventory.owner_of(change.path)
             outside_contract = owner in graph.isolated and change.path not in graph.watched.get(owner, ())
             # Only a usable graph can say a link stays outside an isolated unit's contract.
@@ -224,7 +335,7 @@ class ObligationBuilder:
     def _unit_cascade(self, owner: str, files: list[str], shared_changed: bool, tests_only: bool) -> None:
         graph = self.evidence.graph
         if not graph.usable():
-            self.obligations.add_all("uncertain", files)
+            self._uncertain_all(Cause.GRAPH_UNUSABLE, self._source_name("graph"), files)
             return
         code = [file for file in files if not self.config.tests.match(file)]
         importers = graph.importers({owner})
@@ -234,7 +345,7 @@ class ObligationBuilder:
             # could make it a contract change for the suites too. So every target gets the doubt, as without a graph.
             # `watched` has an entry for every unit the table lists.
             witness = f"{owner} is not in the graph's units table, so nothing says whether it is isolated"
-            self.obligations.add_all("uncertain", [witness])
+            self._uncertain_all(Cause.UNIT_NOT_IN_GRAPH, owner, [witness])
         if owner not in graph.isolated:
             self.importers_walked = True
             # A test file beside code of any other unit, isolated or not, or beside any file `_tests_only` does not
@@ -275,11 +386,10 @@ class ObligationBuilder:
 
         The graph describes the head tree, where a deleted module has no importer edges left. A unit that imported
         only that module looks unaffected, yet its tests are the ones that fail on the missing import. This holds for
-        a deleted file that `[admit]` leaves out or that counts for nothing beside a `[shared]` change, because
-        admitted code can import it. So every deleted file under a unit directory counts, placed or not, the
-        directory of a deleted unit included. A plan that walks no importers asks nothing of them, so a deletion
-        widens nothing there. Only the unit importers are unknown, so the suites keep the obligations the change
-        gives them.
+        a deleted file that `[admit]` leaves out, because admitted code can import it. So every deleted file under a
+        unit directory counts, placed or not, the directory of a deleted unit included. A plan that walks no importers
+        asks nothing of them, so a deletion widens nothing there. Only the unit importers are unknown, so the suites
+        keep the obligations the change gives them.
         """
         graph = self.evidence.graph
         if not (self.importers_walked and graph.usable()):
@@ -288,9 +398,9 @@ class ObligationBuilder:
         deleted = sorted(file for file in self.changes.deleted if under_unit.match(file) and graph.covers.match(file))
         if not deleted:
             return
-        witnesses = [f"{file} is deleted, so no import edge names its importers" for file in deleted]
-        for unit in self.inventory.ids:
-            self.obligations.add(unit, "uncertain", witnesses)
+        for file in deleted:
+            witness = f"{file} is deleted, so no import edge names its importers"
+            self._widen(Cause.DELETED_UNDER_UNIT, file, self.inventory.ids, "uncertain", [witness])
 
     def _empty_selection_expected(self, suite: Suite, selector: SelectorEvidence) -> bool:
         """Whether the suite's `empty_ok` files explain an empty selection for the whole diff.
@@ -329,8 +439,9 @@ class ObligationBuilder:
             # The planner this policy replaced narrows a [shared] diff's units to the ones its import graph reaches, and
             # keeps every unit when that graph is unavailable. So without a usable graph no unit may defer here either.
             witness = f"no usable graph names the units a [shared] change reaches: {graph.reason}"
-            for unit in self.inventory.ids:
-                self.obligations.add(unit, "uncertain", [witness])
+            self._widen(
+                Cause.SHARED_WITHOUT_GRAPH, self._source_name("graph"), self.inventory.ids, "uncertain", [witness]
+            )
         for suite in self.config.suites:
             self.obligations.add(suite.id, "outside_selector", files)
             selector = self._selector(suite.subset_from)
@@ -342,19 +453,20 @@ class ObligationBuilder:
                 continue
             # A shared change that selects no test means the selector had no rule for it. Its answer then says
             # nothing about the units either, so the doubt widens every target, not only the suite.
-            self.obligations.add_all("uncertain", [f"{file} selects no test" for file in files])
+            for file in files:
+                self._uncertain_all(Cause.SHARED_SELECTS_NOTHING, file, [f"{file} selects no test"])
 
     def _reach(self) -> None:
         for name, files in sorted(self.triggered.items()):
             reach = self.evidence.reach[name]
             if not (reach.present and reach.complete):
-                self.obligations.add_all("uncertain", files)
+                self._uncertain_all(Cause.REACH_UNKNOWN, name, files)
                 continue
             for target in sorted(reach.targets):
                 if target in self.obligations.targets:
                     self.obligations.add(target, "reach", files)
                 else:
-                    self.obligations.add_all("uncertain", [f"{name} names unknown target {target}"])
+                    self._uncertain_all(Cause.REACH_UNKNOWN_TARGET, name, [f"{name} names unknown target {target}"])
 
     def _selector(self, name: str | None) -> SelectorEvidence | None:
         if name is None:
@@ -394,34 +506,123 @@ class ObligationBuilder:
                 f"{suite.subset_from} selects no {suite.id} test in {', '.join(suite.subset_needs)} for a unit cascade"
             )
             for target in self.obligations.targets:
-                self.obligations.convert(target, ("unit_cascade",), "uncertain", (reason,))
+                self._convert(
+                    target, ("unit_cascade",), "uncertain", (reason,), Cause.CASCADE_SELECTS_NOTHING, suite.subset_from
+                )
 
     def _trust(self) -> None:
         for suite in self.config.suites:
-            self._trust_target(suite.id, self._selector(suite.subset_from))
-        selector = self._selector(self.config.units_subset_from)
+            self._trust_target(suite.id, suite.subset_from)
         for unit in self.inventory.ids:
-            self._trust_target(unit, selector)
+            self._trust_target(unit, self.config.units_subset_from)
 
-    def _trust_target(self, target: str, selector: SelectorEvidence | None) -> None:
-        if selector is None:
+    def _trust_target(self, target: str, name: str | None) -> None:
+        selector = self._selector(name)
+        if name is None or selector is None:
             return
         if not selector.trusted():
             reason = f"selector {selector.status}: {selector.reason}".rstrip(": ")
             # The selector this policy replaced keeps a missing or failed selection full even after a full pass, so no
             # cascade may stay waivable here.
-            self.obligations.convert(target, ("selected", *NARROWABLE_KINDS), "uncertain", (reason,))
+            kinds = ("selected", *NARROWABLE_KINDS)
+            self._convert(target, kinds, "uncertain", (reason,), Cause.SELECTOR_UNTRUSTED, name)
             return
         if not selector.sees_cascades:
-            reason = "selector is blind to cascades"
-            self.obligations.convert(target, ("test_cascade", "unit_cascade", "model_cascade"), "uncertain", (reason,))
+            kinds = ("test_cascade", "unit_cascade", "model_cascade")
+            witnesses = ("selector is blind to cascades",)
+            self._convert(target, kinds, "uncertain", witnesses, Cause.SELECTOR_BLIND, name)
         if selector.full_run:
             # A stage can defer `unit_cascade` so that the subset stands in for the cascade. A full-run request says the
             # subset cannot, so the target also gets `selector_full`, which only a row for that kind waives. The
             # `unit_cascade` stays, so a stage that keeps the cascade still runs it after a full pass.
             if "unit_cascade" in self.obligations.kinds(target):
-                self.obligations.add(target, "selector_full", selector.full_run)
-            self.obligations.convert(target, ("outside_selector", "test_cascade"), "selector_full", selector.full_run)
+                self._widen(Cause.SELECTOR_FULL_RUN, name, [target], "selector_full", selector.full_run)
+            kinds = ("outside_selector", "test_cascade")
+            self._convert(target, kinds, "selector_full", selector.full_run, Cause.SELECTOR_FULL_RUN, name)
+
+
+class FileReport:
+    """Says for each changed file how it got into the plan, which rules match it and which targets it stands behind.
+
+    A link places a file even when nothing started, but then no obligation counts, so only a started plan reads the
+    placements and the targets.
+    """
+
+    def __init__(self, builder: ObligationBuilder, started: bool) -> None:
+        self.builder = builder
+        self.config = builder.config
+        self.started = started
+        # Indexed once: scanning every target or record for every file is quadratic on a large diff.
+        self.targets_by_witness = builder.obligations.targets_by_witness() if started else {}
+        self.widened_by_path = builder.diagnostics.by_path()
+        self.admissions = {file: self.admitted_by(file) for file in builder.changes.files}
+        self.file_targets = {file: self.targets(file) for file in builder.changes.files}
+
+    def admitted_by(self, file: str) -> str | None:
+        """The `[admit]` key that let the changed file in, or how the plan placed it without one, or None."""
+        if self.config.runtime.match(file):
+            return "runtime"
+        if self.config.admits(file):
+            return "paths"
+        if self.config.starts(file):
+            return "start_only"
+        if not self.started:
+            return None
+        return self.builder.placed_by.get(file)
+
+    def targets(self, file: str) -> set[str]:
+        if not self.started:
+            return set()
+        targets = set(self.widened_by_path.get(file, ()))
+        for witness in (file, *self.builder.links_of.get(file, ())):
+            targets |= self.targets_by_witness.get(witness, set())
+        return targets
+
+    def ignored(self) -> list[str]:
+        """The changed files that play no part: not let in, not placed, and behind no target's obligation."""
+        return [
+            file for file in self.builder.changes.files if self.admissions[file] is None and not self.file_targets[file]
+        ]
+
+    def _matched_rules(self, file: str) -> list[str]:
+        config = self.config
+        rules: list[str] = []
+        if config.run_all.match(file):
+            rules.append("run_all")
+        rules += [f"inputs:{rule.path}" for rule in config.inputs if rule.paths.match(file)]
+        if config.shared.match(file):
+            rules.append("shared")
+        owner = self.builder.inventory.owner_of(file)
+        if owner is not None:
+            rules.append(f"unit:{owner}")
+        named = (
+            ("tests", config.tests),
+            ("models", config.models),
+            ("data", config.data),
+            ("tests_beside", config.tests_beside),
+            ("start_only", config.start_only),
+            ("joins", config.joins),
+        )
+        rules += [name for name, globs in named if globs.match(file)]
+        rules += [f"reach:{source.name}" for source in config.evidence_of_kind("reach") if source.triggers.match(file)]
+        for suite in config.suites:
+            if suite.empty_ok.match(file):
+                rules.append(f"empty_ok:{suite.id}")
+            if suite.empty_ok_beside.match(file):
+                rules.append(f"empty_ok_beside:{suite.id}")
+        rules += [f"link:{path}" for path in sorted(self.builder.links_of.get(file, ()))]
+        return rules
+
+    def listed(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "path": file,
+                "admitted_by": self.admissions[file],
+                "matched_rules": self._matched_rules(file),
+                "targets": self.builder.obligations.named(self.file_targets[file]),
+            }
+            for file in self.builder.changes.files
+        ]
 
 
 class StageApplier:
@@ -570,6 +771,7 @@ class Planner:
         builder = ObligationBuilder(self.config, self.inventory, self.changes, self.evidence)
         obligations = builder.build()
         started = stage.everything or builder.started
+        file_report = FileReport(builder, started)
         context = RowContext(
             full_pass=self.facts.full_pass,
             shared_changed=builder.shared_changed,
@@ -583,15 +785,22 @@ class Planner:
             targets[unit] = applier.unit(unit, obligations) if started else {"verdict": "unaffected"}
         for suite in self.config.suites:
             targets[suite.id] = applier.suite(suite, obligations) if started else {"verdict": "unaffected"}
-        reached = [unit for unit in self.inventory.ids if obligations.kinds(unit) & set(REACHED_KINDS)]
+        # A link places a changed path even when nothing started, but then every target is unaffected.
+        reached = [unit for unit in self.inventory.ids if started and obligations.kinds(unit) & set(REACHED_KINDS)]
+        inputs = {"config": self.config.digest, "facts": self.facts.digest}
+        if self.facts.head is not None:
+            inputs["facts_head"] = self.facts.head
         return {
             "format": PLAN_FORMAT,
             "stage": stage.name,
             "stage_source": self.facts.stage_source,
             "full_pass": self.facts.full_pass,
-            "inputs": {"config": self.config.digest, "facts": self.facts.digest},
+            "inputs": inputs,
             "evidence": self._evidence_summary(builder),
-            "admission": {"started": started, "uncertain": builder.unclaimed},
+            "admission": {"started": started, "uncertain": builder.unclaimed, "ignored": file_report.ignored()},
+            # With nothing started no obligation counts, so nothing was widened either.
+            "diagnostics": builder.diagnostics.listed(obligations) if started else [],
+            "files": file_report.listed(),
             "reached": reached,
             # A name with no unit directory drops out: it can take no job away.
             "testless": [unit for unit in self.config.testless if unit in self.inventory.ids],
@@ -608,6 +817,7 @@ class Planner:
             elif source.kind == "selector":
                 selector = self.evidence.selectors[source.name]
                 summary[source.name] = {
+                    "present": selector.present,
                     "status": selector.status,
                     "reason": selector.reason,
                     "sees_cascades": selector.sees_cascades,
