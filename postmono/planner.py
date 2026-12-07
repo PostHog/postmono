@@ -37,6 +37,7 @@ class Obligations:
 
     def __init__(self, targets: list[str]) -> None:
         self.targets = targets
+        self.all_targets = frozenset(targets)
         self.by_target: dict[str, dict[str, set[str]]] = {target: {} for target in targets}
 
     def add(self, target: str, kind: str, witnesses: list[str] | tuple[str, ...]) -> None:
@@ -60,17 +61,20 @@ class Obligations:
                 converted.append(kind)
         return converted
 
-    def witnessed_by(self, witnesses: set[str]) -> set[str]:
-        """The targets with an obligation that one of `witnesses` stands behind. A `selected` witness is a test file
-        that the selector named, not a change, so it stands behind nothing."""
-        return {
-            target
-            for target, entries in self.by_target.items()
-            if any(witnesses & listed for kind, listed in entries.items() if kind != "selected")
-        }
+    def targets_by_witness(self) -> dict[str, set[str]]:
+        """The targets each witness stands behind. A `selected` witness is a test file that the selector named, not a
+        change, so it stands behind nothing."""
+        index: dict[str, set[str]] = {}
+        for target, entries in self.by_target.items():
+            for kind, witnesses in entries.items():
+                if kind == "selected":
+                    continue
+                for witness in witnesses:
+                    index.setdefault(witness, set()).add(target)
+        return index
 
     def named(self, targets: set[str]) -> str | list[str]:
-        if targets and targets == set(self.targets):
+        if targets and targets == self.all_targets:
             return "all"
         return sorted(targets)
 
@@ -559,8 +563,11 @@ class FileReport:
         self.builder = builder
         self.config = builder.config
         self.started = started
-        # Indexed once: scanning every record for every file is quadratic on a large diff.
+        # Indexed once: scanning every target or record for every file is quadratic on a large diff.
+        self.targets_by_witness = builder.obligations.targets_by_witness() if started else {}
         self.widened_by_path = builder.diagnostics.by_path()
+        self.admissions = {file: self.admitted_by(file) for file in builder.changes.files}
+        self.file_targets = {file: self.targets(file) for file in builder.changes.files}
 
     def admitted_by(self, file: str) -> str | None:
         """The `[admit]` key that let the changed file in, or how the plan placed it without one, or None."""
@@ -577,14 +584,15 @@ class FileReport:
     def targets(self, file: str) -> set[str]:
         if not self.started:
             return set()
-        builder = self.builder
-        targets = builder.obligations.witnessed_by({file, *builder.links_of.get(file, ())})
-        return targets | self.widened_by_path.get(file, set())
+        targets = set(self.widened_by_path.get(file, ()))
+        for witness in (file, *self.builder.links_of.get(file, ())):
+            targets |= self.targets_by_witness.get(witness, set())
+        return targets
 
     def ignored(self) -> list[str]:
         """The changed files that play no part: not let in, not placed, and behind no target's obligation."""
         return [
-            file for file in self.builder.changes.files if self.admitted_by(file) is None and not self.targets(file)
+            file for file in self.builder.changes.files if self.admissions[file] is None and not self.file_targets[file]
         ]
 
     def _matched_rules(self, file: str) -> list[str]:
@@ -622,9 +630,9 @@ class FileReport:
         return [
             {
                 "path": file,
-                "admitted_by": self.admitted_by(file),
+                "admitted_by": self.admissions[file],
                 "matched_rules": self._matched_rules(file),
-                "targets": self.builder.obligations.named(self.targets(file)),
+                "targets": self.builder.obligations.named(self.file_targets[file]),
             }
             for file in self.builder.changes.files
         ]
