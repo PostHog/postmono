@@ -597,3 +597,20 @@ def test_model_refuses_names_it_cannot_resolve(tmp_path: Path, old: str, new: st
     config.write_text(text.replace(old, new, 1))
     with pytest.raises(ConfigError, match=message):
         LaneModelReader(config).read()
+
+
+def test_binding_lanes_that_name_the_crate_closure_claim_no_mark(tmp_path: Path) -> None:
+    config = tmp_path / "lanes.toml"
+    config.write_text(
+        LANES_TOML.read_text().replace('binding_lanes = ["domain:queue"]', 'binding_lanes = ["domain:lock"]', 1)
+    )
+    write_facts(tmp_path / "facts", {})
+    changed = tmp_path / "changed.txt"
+    changed.write_text("crates/core/lib.rs\n")
+    out = tmp_path / "lanes.json"
+    argv = ["lanes", "--root", str(tmp_path), "--config", str(config), "--files", str(changed)]
+    argv += ["--evidence-dir", str(tmp_path / "facts"), "--out", str(out)]
+    assert Cli().run(argv) == 0
+    targets = json.loads(out.read_text())["targets"]
+    assert "crate:core-lib" in targets
+    assert not [target for target in targets if target.startswith("\0")]

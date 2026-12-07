@@ -375,7 +375,8 @@ class LaneEngine:
             lanes = self._resolve_all(self.model.crates.binding_lanes, "")
             if lanes is None:
                 return Outcome.WIDEN
-            run.targets |= lanes
+            # The closure is already claimed above, so a binding lane that names it adds no lane.
+            run.targets |= lanes - {CLOSURE}
         return Outcome.DONE
 
     # --- Units ---
