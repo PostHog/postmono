@@ -1,6 +1,5 @@
 import json
 import tomllib
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +10,7 @@ from postmono.config import ConfigError
 from postmono.lane_facts import LaneFacts
 from postmono.lanes import LaneEngine
 from postmono.lanes_model import LaneModelReader
+from tests.helpers import git
 
 LANES_TOML = Path(__file__).parent / "model_monorepo" / "lanes.toml"
 UNIVERSE = "universe"
@@ -26,7 +26,7 @@ FRONT = FRONT_ALL | {"svc:api"} | QUEUE
 ALL_TARGETS = BACK | FRONT | {"notes"} | CRATES
 
 
-def watched_answer(graph: Any, isolated: dict[str, list[str]], **change: Any) -> tuple[str, dict[str, Any]]:
+def watched_fact(graph: Any, isolated: dict[str, list[str]], **change: Any) -> tuple[str, dict[str, Any]]:
     """Hoglint's format 2 answer: every unit in the graph is a group, and each key of `isolated` passes the level with
     that closure."""
     units = sorted({*(graph if isinstance(graph, dict) else {}), *isolated})
@@ -71,7 +71,7 @@ DEFAULT_FACTS: dict[str, tuple[str, Any]] = {
     ),
     "extra-files.json": ("files", {"files": ["shared/registry.json"]}),
     "ignores.json": ("files", {"files": ["apps/epsilon"]}),
-    "graph.json": watched_answer(
+    "graph.json": watched_fact(
         {"alpha": ["delta"], "beta": ["alpha", "gamma"], "gamma": [], "delta": []},
         {"gamma": ["apps/gamma/server/api.py"]},
     ),
@@ -254,7 +254,7 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
         "importer-outside-the-units-claims-all-backend",
         ["apps/delta/server/a.py"],
         [],
-        {"graph.json": watched_answer({"alpha": ["delta"], "omega": ["delta"], "delta": []}, {})},
+        {"graph.json": watched_fact({"alpha": ["delta"], "omega": ["delta"], "delta": []}, {})},
         BACK_ALL,
     ),
     ("unit-other-file-claims-both", ["apps/alpha/data.bin"], [], {}, {"front:alpha", "back:alpha", "back:beta"}),
@@ -279,21 +279,21 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
         "incomplete-answer-isolates-nothing-and-keeps-the-graph",
         ["apps/gamma/server/internal.py"],
         [],
-        {"graph.json": watched_answer({"beta": ["gamma"], "gamma": []}, {"gamma": []}, complete=False)},
+        {"graph.json": watched_fact({"beta": ["gamma"], "gamma": []}, {"gamma": []}, complete=False)},
         {"back:gamma", "back:beta", "extra"},
     ),
     (
         "ignored-unit-with-an-importer-is-not-detached",
         ["apps/epsilon/server/a.py"],
         [],
-        {"graph.json": watched_answer({"beta": ["epsilon"]}, {})},
+        {"graph.json": watched_fact({"beta": ["epsilon"]}, {})},
         BACK_ALL,
     ),
     (
         "dirty-answer-reads-as-no-graph",
         ["apps/alpha/server/a.py"],
         [],
-        {"graph.json": watched_answer({"alpha": []}, {}, dirty=True)},
+        {"graph.json": watched_fact({"alpha": []}, {}, dirty=True)},
         BACK_ALL,
     ),
     ("detached-unit-keeps-own-lane", ["apps/epsilon/server/a.py"], [], {}, {"back:epsilon"}),
@@ -312,7 +312,7 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
         "seeded-cascade-without-imports-claims-all-backend",
         ["apps/gamma/server/api.py"],
         [],
-        {"graph.json": watched_answer({"beta": "gamma"}, {"gamma": ["apps/gamma/server/api.py"]})},
+        {"graph.json": watched_fact({"beta": "gamma"}, {"gamma": ["apps/gamma/server/api.py"]})},
         BACK_ALL | {"extra"},
     ),
     ("unknown-unit-widens", ["apps/omega/a.py"], [], {}, UNIVERSE),
@@ -466,11 +466,6 @@ def test_stale_head_stamp_reads_as_unknown(tmp_path: Path) -> None:
     model = LaneModelReader(LANES_TOML).read()
     engine = LaneEngine(model, LaneFacts(model, facts, "new", None))
     assert engine.answer(["queue/src/a/x.ts"], frozenset()).targets == ("q:a", "q:b")
-
-
-def git(repo: Path, *args: str) -> str:
-    command = ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
-    return subprocess.run([*command, *args], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
 
 
 def committed_root(root: Path) -> tuple[str, str]:

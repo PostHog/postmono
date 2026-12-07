@@ -14,6 +14,7 @@ from postmono.cli import EXIT_NO_PLAN, Cli
 from postmono.config import ConfigError, ConfigReader
 from postmono.globs import GlobSet
 from postmono.inputs import ChangeReader, ChangeSet, WatchedAnswerReader
+from tests.helpers import git
 
 TESTS = Path(__file__).parent
 MODEL_REPO = TESTS / "model_monorepo"
@@ -379,11 +380,6 @@ def write_evidence(directory: Path, stamps: dict[str, str]) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     for name, content in DEFAULT_EVIDENCE.items():
         (directory / name).write_text(json.dumps({**content, **stamps}))
-
-
-def git(repo: Path, *args: str) -> str:
-    command = ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
-    return subprocess.run([*command, *args], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
 
 
 @pytest.mark.parametrize(
