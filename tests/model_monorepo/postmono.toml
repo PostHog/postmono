@@ -2,16 +2,13 @@
 
 [admit]
 # A unit's web/ directory holds no backend code, apart from the Python a later pattern adds back.
-# A unit's vendor/ directory starts nothing, but joins a plan that another file started. Beside a shared change only
-# its schemas count, for their unit alone, and its fixtures count like any admitted file.
+# A unit's vendor/ directory starts nothing, but joins a plan that another file started.
 paths = [
   "apps/**", "!apps/*/web/**", "apps/*/web/*.py", "!apps/*/vendor/**", "libs/**", "shared/**", "build.lock", "templates/**",
   "postmono.toml", "!**/*.md",
 ]
 start_only = ["**/owners.yaml"]
 joins = ["apps/*/vendor/**"]
-joins_with_shared = ["apps/*/vendor/schemas/**"]
-joins_always = ["apps/*/vendor/fixtures/**"]
 runtime = ["apps/*/prompts/**/*.md", "templates/home.md"]
 
 [units]

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- A `[shared]` file in the diff no longer stops an `[admit] joins` file from being placed, so adding a shared file
+  to a diff never takes away what a joining file asks for. `[admit] joins_with_shared` is gone: a policy that still
+  sets it is refused as an unknown key, so remove it before the pin bump. `[admit] joins_always` now means the same as `joins` and is gone too: move its
+  globs into `joins`.
+- `tests/test_properties.py` checks the safety rule on every case: with an evidence file missing, or with one more
+  changed file, each stage still runs what it ran, or defers it by a row to a stage that runs it.
+
 ## 0.1.0
 
 **PostMono is a package of its own.** The planner core that lived in the PostHog monorepo under

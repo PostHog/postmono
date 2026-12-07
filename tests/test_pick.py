@@ -107,6 +107,10 @@ def test_case_matches_reviewed_plan(name: str, tmp_path: Path) -> None:
     assert plan == json.loads(EXPECTED_FILE.read_text())[name]
 
 
+def defers_nothing(stage: dict[str, Any]) -> bool:
+    return not (stage.get("defer") or stage.get("after_full_pass"))
+
+
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_invariants_hold_on_every_stage(name: str, tmp_path: Path) -> None:
     run = CaseRun(CASES[name], tmp_path)
@@ -125,7 +129,7 @@ def test_invariants_hold_on_every_stage(name: str, tmp_path: Path) -> None:
             for target_id, target in targets.items():
                 assert target["verdict"] == ("skipped" if target_id in skips else "run")
                 assert all(variant == {"run": "full"} for variant in target.get("variants", {}).values())
-        if not stage.get("defer") and not stage.get("after_full_pass"):
+        if defers_nothing(stage):
             for target in targets.values():
                 assert target["verdict"] != "deferred"
                 assert target.get("full", True) is True

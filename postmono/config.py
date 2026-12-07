@@ -30,7 +30,7 @@ EVIDENCE_KINDS = ("graph", "selector", "reach", "links")
 FULL_PASS_FACT = "full_pass"
 MODEL_KEYS = ("builder",)
 TOP_LEVEL_KEYS = ("admit", "units", "suites", "shared", "run_all", "inputs", "evidence", "stages")
-ADMIT_KEYS = ("paths", "start_only", "runtime", "joins", "joins_always", "joins_with_shared")
+ADMIT_KEYS = ("paths", "start_only", "runtime", "joins")
 UNITS_KEYS = ("glob", "tests", "models", "data", "tests_beside", "subset_from", "testless")
 SUITE_KEYS = ("variants", "subset_from", "empty_ok", "empty_ok_beside", "subset_needs")
 PATHS_KEYS = ("paths",)
@@ -150,8 +150,6 @@ class Config:
     start_only: GlobSet
     runtime: GlobSet
     joins: GlobSet
-    joins_always: GlobSet
-    joins_with_shared: GlobSet
     unit_globs: tuple[str, ...]
     tests: GlobSet
     models: GlobSet
@@ -266,8 +264,6 @@ class ConfigReader:
             start_only=GlobSet(self._globs(admit, "start_only", "[admit]")),
             runtime=GlobSet(self._globs(admit, "runtime", "[admit]")),
             joins=GlobSet(self._globs(admit, "joins", "[admit]")),
-            joins_always=GlobSet(self._globs(admit, "joins_always", "[admit]")),
-            joins_with_shared=GlobSet(self._globs(admit, "joins_with_shared", "[admit]")),
             unit_globs=self._unit_globs(units),
             tests=GlobSet(self._globs(units, "tests", "[units]")),
             models=GlobSet(self._globs(units, "models", "[units]")),

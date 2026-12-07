@@ -102,7 +102,7 @@ A changed file is **admitted**, which lets it give obligations, when it matches 
 A start-only file starts the plan and asks for nothing itself, so alone it runs nothing, and it is never `uncertain`.
 
 `[admit] runtime` holds files that tests read while they run, such as prompt templates, which a broad exclude such as `!**/*.md` would otherwise drop.
-`joins`, `joins_with_shared` and `joins_always` admit a file only once another file started the plan; see [Joining files](#joining-files).
+`joins` admits a file only once another file started the plan; see [Joining files](#joining-files).
 
 ### 2. Obligations
 
@@ -343,9 +343,8 @@ With `--root`, it also refuses an `[[inputs]]` row that names a unit with no dir
 
 Some files count only beside another change, such as vendored files inside a unit.
 
-- A changed file that matches `[admit] joins` and is not admitted starts nothing. Once another file started the plan and no `[shared]` file changed, it is placed like an admitted file.
-- With a `[shared]` change, a joining file that matches `[admit] joins_with_shared` makes its unit `changed` and nothing more, and any other joining file counts for nothing.
-- A changed file that matches `[admit] joins_always` and is not admitted starts nothing either. Once another file started the plan, it is placed like an admitted file, with or without a `[shared]` change.
+- A changed file that matches `[admit] joins` and is not admitted starts nothing.
+- Once another file started the plan, it is placed like an admitted file, with or without a `[shared]` change. So a `[shared]` file added to a diff never takes away what a joining file asks for.
 
 ### Test cascades
 
