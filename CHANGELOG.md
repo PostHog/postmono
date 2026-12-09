@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 **The `watched` answer can state its `covers`.** A format 2 answer may list the globs its scan read, such as
 `["**/*.py", "!docs/**"]`, with exclusions after includes. `pick` then trusts the graph only for those files, so a
