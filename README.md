@@ -150,7 +150,7 @@ These rules hold for every change to the core:
 - **Missing or bad evidence widens the plan, and a bad policy, facts or diff writes no plan.** The caller treats a missing plan as "run everything". `tests/test_properties.py` checks every case for this: with an evidence file missing, or with one more changed file, each stage still runs what it ran, or defers it to a stage that runs it.
 - **A new behavior gets a case in `tests/cases.json` with a reviewed plan in `tests/expected.json`, both keyed by the case name.** The case runs against the model monorepo. `POSTMONO_UPDATE_EXPECTED=1` rewrites the expected plans; read the diff before you commit it. A plan that now runs less needs a reason, the same as in the replay gate.
   `tests/cases.json` feeds only `pick`; lanes keep their reviewed cases in the `CASES` table of `tests/test_lanes.py`, with the expected lane sets inline.
-- **A change that can move a plan runs a replay gate against a real repo's history**, and its pull request states the numbers. PostHog's replay gate, [`tools/postmono-replay`](https://github.com/PostHog/posthog/tree/master/tools/postmono-replay), is one example.
+- **A change that can move a plan runs a replay gate against a real repo's history**, and its pull request states the numbers. PostHog runs one against its recorded CI runs.
 - **Every addition names the caller that acts on its answer and the decision it replaces.** Evidence production, architecture enforcement, scheduling and outcome scoring stay with their owners.
 
 Run the tests:
