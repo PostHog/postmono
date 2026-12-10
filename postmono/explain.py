@@ -309,8 +309,11 @@ class LaneExplainer:
             "name widens the change",
             f"a backend file claims {name(backend_lane)} and the backend lane of every unit that imports the unit, "
             f"directly or through others, by the {name(units.graph)} fact; a file of an isolated unit outside its "
-            f"watched files and {contract} adds no importer; a deleted file, a unit the graph leaves out, or an "
-            f"unknown graph claims {all_backend} instead",
+            f"watched files and {contract} adds no importer; a deleted file, a unit the graph leaves out and that is "
+            f"not detached, or an unknown graph claims {all_backend} instead",
+            f"a unit the {name(units.graph)} fact leaves out, and that no unit there imports, is detached while the "
+            f"{name(units.detached)} fact lists {name(units.root + '/' + unit)}: its backend file claims "
+            f"{name(backend_lane)} alone",
             f"a frontend file claims {name(frontend_lane)}; a file that is neither claims both, less the frontend "
             f"lane for markdown and the backend lane for a file of the unit's {name(units.workspace_evidence)} "
             "packages",
