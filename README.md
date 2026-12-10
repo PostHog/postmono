@@ -55,6 +55,7 @@ The full list of obligation kinds is in [the reference](REFERENCE.md#2-obligatio
 
 To ask about one path instead of a whole plan, run `postmono explain <path>`.
 It prints which merge-queue lane rule decides the path, which policy rules match it, and what each stage does with a change to that path alone, by which row.
+`--steps` also prints in full each lane rule that matched the path and passed it on.
 For the model monorepo of [A worked example](#a-worked-example), with the example's evidence in `<dir>`:
 
 ```text

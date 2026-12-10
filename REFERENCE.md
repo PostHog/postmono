@@ -75,7 +75,7 @@ postmono check --root .
 postmono lanes --root . --files changed.txt --evidence-dir <dir> --out lanes.json
 
 # Which rules decide a path, and what each stage does with a change to it alone. See Explaining a path.
-postmono explain --root . [--evidence-dir <dir>] [--json] <path> [<path> ...]
+postmono explain --root . [--evidence-dir <dir>] [--steps] [--json] <path> [<path> ...]
 ```
 
 `pick`, `lanes`, `explain` and `check` read the policy from `<root>/postmono.toml` (`--root` defaults to `.`), or from the file that `--config` names.
@@ -103,6 +103,7 @@ It changes nothing and writes no file. It runs the same matching and the same pl
 
 The test answer reads evidence from `--evidence-dir` as `pick` does, so without it every source reads as missing and the answer widens.
 The text output has one block per path, and lists up to eight target names per line, or `every target`.
+Its lanes part shows the step that decides, after one line that names the earlier steps that matched the path and passed it on; `--steps` prints each of those steps in full too.
 `--json` prints a list with one object per path: `path`; `lanes` (null without a `[lanes]` table) with `alias`, `steps` and `widens`, each step with `step`, `id`, `pattern`, `kind`, `refs`, `lanes`, `then` (`decides`, `goes_on` or `may_go_on`) and `unknown`; and `tests` with `starts`, `admitted_by`, `matched_rules`, `evidence`, `diagnostics`, `obligations`, `stages` and `rows`.
 A target list is `"all"` when it holds every target.
 

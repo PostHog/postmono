@@ -86,8 +86,10 @@ class ExplainText:
 
     OUTCOME_WORDS = {"run": "run", "run_subset": "run the selector's subset", "deferred": "defer", "skipped": "skip"}
 
-    def __init__(self, explanation: dict[str, Any]) -> None:
+    def __init__(self, explanation: dict[str, Any], steps: bool) -> None:
         self.explanation = explanation
+        # Print every lane step the path matched, not only the one that decides.
+        self.steps = steps
 
     def _names(self, targets: str | list[str]) -> str:
         if targets == "all":
@@ -96,20 +98,34 @@ class ExplainText:
             return ", ".join(targets)
         return f"{', '.join(targets[:NAMES_SHOWN])} and {len(targets) - NAMES_SHOWN} more"
 
+    def _step(self, step: dict[str, Any]) -> list[str]:
+        name = step["step"] if step["id"] is None else f"{step['step']} ({step['id']})"
+        then = {"decides": "decides", "goes_on": "goes on", "may_go_on": "may go on"}[step["then"]]
+        lines = [f"    {name}: kind {step['kind']}, matches {step['pattern']}, {then}"]
+        if step["lanes"]:
+            refs = f"{', '.join(step['refs'])} = " if step["refs"] and step["refs"] != step["lanes"] else ""
+            lines.append(f"      lanes: {refs}{', '.join(step['lanes'])}")
+        return lines + [f"      {note}" for note in step["unknown"]]
+
+    def _passed_on(self, steps: list[dict[str, Any]]) -> str:
+        """One line naming the steps that matched the path and handed it on, in place of their full text."""
+        names = ", ".join(step["step"] if step["id"] is None else f"{step['step']} {step['id']}" for step in steps)
+        rules = "rule that goes on" if len(steps) == 1 else "rules that go on"
+        return f"    after {len(steps)} {rules}: {names} (--steps prints them)"
+
     def _lanes(self, lanes: dict[str, Any]) -> list[str]:
         lines = ["  lanes:"]
         alias = lanes["alias"]
         if alias is not None:
             lines.append(f"    alias {alias['prefix']} -> {alias['to']}: read as {alias['path']}")
-        for step in lanes["steps"]:
-            name = step["step"] if step["id"] is None else f"{step['step']} ({step['id']})"
-            then = {"decides": "decides", "goes_on": "goes on", "may_go_on": "may go on"}[step["then"]]
-            lines.append(f"    {name}: kind {step['kind']}, matches {step['pattern']}, {then}")
-            if step["lanes"]:
-                refs = f"{', '.join(step['refs'])} = " if step["refs"] and step["refs"] != step["lanes"] else ""
-                lines.append(f"      lanes: {refs}{', '.join(step['lanes'])}")
-            for note in step["unknown"]:
-                lines.append(f"      {note}")
+        shown = lanes["steps"]
+        if not self.steps:
+            passed_on = [step for step in shown if step["then"] != "decides"]
+            if passed_on:
+                lines.append(self._passed_on(passed_on))
+            shown = [step for step in shown if step["then"] == "decides"]
+        for step in shown:
+            lines += self._step(step)
         if lanes["widens"] is not None:
             lines.append(f"    {lanes['widens']}")
         return lines
@@ -274,6 +290,9 @@ class Cli:
             help="where pick's evidence files sit, outside --root; without it every evidence file reads as missing",
         )
         explain.add_argument("--json", action="store_true", help="print JSON instead of text")
+        explain.add_argument(
+            "--steps", action="store_true", help="print every lane rule the path matched, not only the one that decides"
+        )
         explain.add_argument("paths", nargs="+", metavar="path", help="a repo path, as git spells it")
         check = commands.add_parser("check", help="check the policy file")
         check.add_argument("--root", type=Path, help="repository root; also checks every [[inputs]] unit exists")
@@ -372,7 +391,7 @@ class Cli:
         if args.json:
             sys.stdout.write(json.dumps(explanations, indent=2, sort_keys=True) + "\n")
             return 0
-        blocks = ["\n".join(ExplainText(explanation).lines()) for explanation in explanations]
+        blocks = ["\n".join(ExplainText(explanation, args.steps).lines()) for explanation in explanations]
         sys.stdout.write("\n\n".join(blocks) + "\n")
         return 0
 

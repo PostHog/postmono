@@ -86,6 +86,28 @@ def test_a_path_no_rule_decides_widens(tmp_path: Path, capsys: pytest.CaptureFix
     assert "    review: runs nothing\n" in out
 
 
+@pytest.mark.parametrize("steps", [False, True], ids=["deciding-step", "every-step"])
+def test_text_shows_the_deciding_step_unless_asked_for_every_step(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], steps: bool
+) -> None:
+    code, out = explain(tmp_path, capsys, ["shared/core.py"], ["--steps"] if steps else [])
+    assert code == 0
+    lanes = out[out.index("  lanes:\n") : out.index("  tests:\n")]
+    headlines = [line for line in lanes.splitlines() if line.startswith("    ") and not line.startswith("      ")]
+    if steps:
+        assert headlines == [
+            "    paths[1] (registry): kind claim, matches **, may go on",
+            "    paths[2] (queue-links): kind linked, matches **, goes on",
+            "    paths[3] (shared): kind claim, matches shared/**, decides",
+        ]
+    else:
+        assert headlines == [
+            "    after 2 rules that go on: paths[1] registry, paths[2] queue-links (--steps prints them)",
+            "    paths[3] (shared): kind claim, matches shared/**, decides",
+        ]
+    assert "      lanes: domain:back-all = core, back:*\n" in lanes
+
+
 def test_a_run_all_path_runs_every_target(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     tests = explained(tmp_path, capsys, "build.lock")["tests"]
     assert tests["matched_rules"] == ["run_all"]
