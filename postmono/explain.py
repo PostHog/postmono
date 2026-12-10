@@ -62,6 +62,9 @@ class LaneRefs:
         # Domains can share subdomains, so each one is spelled out once, as LaneEngine resolves it once per file. Its
         # notes and needs_facts were recorded the first time, so the lanes are all a later reference needs.
         self.spelled: dict[str, list[str]] = {}
+        # Every domain the guard on `open` left as a ref, in order. An expansion that left a domain other than its own
+        # as a ref is cut short, so it is not cached: spelled out later, after that domain closes, it differs.
+        self.cut: list[str] = []
 
     def _note(self, text: str) -> None:
         if text not in self.notes:
@@ -192,11 +195,14 @@ class LaneRefs:
         if name in self.spelled:
             return list(self.spelled[name])
         if name in self.open:
+            self.cut.append(name)
             return [name]
         self.open.add(name)
+        cuts_before = len(self.cut)
         lanes = self._domain_lanes(domain, name)
         self.open.discard(name)
-        self.spelled[name] = lanes
+        if all(cut == name for cut in self.cut[cuts_before:]):
+            self.spelled[name] = lanes
         return list(lanes)
 
     def _ref(self, ref: str) -> list[str]:

@@ -147,6 +147,20 @@ def test_a_shared_domain_is_spelled_out_once(
     assert len(expanded) == 25
 
 
+def test_a_domain_cut_short_by_the_crate_closure_is_spelled_out_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Spelling a out reaches the closure, whose binding lanes reach b and through it a again, which stays a ref. That
+    # partial b must not stand in for b once a is spelled out.
+    edits = [
+        (WEB_LOCK_TRIPWIRE, '{ paths = ["web.lock"], lanes = ["domain:a", "domain:b"] },'),
+        (LAST_DOMAIN, LAST_DOMAIN + '\na = { lanes = ["core", "domain:lock"] }\nb = { lanes = ["domain:a", "web"] }'),
+        ('binding_lanes = ["domain:queue"]', 'binding_lanes = ["domain:b"]'),
+    ]
+    step = deciding_step(explained(tmp_path, capsys, "web.lock", edits))
+    assert step["lanes"] == ["core", "domain:lock", "web"]
+
+
 def test_a_detached_unit_claims_only_its_own_backend_lane(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     # LaneEngine checks for a detached unit before it reads a unit the graph leaves out as one with unknown importers.
     step = deciding_step(explained(tmp_path, capsys, "apps/epsilon/server/a.py"))
