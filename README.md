@@ -52,6 +52,27 @@ A verdict is one of these:
 
 The plan's `--explain` output names the rule and the file behind each verdict; [A worked example](#a-worked-example) shows how to read it.
 The full list of obligation kinds is in [the reference](REFERENCE.md#2-obligations).
+
+To ask about one path instead of a whole plan, run `postmono explain <path>`.
+It prints which merge-queue lane rule decides the path, which policy rules match it, and what each stage does with a change to that path alone, by which row.
+For the model monorepo of [A worked example](#a-worked-example), with the example's evidence in `<dir>`:
+
+```text
+$ postmono explain --evidence-dir <dir> apps/gamma/internal.py
+apps/gamma/internal.py
+  lanes: the policy has no [lanes] table
+  tests:
+    admitted by [admit] paths; matches unit:gamma
+    changed: gamma
+    local: defer to review by local.defer[1]: gamma
+    review: run: gamma
+    gate: run: gamma
+    nightly: run by nightly.everything: every target
+    nightly.everything: the stage runs every unit and every variant
+```
+
+[Explaining a path](REFERENCE.md#explaining-a-path) in the reference has the full output and its JSON form.
+
 The repo that uses PostMono says in its own docs where the plan of a CI run is, and how to force a full run.
 In PostHog, the later stage is the merge queue, and [My PR ran unexpected tests](https://github.com/PostHog/posthog/blob/master/tools/postmono-posthog/README.md#my-pr-ran-unexpected-tests) in PostHog's adapter README says where the plan of your pull request is, how to force a full run, and who owns PostMono.
 

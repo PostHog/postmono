@@ -8,12 +8,15 @@ Start with the [README](README.md) to learn what PostMono does and why a change 
 | Term           | Meaning                                                                                                                                                                                                                                                |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | policy         | The repo's rules, in `postmono.toml`. It lists what counts as a code change, the units, the suites, the evidence sources and the stages.                                                                                                               |
-| unit           | A directory whose tests run as one job, for example one product or package. `[units] glob` finds them.                                                                                                                                                 |
+| unit           | A directory whose tests run as one job, for example one product or package. `[units] glob` finds them. In `[lanes]`, a unit is a name in the units fact, and a `unit` path rule reads it from the path's second segment.                               |
 | suite          | A shared test suite that belongs to no unit, for example the tests of the core application. It has one or more variants.                                                                                                                               |
 | variant        | One run of a suite, such as a separate CI leg with its own settings. A plan runs each variant in full, as a subset, or not at all.                                                                                                                     |
-| target         | A unit or a suite. Every target gets a verdict in the plan.                                                                                                                                                                                            |
+| target         | A unit or a suite. Every target gets a verdict in the plan. In `[lanes]`, `targets` lists the fixed lanes, and the `targets` of `lanes.json` are the lanes a change claims.                                                                            |
 | stage          | A point in a change's life where tests run, such as a draft, a review or a merge queue. The caller says which stage the current run is. Stages have no order of their own.                                                                             |
 | later stage    | The stage that a deferred obligation moves to. Every stage row names one in `later`.                                                                                                                                                                   |
+| stage row      | A `defer` or `after_full_pass` entry of a stage: its `groups` (`units` or a suite id), the obligation `kinds` it defers, its `later` stage, `why` and optional `id`. The first applying row that lists a kind, or whose `*` covers it, defers it.      |
+| `*`            | In a row's `kinds`: every kind that no other row of the stage lists for that group, whether that row applies or not. So a row that lists a kind keeps it from `*` even while the row's own conditions stop it. `*` cannot mix with named kinds.        |
+| `unless_*`     | The row conditions. A row applies only when all of its conditions hold, so any one `unless_*` key that fires stops the row, and an `after_full_pass` row also needs a full pass. See [Stage](#4-stage) for each key.                                   |
 | caller         | The CI job that calls PostMono and acts on its plan. When PostMono writes no plan, the caller runs everything.                                                                                                                                         |
 | facts          | `facts.json`: the current stage, whether a full run already passed, and the units an operator skips. The job that resolves the stage writes it.                                                                                                        |
 | evidence       | Files that other tools write about the change or the tree, such as the import graph or a test selector's answer. PostMono checks each file before it uses it.                                                                                          |
@@ -36,6 +39,20 @@ Start with the [README](README.md) to learn what PostMono does and why a change 
 | full pass      | A full run of every test already passed for this change. Stage rows under `after_full_pass` can then defer more.                                                                                                                                       |
 | verdict        | What the plan says for a target: `run`, `deferred` (waits for a later stage), `skipped` (an operator skip from the facts) or `unaffected` (nothing asks for it).                                                                                       |
 | `uncertain`    | The obligation kind for "PostMono cannot tell": evidence is missing or broken, or no rule claims an admitted file. A stage row can defer it to a later stage, but nothing narrows it.                                                                  |
+| widen          | Claim more when in doubt. In a plan, missing or bad evidence adds `uncertain` or `selector_full` and more targets run. In lanes, a widened change claims the universe, or is `unknown` when the universe cannot be named.                              |
+| lane           | A name a change claims in a merge queue. Two changes may run side by side only when their lane sets do not overlap. A lane is a `[lanes] targets` entry, a conditional target while its unit exists, or a family member.                               |
+| universe       | Every lane a rule can claim: the fixed targets, each conditional target whose unit exists, and one lane per family member. A widened change claims it. It is unknown while the fact of any family is unknown.                                          |
+| family         | A `[lanes.families]` entry: a lane prefix, such as `svc:`, and the fact that names its members. Each member is a lane, the prefix plus a name (`svc:api`). A family over the units fact has one lane per unit.                                         |
+| lane fact      | An evidence file that `postmono lanes` reads, named in `[lanes.evidence]`: an envelope with a `kind`, or a format 2 `watched` answer. A missing or bad fact reads as unknown; without the units fact, `lanes` writes nothing.                          |
+| alias          | A `[lanes.aliases]` prefix rewrite, such as `mirror/` to `ci/`. Only the first alias whose prefix matches applies. Tripwires match the rewritten path; path rules match the path as changed.                                                           |
+| tripwire       | A `[lanes] tripwires` rule. Tripwires are tried first, in order, and the first that matches decides: kind `claim` claims its lanes, and a lane it cannot name widens the change; kind `pass` sends the file on to the path rules.                      |
+| path rule      | A `[lanes] paths` rule, tried in order after the tripwires. Its `kind` says what a match does: `claim` (the default), `inert`, `add`, `linked`, `partition`, `crate` or `unit`. A file that no rule decides widens the change.                         |
+| pass           | A tripwire kind: a match sends the file on to the path rules, without claiming. A path rule may also have kind `pass`; it then claims its `lanes`, if any, as `claim` does.                                                                            |
+| inert          | A path rule kind. An inert file claims nothing, so beside other files it adds no lane, and a change of inert files alone claims only the `only_inert` lane.                                                                                            |
+| domain         | A named lane set in `[lanes.domains]`. Its `kind` says how the set is built: `lanes` (less `exclude`), `widen`, `universe`, `crate-closure`, `trees`, `languages` or `narrow`. See [Lanes](#lanes).                                                    |
+| domain ref     | In a lane list, `domain:<name>` stands for the lanes of that domain. Any other ref names lanes itself: a target (`core`), a family member (`svc:api`), a family wildcard (`svc:*`) or a path segment (`svc:{1}`).                                      |
+| partition      | `[lanes.partition]`: a tree under its `root` whose files claim the lanes a `lane_map` fact gives them, or their owner lane when the map leaves them out. A file the map cannot place, or an unknown map, claims every partition lane.                  |
+| crate          | An entry of the crate inventory fact: a name, a directory under `[lanes.crates] root` and a binding flag. A file in a crate claims the crate's family lane and the crates the closure answer says it reaches.                                          |
 | adapter        | The repo's own code that builds or checks the policy from its sources and writes the evidence. It is the `[model] builder` when the policy is built from the repo. See [Writing an adapter](#writing-an-adapter).                                      |
 | model monorepo | The invented repo in `tests/model_monorepo/` that the tests and the examples plan against. Its unit, suite and stage names differ from any real repo's on purpose.                                                                                     |
 | `chooser`      | The model monorepo's selector evidence source. Its units and its `core` suite take their subsets from it.                                                                                                                                              |
@@ -56,9 +73,12 @@ postmono check --root .
 
 # The merge-queue lanes a change claims. See Lanes.
 postmono lanes --root . --files changed.txt --evidence-dir <dir> --out lanes.json
+
+# Which rules decide a path, and what each stage does with a change to it alone. See Explaining a path.
+postmono explain --root . [--evidence-dir <dir>] [--json] <path> [<path> ...]
 ```
 
-`pick` and `check` read the policy from `<root>/postmono.toml` (`--root` defaults to `.`), or from the file that `--config` names.
+`pick`, `lanes`, `explain` and `check` read the policy from `<root>/postmono.toml` (`--root` defaults to `.`), or from the file that `--config` names.
 `--model <file>` takes the policy as JSON instead, a model built from the policy file: the same tables, read through the same checks.
 See [Policies built from the repo](#policies-built-from-the-repo).
 `--explain` prints the written plan: its ignored files, one line per diagnostic, then one line per target that is not `unaffected`, then its obligations with their witnesses, then the stage rows that deferred any of them.
@@ -67,11 +87,24 @@ Without `--evidence-dir`, every evidence source reads as missing, so the plan wi
 
 **Exit codes.**
 
-- `0`: `pick` wrote the plan, or `check` found the policy valid.
-- `2`: no plan was written. The policy, the facts or the diff could not be read, the facts name another head than `--head`, the facts carry no `head` under `--require-stamps`, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything.
+- `0`: `pick` wrote the plan, `explain` printed its answer, or `check` found the policy valid.
+- `2`: no plan was written. The policy, the facts or the diff could not be read, the facts name another head than `--head`, the facts carry no `head` under `--require-stamps`, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything. `explain` exits 2 for the same policy errors, and for a path that is no relative repo path or holds a control character.
 
 A diff line must have the status `A`, `M`, `D` or `T` and one path, relative and with no empty, `.` or `..` segment.
 So a rename line from a diff without `--no-renames` is refused, with exit 2.
+
+### Explaining a path
+
+`postmono explain` prints, for each path it is given, the rules that decide it, so a reader of a large policy file need not trace them by hand.
+It changes nothing and writes no file. It runs the same matching and the same planner as `lanes` and `pick`.
+
+- **Lanes**, when the policy has a `[lanes]` table: the alias that rewrote the path, if any, then each tripwire or path rule the path matches, in the order the engine tries them, until one decides for every set of facts. Each step names the rule by position (`paths[3]`) and `id`, the pattern that matched, its `kind`, and its lanes with every `domain:` ref spelled out. It reads no lane fact, so for a lane only a fact can name, it says which fact and what happens while that fact is unknown. When no rule decides, it says the file widens the change.
+- **Tests**: how `[admit]` treats the path, the rules it matches (the `matched_rules` of [Files](#files)), the evidence that could not be used, the diagnostics, and the obligations it gives each target. Then, per stage, what the planner does with a change to the path alone: which targets run, run the selector's subset, or defer to which later stage, by which rows, with each row's `why`. The path counts as changed, not deleted. Each stage plans with `full_pass` false; a second answer after a full pass is shown only when it differs.
+
+The test answer reads evidence from `--evidence-dir` as `pick` does, so without it every source reads as missing and the answer widens.
+The text output has one block per path, and lists up to eight target names per line, or `every target`.
+`--json` prints a list with one object per path: `path`; `lanes` (null without a `[lanes]` table) with `alias`, `steps` and `widens`, each step with `step`, `id`, `pattern`, `kind`, `refs`, `lanes`, `then` (`decides`, `goes_on` or `may_go_on`) and `unknown`; and `tests` with `starts`, `admitted_by`, `matched_rules`, `evidence`, `diagnostics`, `obligations`, `stages` and `rows`.
+A target list is `"all"` when it holds every target.
 
 ## The policy file
 
