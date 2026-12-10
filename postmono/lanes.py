@@ -13,6 +13,16 @@ CLOSURE = "\0closure"
 WIDENING_REF = "widen"
 
 
+def segment_lane(ref: str, file: str) -> str | None:
+    """The lane a ref such as `svc:{1}` names for the file, with each `{n}` replaced by the file's path segment n, or
+    None when the file has no such segment."""
+    segments = file.split("/")
+    indexes = [int(match.group(1)) for match in SEGMENT_TEMPLATE.finditer(ref)]
+    if any(index >= len(segments) for index in indexes):
+        return None
+    return SEGMENT_TEMPLATE.sub(lambda match: segments[int(match.group(1))], ref)
+
+
 class Outcome:
     """What one file did to the run. WIDEN ends it: the answer becomes the universe, or unknown without one."""
 
@@ -136,11 +146,8 @@ class LaneEngine:
         return None if cached is None else set(cached)
 
     def _segment_lane(self, ref: str, file: str) -> set[str] | None:
-        segments = file.split("/")
-        indexes = [int(match.group(1)) for match in SEGMENT_TEMPLATE.finditer(ref)]
-        if any(index >= len(segments) for index in indexes):
-            return None
-        return self._listed(SEGMENT_TEMPLATE.sub(lambda match: segments[int(match.group(1))], ref))
+        lane = segment_lane(ref, file)
+        return None if lane is None else self._listed(lane)
 
     # --- Domains ---
 
@@ -227,11 +234,7 @@ class LaneEngine:
     # --- Rules ---
 
     def _tripwire(self, file: str) -> LaneRule | None:
-        canonical = self.model.canonical(file)
-        for rule in self.model.tripwires:
-            if rule.paths.match(canonical):
-                return rule
-        return None
+        return self.model.tripwire(file)
 
     def tripwire_claim(self, file: str) -> tuple[str, ...] | None:
         """The refs of the tripwire that claims the file, or None when no tripwire does. A languages domain is replaced

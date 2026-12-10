@@ -185,11 +185,27 @@ class LaneModel:
     crates: Crates
     units: Units
 
-    def canonical(self, file: str) -> str:
+    def alias(self, file: str) -> tuple[str, str] | None:
+        """The first alias whose prefix the file starts with, as `(prefix, replacement)`, or None."""
         for prefix, replacement in self.aliases.items():
             if file.startswith(prefix):
-                return replacement + file[len(prefix) :]
-        return file
+                return prefix, replacement
+        return None
+
+    def canonical(self, file: str) -> str:
+        alias = self.alias(file)
+        if alias is None:
+            return file
+        prefix, replacement = alias
+        return replacement + file[len(prefix) :]
+
+    def tripwire(self, file: str) -> LaneRule | None:
+        """The first tripwire whose paths match the file after its alias, or None."""
+        canonical = self.canonical(file)
+        for rule in self.tripwires:
+            if rule.paths.match(canonical):
+                return rule
+        return None
 
     def conditional(self, name: str) -> ConditionalTarget | None:
         for target in self.conditional_targets:

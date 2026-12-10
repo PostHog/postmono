@@ -24,27 +24,36 @@ class GlobSet:
         # Matching every pattern is slow for thousands of literal paths. Without a `!` pattern the order of the
         # patterns cannot change the answer, so literal patterns become a set lookup and only wildcards are matched.
         self.ordered = len(self.include) < len(self.patterns)
-        self.literal_patterns = frozenset(
-            str(PurePosixPath(pattern)) for pattern in self.include if is_literal(pattern)
-        )
+        # Each literal pattern by its normalized spelling, so a match can name the pattern as the policy wrote it.
+        self.literal_patterns = {
+            str(PurePosixPath(pattern)): pattern for pattern in self.include if is_literal(pattern)
+        }
         self.wildcard_patterns = tuple(pattern for pattern in self.include if not is_literal(pattern))
 
-    def match(self, path: str) -> bool:
+    def matching_pattern(self, path: str) -> str | None:
+        """The pattern that decides that `path` matches, or None when it does not match. A literal path names
+        itself."""
         candidate = PurePosixPath(path)
         if str(candidate) in self.literal_paths:
-            return True
+            return str(candidate)
         if not self.ordered:
             if str(candidate) in self.literal_patterns:
-                return True
-            return any(candidate.full_match(pattern) for pattern in self.wildcard_patterns)
-        matched = False
+                return self.literal_patterns[str(candidate)]
+            for pattern in self.wildcard_patterns:
+                if candidate.full_match(pattern):
+                    return pattern
+            return None
+        matched = None
         for pattern in self.patterns:
             if pattern.startswith("!"):
                 if candidate.full_match(pattern[1:]):
-                    matched = False
+                    matched = None
             elif candidate.full_match(pattern):
-                matched = True
+                matched = pattern
         return matched
+
+    def match(self, path: str) -> bool:
+        return self.matching_pattern(path) is not None
 
     def __bool__(self) -> bool:
         return bool(self.include or self.literal_paths)

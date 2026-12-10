@@ -1,0 +1,194 @@
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from postmono.cli import EXIT_NO_PLAN, Cli
+from tests.test_pick import DEFAULT_EVIDENCE, MODEL_REPO
+
+
+def policy(directory: Path) -> Path:
+    """The model policy with its lanes table, in one file, as a repo that uses both commands keeps it."""
+    text = (MODEL_REPO / "postmono.toml").read_text() + "\n" + (MODEL_REPO / "lanes.toml").read_text()
+    path = directory / "postmono.toml"
+    path.write_text(text)
+    return path
+
+
+def explain(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], paths: list[str], extra: list[str] | None = None
+) -> tuple[int, str]:
+    evidence = tmp_path / "evidence"
+    evidence.mkdir(exist_ok=True)
+    for name, content in DEFAULT_EVIDENCE.items():
+        (evidence / name).write_text(json.dumps(content))
+    argv = ["explain", "--root", str(MODEL_REPO), "--config", str(policy(tmp_path)), "--evidence-dir", str(evidence)]
+    code = Cli().run([*argv, *(extra or []), *paths])
+    return code, capsys.readouterr().out
+
+
+def explained(tmp_path: Path, capsys: pytest.CaptureFixture[str], path: str) -> dict[str, Any]:
+    code, out = explain(tmp_path, capsys, [path], ["--json"])
+    assert code == 0
+    [explanation] = json.loads(out)
+    return explanation
+
+
+def deciding_step(explanation: dict[str, Any]) -> dict[str, Any]:
+    [step] = [step for step in explanation["lanes"]["steps"] if step["then"] == "decides"]
+    return step
+
+
+def test_a_tripwire_decides_after_the_alias(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    lanes = explained(tmp_path, capsys, "mirror/back.yml")["lanes"]
+    assert lanes["alias"] == {"prefix": "mirror/", "to": "ci/", "path": "ci/back.yml"}
+    # A claiming tripwire ends the walk, so no path rule is tried.
+    [step] = lanes["steps"]
+    assert step["step"] == "tripwires[2]"
+    assert step["pattern"] == "ci/back.yml"
+    assert step["lanes"] == ["core", "back:*", "extra", "tool:lint"]
+    assert lanes["widens"] is None
+
+
+def test_a_path_rule_decides_after_the_rules_that_go_on(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    lanes = explained(tmp_path, capsys, "shared/core.py")["lanes"]
+    assert [(step["step"], step["id"], step["then"]) for step in lanes["steps"]] == [
+        ("paths[1]", "registry", "may_go_on"),
+        ("paths[2]", "queue-links", "goes_on"),
+        ("paths[3]", "shared", "decides"),
+    ]
+    step = deciding_step({"lanes": lanes})
+    assert (step["kind"], step["pattern"], step["refs"]) == ("claim", "shared/**", ["domain:back-all"])
+    # The registry rule claims only the files its fact lists, which a reader has to know to see why it did not decide.
+    assert any("extra_files fact lists" in note for note in lanes["steps"][0]["unknown"])
+
+
+def test_a_domain_is_spelled_out_less_its_exclusions(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    step = deciding_step(explained(tmp_path, capsys, "ci/web.yml"))
+    assert step["refs"] == ["domain:web-only"]
+    # web-only is front less queue, and front is front-all, every service and queue.
+    assert step["lanes"] == ["web", "front:*", "svc:*"]
+    assert "svc:* is one lane per name in the services fact" in step["unknown"]
+
+
+def test_an_excluded_markdown_file_falls_to_the_unit_rule(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The prose rule's `!apps/**/guides/**` removes the file, so the walk passes it by.
+    step = deciding_step(explained(tmp_path, capsys, "apps/alpha/guides/a.md"))
+    assert (step["id"], step["kind"], step["lanes"]) == ("units", "unit", ["back:alpha", "front:alpha"])
+
+
+def test_a_path_no_rule_decides_widens(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, out = explain(tmp_path, capsys, ["stray.txt"])
+    assert code == 0
+    assert "    a file that no matching rule claims widens the change to every lane\n" in out
+    assert "    not admitted, so alone it starts nothing; matches no rule\n" in out
+    assert "    review: runs nothing\n" in out
+
+
+def test_a_run_all_path_runs_every_target(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    tests = explained(tmp_path, capsys, "build.lock")["tests"]
+    assert tests["matched_rules"] == ["run_all"]
+    assert tests["obligations"] == [{"kind": "run_all", "targets": "all"}]
+    review = [stage for stage in tests["stages"] if stage["stage"] == "review"]
+    assert review == [
+        {
+            "stage": "review",
+            "full_pass": False,
+            "outcomes": [{"outcome": "run", "later": [], "rows": [], "targets": "all"}],
+        }
+    ]
+
+
+def test_a_unit_path_says_which_row_defers_what(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, out = explain(tmp_path, capsys, ["apps/alpha/api.py"])
+    assert code == 0
+    tests = out[out.index("  tests:\n") :]
+    assert tests.splitlines() == [
+        "  tests:",
+        "    admitted by [admit] paths; matches unit:alpha",
+        "    changed: alpha",
+        "    dependent: beta",
+        "    selected: core",
+        "    unit_cascade: beta, core, delta, gamma",
+        "    local: run the selector's subset, the rest later by local.defer[0]: core",
+        "    local: defer to gate by local.defer[0]: delta, gamma",
+        "    local: defer to gate, review by local.defer[0], local.defer[1]: beta",
+        "    local: defer to review by local.defer[1]: alpha",
+        "    review: run: alpha",
+        "    review: run, the rest later by review.defer[3]: beta",
+        "    review: run the selector's subset, the rest later by review.defer[3]: core",
+        "    review: defer to gate by review.defer[3]: delta, gamma",
+        "    gate: run: every target",
+        "    nightly: run by nightly.everything: every target",
+        "    nightly.everything: the stage runs every unit and every variant",
+        "    review.defer[3]: the gate runs every cascade before a change lands, so a review runs the chooser's subset",
+    ]
+
+
+def test_a_model_file_names_what_a_full_pass_changes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # unless_models stops review.defer[3], so only after a full pass does a stage row defer the model cascade.
+    stages = explained(tmp_path, capsys, "apps/alpha/models.py")["tests"]["stages"]
+    review = [stage for stage in stages if stage["stage"] == "review"]
+    assert [stage["full_pass"] for stage in review] == [False, True]
+    assert review[0]["outcomes"] == [{"outcome": "run", "later": [], "rows": [], "targets": "all"}]
+    assert {
+        "outcome": "deferred",
+        "later": ["gate"],
+        "rows": ["review.after_full_pass[0]"],
+        "targets": ["delta", "gamma"],
+    } in review[1]["outcomes"]
+
+
+def test_without_evidence_the_answer_widens(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    argv = ["explain", "--root", str(MODEL_REPO), "--config", str(policy(tmp_path)), "apps/gamma/internal.py"]
+    assert Cli().run(argv) == 0
+    out = capsys.readouterr().out
+    assert "    evidence chooser, imports, links: no --evidence-dir given\n" in out
+    assert "    uncertain: every target\n" in out
+    assert "    review: run: every target\n" in out
+
+
+def test_json_shape(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, out = explain(tmp_path, capsys, ["apps/gamma/internal.py", "build.lock"], ["--json"])
+    assert code == 0
+    explanations = json.loads(out)
+    assert [explanation["path"] for explanation in explanations] == ["apps/gamma/internal.py", "build.lock"]
+    for explanation in explanations:
+        assert set(explanation) == {"path", "lanes", "tests"}
+        assert set(explanation["lanes"]) == {"alias", "steps", "widens"}
+        for step in explanation["lanes"]["steps"]:
+            assert set(step) == {"step", "id", "pattern", "kind", "refs", "lanes", "then", "unknown"}
+        tests = explanation["tests"]
+        keys = {"starts", "admitted_by", "matched_rules", "evidence", "diagnostics", "obligations", "stages", "rows"}
+        assert set(tests) == keys
+        for stage in tests["stages"]:
+            for outcome in stage["outcomes"]:
+                assert set(outcome) == {"outcome", "later", "rows", "targets"}
+    gamma = explanations[0]["tests"]
+    assert gamma["obligations"] == [{"kind": "changed", "targets": ["gamma"]}]
+    assert gamma["rows"]["nightly.everything"] == {"why": "the stage runs every unit and every variant"}
+
+
+def test_without_a_lanes_table_the_lanes_are_null(capsys: pytest.CaptureFixture[str]) -> None:
+    argv = ["explain", "--root", str(MODEL_REPO), "--json", "shared/core.py"]
+    assert Cli().run(argv) == 0
+    [explanation] = json.loads(capsys.readouterr().out)
+    assert explanation["lanes"] is None
+    assert explanation["tests"]["matched_rules"] == ["shared"]
+
+
+@pytest.mark.parametrize("path", ["../x", "/a", "./a", "a//b", "a\x7fb"])
+def test_a_path_it_would_misread_exits_like_a_bad_input(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], path: str
+) -> None:
+    code, out = explain(tmp_path, capsys, [path])
+    assert code == EXIT_NO_PLAN
+    assert out == ""
+
+
+def test_a_bad_policy_exits_like_check(tmp_path: Path) -> None:
+    bad = tmp_path / "postmono.toml"
+    bad.write_text("[admit]\npaths = 3\n")
+    assert Cli().run(["check", "--config", str(bad)]) == EXIT_NO_PLAN
+    assert Cli().run(["explain", "--root", str(MODEL_REPO), "--config", str(bad), "a"]) == EXIT_NO_PLAN
