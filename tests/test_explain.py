@@ -99,6 +99,26 @@ def test_a_family_wildcard_exclusion_removes_its_members(tmp_path: Path, capsys:
     assert step["lanes"] == ["core"]
 
 
+def test_a_narrow_domain_of_fixed_targets_decides_while_its_evidence_is_unknown(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Unknown narrowing evidence keeps the domain's lanes, so the claim resolves and never hands the file on.
+    narrowed = '{ kind = "narrow", lanes = ["core", "web"], narrowable = ["web"], evidence = "reached" }'
+    edits = [
+        (
+            SHARED_RULE,
+            SHARED_RULE
+            + '\n  { id = "locks", paths = ["locks/**"], lanes = ["domain:narrowed"], unavailable = "next" },',
+        ),
+        (LAST_DOMAIN, LAST_DOMAIN + f"\nnarrowed = {narrowed}"),
+    ]
+    lanes = explained(tmp_path, capsys, "locks/a.txt", edits)["lanes"]
+    step = deciding_step({"lanes": lanes})
+    assert (step["id"], step["lanes"]) == ("locks", ["core", "web"])
+    assert not any("cannot name" in note for note in step["unknown"])
+    assert lanes["widens"] is None
+
+
 def test_an_excluded_markdown_file_falls_to_the_unit_rule(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     # The prose rule's `!apps/**/guides/**` removes the file, so the walk passes it by.
     step = deciding_step(explained(tmp_path, capsys, "apps/alpha/guides/a.md"))

@@ -44,8 +44,9 @@ class LaneRefs:
     """Spells out lane refs for one path, the way LaneEngine resolves them, without reading a lane fact.
 
     A `domain:` ref of kind `lanes` becomes the lanes it names. A ref whose lanes only a fact can name stays as
-    written, and a note says what decides it. `needs_facts` says whether any ref depends on a fact, so it may not be
-    named.
+    written, and a note says what decides it. `needs_facts` says whether any ref depends on a fact to be named at
+    all, so it may not be named. Evidence that only narrows named lanes, as a `narrow` domain's does, leaves the refs
+    resolvable while it is unknown, so it shows in a note and not in `needs_facts`.
     """
 
     def __init__(self, model: LaneModel, path: str, style: NameStyle) -> None:
@@ -136,9 +137,9 @@ class LaneRefs:
     def _domain_lanes(self, domain: Domain, name: str) -> list[str]:
         if domain.kind == "lanes":
             return self._lanes_domain(domain, name)
-        self.needs_facts = True
         style = self.style
         if domain.kind == "narrow":
+            # Unknown narrowing evidence keeps the lanes, so only refs that need a fact can fail to be named.
             lanes = self.expand(domain.lanes)
             narrowable = style.names(self.expand(domain.narrowable))
             self._note(
@@ -146,6 +147,7 @@ class LaneRefs:
                 "not name; while that fact is unknown, or names a lane outside the universe, it drops none"
             )
             return lanes
+        self.needs_facts = True
         if domain.kind == "widen":
             self._note(f"{style.name(name)} widens the change to every lane")
         elif domain.kind == "universe":
