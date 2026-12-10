@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0
+
+**`postmono explain` says which rules decide a path.** It takes one or more repo paths and the policy as `pick` and
+`lanes` read it (`--root`, `--config` or `--model`), and prints one block per path. For the `[lanes]` table: the
+alias, then each tripwire or path rule the path matches by position, `id`, pattern and kind, with every `domain:` ref
+spelled out to its lanes and what an unknown fact does. For the tests: how `[admit]` treats the path, the rules it
+matches, the obligations, and per stage what the planner does with a change to that path alone, by which row and with
+its `why`. It runs the planner's own matching, and reads evidence from `--evidence-dir` as `pick` does, so without it
+the answer widens. `--json` prints the same for agents. A bad policy or path exits 2. No plan changes. See
+[Explaining a path](REFERENCE.md#explaining-a-path).
+
+**The glossary covers the lanes.** It now defines lane, universe, family, lane fact, alias, tripwire, path rule, pass,
+inert, domain, domain ref, partition and crate, and the stage row terms `*` and `unless_*`.
+
 ## 0.2.0
 
 **The `watched` answer can state its `covers`.** A format 2 answer may list the globs its scan read, such as
