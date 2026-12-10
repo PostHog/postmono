@@ -124,19 +124,38 @@ class LaneRefs:
             "domains cannot be named"
         )
 
-    def _removes(self, excluded: str, lane: str) -> bool:
-        """Whether an excluded lane takes this one out. LaneEngine spells a family wildcard out to every member before
-        it subtracts, so `svc:*` takes out `svc:api`."""
+    def _covers(self, excluded: str, lane: str) -> bool:
+        """Whether an excluded lane can take this one out. LaneEngine spells a family wildcard out to every member
+        before it subtracts, so `svc:*` takes out `svc:api`."""
         family = self.model.wildcard_family(excluded)
         return excluded == lane or (family is not None and lane.startswith(family))
+
+    def _kept(self, lane: str, excluded: list[str], name: str) -> bool:
+        """Whether the domain keeps a lane after its exclusions. A target that only shares a family's prefix is no
+        member of it, so a wildcard takes it out only while the family's fact happens to name it, which explain
+        cannot read: it keeps the target and says so."""
+        covering = [out for out in excluded if self._covers(out, lane)]
+        if not covering:
+            return True
+        if lane in covering:
+            return False
+        if lane not in self.model.targets and self.model.conditional(lane) is None:
+            return False
+        family = self.model.wildcard_family(covering[0]) or ""
+        style = self.style
+        self._note(
+            f"{style.name(name)} leaves out {style.name(lane)} only while the {style.name(self.model.families[family])} "
+            f"fact names {style.name(lane[len(family) :])}"
+        )
+        return True
 
     def _lanes_domain(self, domain: Domain, name: str) -> list[str]:
         lanes = self.expand(domain.lanes)
         excluded = self.expand(domain.exclude)
-        unmatched = [out for out in excluded if not any(self._removes(out, lane) for lane in lanes)]
+        unmatched = [out for out in excluded if not any(self._covers(out, lane) for lane in lanes)]
         if unmatched:
             self._note(f"{self.style.name(name)} leaves out {self.style.names(unmatched)}")
-        return [lane for lane in lanes if not any(self._removes(out, lane) for out in excluded)]
+        return [lane for lane in lanes if self._kept(lane, excluded, name)]
 
     def _domain_lanes(self, domain: Domain, name: str) -> list[str]:
         if domain.kind == "lanes":

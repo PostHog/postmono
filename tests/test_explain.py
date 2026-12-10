@@ -91,13 +91,17 @@ def test_a_domain_is_spelled_out_less_its_exclusions(tmp_path: Path, capsys: pyt
 
 
 def test_a_family_wildcard_exclusion_removes_its_members(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    some = '{ lanes = ["svc:api", "svc:reserved", "core"], exclude = ["svc:*"] }'
     edits = [
+        ('targets = ["core",', 'targets = ["svc:reserved", "core",'),
         (WEB_LOCK_TRIPWIRE, '{ paths = ["web.lock"], lanes = ["domain:some"] },'),
-        (LAST_DOMAIN, LAST_DOMAIN + '\nsome = { lanes = ["svc:api", "core"], exclude = ["svc:*"] }'),
+        (LAST_DOMAIN, LAST_DOMAIN + f"\nsome = {some}"),
     ]
     step = deciding_step(explained(tmp_path, capsys, "web.lock", edits))
-    # LaneEngine spells svc:* out to every service before it subtracts, so svc:api goes too.
-    assert step["lanes"] == ["core"]
+    # LaneEngine spells svc:* out to every service before it subtracts, so svc:api goes too. The target svc:reserved
+    # only shares the prefix, so it goes only while the services fact happens to name reserved.
+    assert step["lanes"] == ["svc:reserved", "core"]
+    assert "domain:some leaves out svc:reserved only while the services fact names reserved" in step["unknown"]
 
 
 def test_a_narrow_domain_of_fixed_targets_decides_while_its_evidence_is_unknown(
