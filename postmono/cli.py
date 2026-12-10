@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from postmono.config import Config, ConfigChecker, ConfigError, ConfigReader
-from postmono.explain import NAMES_SHOWN, LaneExplainer, NameStyle, PathExplainer, StageExplainer
+from postmono.explain import LaneExplainer, NameStyle, PathExplainer, StageExplainer
 from postmono.inputs import (
     ChangeReader,
     EvidenceReader,
@@ -92,12 +92,7 @@ class ExplainMarkdown:
         self.style = NameStyle(markdown=True)
 
     def _targets(self, targets: str | list[str]) -> str:
-        if targets == "all":
-            return "every target"
-        shown = self.style.names(targets[:NAMES_SHOWN])
-        if len(targets) <= NAMES_SHOWN:
-            return shown
-        return f"{shown} and {len(targets) - NAMES_SHOWN} more"
+        return "every target" if targets == "all" else self.style.names(targets)
 
     def _step(self, step: dict[str, Any]) -> list[str]:
         name, names = self.style.name, self.style.names
@@ -113,8 +108,8 @@ class ExplainMarkdown:
     def _passed_on(self, steps: list[dict[str, Any]]) -> str:
         """One line naming the steps that matched the path and handed it on, in place of their full text."""
         name = self.style.name
-        titles = ", ".join(
-            name(step["step"]) if step["id"] is None else f"{name(step['step'])} {name(step['id'])}" for step in steps
+        titles = self.style.bounded(
+            [name(step["step"]) if step["id"] is None else f"{name(step['step'])} {name(step['id'])}" for step in steps]
         )
         rules = "rule that goes on" if len(steps) == 1 else "rules that go on"
         return f"- after {len(steps)} {rules}: {titles} ({name('--steps')} prints them)"
@@ -162,7 +157,7 @@ class ExplainMarkdown:
 
     def _diagnostic(self, record: dict[str, Any]) -> str:
         name = self.style.name
-        targets = "every target" if record["targets"] == "all" else self.style.names(record["targets"])
+        targets = self._targets(record["targets"])
         if "from_kind" in record:
             change = f"turns {name(record['from_kind'])} into {name(record['to_kind'])}"
         else:

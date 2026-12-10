@@ -219,3 +219,23 @@ def test_a_bad_policy_exits_like_check(tmp_path: Path) -> None:
     bad.write_text("[admit]\npaths = 3\n")
     assert Cli().run(["check", "--config", str(bad)]) == EXIT_NO_PLAN
     assert Cli().run(["explain", "--root", str(MODEL_REPO), "--config", str(bad), "a"]) == EXIT_NO_PLAN
+
+
+def test_markdown_bounds_every_list_of_names_and_json_keeps_them_all(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Twelve units and no evidence: a shared change without a graph widens every unit, and the suite stays out of it.
+    root = tmp_path / "repo"
+    units = [f"u{index:02}" for index in range(12)]
+    for unit in units:
+        (root / "apps" / unit).mkdir(parents=True)
+    argv = ["explain", "--root", str(root), "--config", str(MODEL_REPO / "postmono.toml"), "shared/core.py"]
+    assert Cli().run(argv) == 0
+    out = capsys.readouterr().out
+    shown = ", ".join(f"`{unit}`" for unit in units[:8])
+    assert f"- widened by `shared_without_graph` (`imports`): adds `uncertain` for {shown} and 4 more\n" in out
+    assert f"- `local`: defer to `review` by `local.defer[1]`: {shown} and 4 more\n" in out
+    assert Cli().run([*argv[:-1], "--json", "shared/core.py"]) == 0
+    [explanation] = json.loads(capsys.readouterr().out)
+    [record] = [record for record in explanation["tests"]["diagnostics"] if record["code"] == "shared_without_graph"]
+    assert record["targets"] == units

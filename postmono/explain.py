@@ -18,8 +18,9 @@ NAMES_SHOWN = 8
 
 
 class NameStyle:
-    """How a note spells the names in it: as the policy writes them for JSON, or in backticks for Markdown, where a
-    bare `*` or `<crate>` would render as emphasis or HTML."""
+    """How a note spells the names in it: as the policy writes them and in full for JSON, or for Markdown in
+    backticks, where a bare `*` or `<crate>` would render as emphasis or HTML, and bounded, so a list of a hundred
+    units stays one readable line."""
 
     def __init__(self, markdown: bool) -> None:
         self.markdown = markdown
@@ -27,8 +28,14 @@ class NameStyle:
     def name(self, name: str) -> str:
         return f"`{name}`" if self.markdown else name
 
+    def bounded(self, items: list[str]) -> str:
+        """Joins items already spelled. Markdown shows the first NAMES_SHOWN and counts the rest; JSON shows all."""
+        if not self.markdown or len(items) <= NAMES_SHOWN:
+            return ", ".join(items)
+        return f"{', '.join(items[:NAMES_SHOWN])} and {len(items) - NAMES_SHOWN} more"
+
     def names(self, names: list[str] | tuple[str, ...]) -> str:
-        return ", ".join(self.name(name) for name in names)
+        return self.bounded([self.name(name) for name in names])
 
 
 class LaneRefs:
