@@ -1,0 +1,476 @@
+from dataclasses import replace
+from typing import Any
+
+from postmono.config import KINDS, Config
+from postmono.inputs import ChangeSet, EvidenceReader, FactsReader, Inventory
+from postmono.lanes import segment_lane
+from postmono.lanes_model import DOMAIN_PREFIX, SEGMENT_TEMPLATE, UNIT_TEMPLATE, Domain, LaneModel, LaneRule
+from postmono.planner import Obligations, Planner
+
+# How the walk over the lane rules goes on after a step that matched.
+DECIDES = "decides"
+GOES_ON = "goes_on"
+MAY_GO_ON = "may_go_on"
+# The order in which a stage's outcomes are listed.
+OUTCOMES = ("run", "run_subset", "deferred", "skipped")
+# How many target names a line of `explain` Markdown lists before it counts the rest.
+NAMES_SHOWN = 8
+
+
+class NameStyle:
+    """How a note spells the names in it: as the policy writes them and in full for JSON, or for Markdown in
+    backticks, where a bare `*` or `<crate>` would render as emphasis or HTML, and bounded, so a list of a hundred
+    units stays one readable line."""
+
+    def __init__(self, markdown: bool) -> None:
+        self.markdown = markdown
+
+    def name(self, name: str) -> str:
+        return f"`{name}`" if self.markdown else name
+
+    def bounded(self, items: list[str]) -> str:
+        """Joins items already spelled. Markdown shows the first NAMES_SHOWN and counts the rest; JSON shows all."""
+        if not self.markdown or len(items) <= NAMES_SHOWN:
+            return ", ".join(items)
+        return f"{', '.join(items[:NAMES_SHOWN])} and {len(items) - NAMES_SHOWN} more"
+
+    def names(self, names: list[str] | tuple[str, ...]) -> str:
+        return self.bounded([self.name(name) for name in names])
+
+
+class LaneRefs:
+    """Spells out lane refs for one path, the way LaneEngine resolves them, without reading a lane fact.
+
+    A `domain:` ref of kind `lanes` becomes the lanes it names. A ref whose lanes only a fact can name stays as
+    written, and a note says what decides it. `needs_facts` says whether any ref depends on a fact, so it may not be
+    named.
+    """
+
+    def __init__(self, model: LaneModel, path: str, style: NameStyle) -> None:
+        self.model = model
+        self.path = path
+        self.style = style
+        self.notes: list[str] = []
+        self.needs_facts = False
+        # The domains being spelled out, so a domain whose note names itself, such as a crate closure among the
+        # binding lanes, stays a ref.
+        self.open: set[str] = set()
+
+    def _note(self, text: str) -> None:
+        if text not in self.notes:
+            self.notes.append(text)
+
+    def _member_note(self, lane: str) -> None:
+        name = self.style.name
+        conditional = self.model.conditional(lane)
+        if conditional is not None:
+            self._note(
+                f"{name(lane)} is a lane only while the {name(self.model.units_evidence)} fact names the unit "
+                f"{name(conditional.requires_unit)}"
+            )
+            return
+        if lane in self.model.targets:
+            return
+        family = self.model.family_of(lane)
+        if family is None:
+            return
+        fact = self.model.families[family]
+        if lane == family + "*":
+            self._note(f"{name(lane)} is one lane per name in the {name(fact)} fact")
+            # The units fact is required, so only another family's fact can leave a wildcard unnamed.
+            self.needs_facts = self.needs_facts or fact != self.model.units_evidence
+            return
+        self.needs_facts = True
+        self._note(f"{name(lane)} is a lane only while the {name(fact)} fact names {name(lane[len(family) :])}")
+
+    def _closure_note(self, domain: str) -> str:
+        name, names = self.style.name, self.style.names
+        crates = self.model.crates
+        binding = names(self.expand(crates.binding_lanes))
+        return (
+            f"{name(domain)} is the crate closure: every crate the {name(crates.affected)} fact names, or every "
+            f"{name(crates.family + '*')} lane while that fact is unknown, empty, names a crate the "
+            f"{name(crates.evidence)} fact lacks, or leaves out a claimed crate, plus {binding} when a binding crate is "
+            f"among them; while the {name(crates.evidence)} fact is unknown it cannot be named"
+        )
+
+    def _trees_note(self, domain: str) -> str:
+        name, names = self.style.name, self.style.names
+        root = self.model.trees_root + "/"
+        trees = "; ".join(f"{name(tree.name)}: {names(self.expand(tree.lanes))}" for tree in self.model.trees.values())
+        return (
+            f"{name(domain)}: a file in one tree under {name(root)} claims that tree's lanes, and a file directly in "
+            f"{name(root)} or outside it claims every tree's ({trees}); a tree the policy does not name, or an unknown "
+            f"{name(self.model.crates.evidence)} fact, cannot be named"
+        )
+
+    def _languages_note(self, domain: Domain, name_of_domain: str) -> str:
+        name, names = self.style.name, self.style.names
+        mapping = "; ".join(
+            f"{name(language)}: {names(self.expand((ref,)))}" for language, ref in sorted(domain.mapping.items())
+        )
+        return (
+            f"{name(name_of_domain)} is the one domain the {name(domain.evidence or '')} fact maps every language of "
+            f"the file to ({mapping}); an unknown fact, a file without languages there, an unmapped language or two "
+            "domains cannot be named"
+        )
+
+    def _lanes_domain(self, domain: Domain, name: str) -> list[str]:
+        lanes = self.expand(domain.lanes)
+        excluded = self.expand(domain.exclude)
+        unmatched = [lane for lane in excluded if lane not in lanes]
+        if unmatched:
+            self._note(f"{self.style.name(name)} leaves out {self.style.names(unmatched)}")
+        return [lane for lane in lanes if lane not in excluded]
+
+    def _domain_lanes(self, domain: Domain, name: str) -> list[str]:
+        if domain.kind == "lanes":
+            return self._lanes_domain(domain, name)
+        self.needs_facts = True
+        style = self.style
+        if domain.kind == "narrow":
+            lanes = self.expand(domain.lanes)
+            narrowable = style.names(self.expand(domain.narrowable))
+            self._note(
+                f"{style.name(name)} drops each of {narrowable} that the {style.name(domain.evidence or '')} fact does "
+                "not name; while that fact is unknown, or names a lane outside the universe, it drops none"
+            )
+            return lanes
+        if domain.kind == "widen":
+            self._note(f"{style.name(name)} widens the change to every lane")
+        elif domain.kind == "universe":
+            less = f", less {style.names(self.expand(domain.exclude))}" if domain.exclude else ""
+            self._note(
+                f"{style.name(name)} is every lane of the universe{less}; while a family's fact is unknown it cannot "
+                "be named"
+            )
+        elif domain.kind == "crate-closure":
+            self._note(self._closure_note(name))
+        elif domain.kind == "trees":
+            self._note(self._trees_note(name))
+        elif domain.kind == "languages":
+            self._note(self._languages_note(domain, name))
+        return [name]
+
+    def _domain(self, domain: Domain) -> list[str]:
+        name = DOMAIN_PREFIX + domain.name
+        if name in self.open:
+            return [name]
+        self.open.add(name)
+        lanes = self._domain_lanes(domain, name)
+        self.open.discard(name)
+        return lanes
+
+    def _ref(self, ref: str) -> list[str]:
+        if ref.startswith(DOMAIN_PREFIX):
+            return self._domain(self.model.domains[ref[len(DOMAIN_PREFIX) :]])
+        if not SEGMENT_TEMPLATE.search(ref):
+            self._member_note(ref)
+            return [ref]
+        self.needs_facts = True
+        lane = segment_lane(ref, self.path)
+        if lane is None:
+            self._note(f"{self.style.name(ref)} names a path segment this path lacks, so it names no lane")
+            return [ref]
+        self._member_note(lane)
+        return [lane]
+
+    def expand(self, refs: tuple[str, ...]) -> list[str]:
+        lanes: list[str] = []
+        for ref in refs:
+            for lane in self._ref(ref):
+                if lane not in lanes:
+                    lanes.append(lane)
+        return lanes
+
+
+class LaneExplainer:
+    """Says which `[lanes]` rule decides a path, from the policy alone.
+
+    It matches the path with the model's own rules: the alias, then the first tripwire, then the path rules in order,
+    as LaneEngine walks them. It reads no lane fact, so where a rule depends on one it says what the fact decides and
+    what happens while it is unknown. The walk stops at the first rule that decides for every set of facts.
+    """
+
+    def __init__(self, model: LaneModel, style: NameStyle) -> None:
+        self.model = model
+        self.style = style
+
+    def _step(self, where: str, rule: LaneRule, pattern: str | None) -> dict[str, Any]:
+        return {
+            "step": where,
+            "id": None if rule.id == where else rule.id,
+            "pattern": pattern,
+            "kind": rule.kind,
+            "refs": list(rule.lanes),
+            "lanes": [],
+            "then": DECIDES,
+            "unknown": [],
+        }
+
+    def _then(self, rule: LaneRule, needs_facts: bool) -> str:
+        if rule.kind in ("add", "linked"):
+            return GOES_ON
+        if rule.if_target is not None or (rule.evidence is not None and rule.kind == "claim"):
+            return MAY_GO_ON
+        if rule.kind == "crate":
+            return MAY_GO_ON
+        if rule.kind in ("inert", "partition", "unit"):
+            return DECIDES
+        return MAY_GO_ON if needs_facts and rule.unavailable == "next" else DECIDES
+
+    def _conditions(self, rule: LaneRule, refs: LaneRefs) -> list[str]:
+        name = self.style.name
+        notes: list[str] = []
+        if rule.if_target is not None:
+            notes.append(f"applies only while {name(rule.if_target)} is a lane")
+            # Spelling the target out notes what makes it a lane.
+            refs.expand((rule.if_target,))
+        if rule.evidence is None or rule.kind not in ("claim", "add"):
+            return notes
+        if rule.fallback_paths is not None:
+            unknown = f"to the files its {name('fallback_paths')} match"
+        else:
+            unknown = "it claims its lanes and the file goes on to the next rule"
+        notes.append(
+            f"applies only to the files the {name(rule.evidence)} fact lists; while that fact is unknown, {unknown}"
+        )
+        return notes
+
+    def _linked_note(self, rule: LaneRule) -> str:
+        name = self.style.name
+        lane_map = self.model.partition.evidence
+        return (
+            f"a file under a directory the {name(rule.evidence or '')} fact lists claims the lanes the {name(lane_map)} "
+            "fact gives each package linked there, or every partition lane for a package it leaves out or while it is "
+            f"unknown; while {name(rule.evidence or '')} is unknown, a file its {name('fallback_paths')} match claims "
+            "every partition lane"
+        )
+
+    def _partition_note(self) -> str:
+        name = self.style.name
+        partition = self.model.partition
+        root = partition.root + "/"
+        return (
+            f"a file under {name(root)} claims the lanes the {name(partition.evidence)} fact maps it to, or its owner "
+            f"lane when the map leaves it out; a file outside {name(root)}, an unmapped or deleted file, a file no "
+            f"owner lane covers, or an unknown {name(partition.evidence)} fact claims every partition lane"
+        )
+
+    def _crate_note(self, refs: LaneRefs) -> str:
+        name = self.style.name
+        crates = self.model.crates
+        binding = self.style.names(refs.expand(crates.binding_lanes))
+        return (
+            f"a file in a crate directory under {name(crates.root + '/')} claims {name(crates.family + '<crate>')} of "
+            f"the deepest one, and the crate closure: every crate the {name(crates.affected)} fact names, or every "
+            f"crate while that fact is unknown, empty, names a crate the {name(crates.evidence)} fact lacks, or leaves "
+            f"out a claimed crate, plus {binding} when a binding crate is among them; a file in no crate goes on to "
+            f"the next rule; an unknown {name(crates.evidence)} fact widens the change"
+        )
+
+    def _unit_lanes(self, path: str) -> list[str]:
+        segments = path.split("/")
+        units = self.model.units
+        if len(segments) < 2:
+            return [units.backend_lane, units.frontend_lane]
+        return [lane.replace(UNIT_TEMPLATE, segments[1]) for lane in (units.backend_lane, units.frontend_lane)]
+
+    def _unit_notes(self, path: str, refs: LaneRefs) -> list[str]:
+        name, names = self.style.name, self.style.names
+        units = self.model.units
+        segments = path.split("/")
+        unit = segments[1] if len(segments) > 1 else "?"
+        all_backend = names(refs.expand((units.all_backend,)))
+        backend_lane, frontend_lane = self._unit_lanes(path)
+        contract = names(units.contract) or "contract"
+        notes = [
+            f"path segment 1 names the unit, {name(unit)}; a unit the {name(self.model.units_evidence)} fact does not "
+            "name widens the change",
+            f"a backend file claims {name(backend_lane)} and the backend lane of every unit that imports the unit, "
+            f"directly or through others, by the {name(units.graph)} fact; a file of an isolated unit outside its "
+            f"watched files and {contract} adds no importer; a deleted file, a unit the graph leaves out, or an "
+            f"unknown graph claims {all_backend} instead",
+            f"a frontend file claims {name(frontend_lane)}; a file that is neither claims both, less the frontend "
+            f"lane for markdown and the backend lane for a file of the unit's {name(units.workspace_evidence)} "
+            "packages",
+        ]
+        extra = units.extra_backend.get(unit)
+        if extra:
+            notes.append(f"a backend claim of {name(unit)} also claims {names(refs.expand(extra))}")
+        return notes
+
+    def _tripwire_step(self, rule: LaneRule, path: str) -> dict[str, Any]:
+        index = next(index for index, tripwire in enumerate(self.model.tripwires) if tripwire is rule)
+        step = self._step(f"tripwires[{index}]", rule, rule.paths.matching_pattern(self.model.canonical(path)))
+        if rule.kind == "pass":
+            step["then"] = GOES_ON
+            step["unknown"] = ["passes the file on to the path rules"]
+            return step
+        refs = LaneRefs(self.model, path, self.style)
+        step["lanes"] = refs.expand(rule.lanes)
+        if refs.needs_facts:
+            step["unknown"].append("a lane it cannot name widens the change to every lane")
+        step["unknown"] += refs.notes
+        return step
+
+    def _path_step(self, index: int, rule: LaneRule, pattern: str, path: str) -> dict[str, Any]:
+        step = self._step(f"paths[{index}]", rule, pattern)
+        refs = LaneRefs(self.model, path, self.style)
+        notes = self._conditions(rule, refs)
+        if rule.kind == "inert":
+            step["lanes"] = [self.model.only_inert]
+            notes.append(
+                "an inert file claims nothing itself; a change of inert files alone claims "
+                f"{self.style.name(self.model.only_inert)}"
+            )
+        elif rule.kind == "linked":
+            step["lanes"] = list(self.model.partition.lanes)
+            notes.append(self._linked_note(rule))
+        elif rule.kind == "partition":
+            step["lanes"] = list(self.model.partition.lanes)
+            notes.append(self._partition_note())
+        elif rule.kind == "crate":
+            step["lanes"] = [self.model.crates.family + "*"]
+            notes.append(self._crate_note(refs))
+        elif rule.kind == "unit":
+            step["lanes"] = self._unit_lanes(path)
+            notes += self._unit_notes(path, refs)
+        else:
+            step["lanes"] = refs.expand(rule.lanes)
+            if refs.needs_facts:
+                outcome = "hands the file to the next rule" if rule.unavailable == "next" else "widens the change"
+                notes.append(f"a lane it cannot name {outcome}")
+        step["then"] = self._then(rule, refs.needs_facts)
+        step["unknown"] = notes + refs.notes
+        return step
+
+    def explain(self, path: str) -> dict[str, Any]:
+        steps: list[dict[str, Any]] = []
+        tripwire = self.model.tripwire(path)
+        if tripwire is not None:
+            steps.append(self._tripwire_step(tripwire, path))
+        if tripwire is None or tripwire.kind != "claim":
+            for index, rule in enumerate(self.model.rules):
+                pattern = rule.paths.matching_pattern(path)
+                if pattern is None:
+                    continue
+                step = self._path_step(index, rule, pattern, path)
+                steps.append(step)
+                if step["then"] == DECIDES:
+                    break
+        decided = any(step["then"] == DECIDES for step in steps)
+        alias = self.model.alias(path)
+        result: dict[str, Any] = {
+            "alias": None
+            if alias is None
+            else {"prefix": alias[0], "to": alias[1], "path": self.model.canonical(path)},
+            "steps": steps,
+            "widens": None,
+        }
+        if not steps:
+            result["widens"] = "no rule matches the path, so it widens the change to every lane"
+        elif not decided:
+            result["widens"] = "a file that no matching rule claims widens the change to every lane"
+        return result
+
+
+class StageExplainer:
+    """Says what each stage does with a change to one path alone, by running the planner on that one-file change.
+
+    The path counts as changed, not deleted. Each stage plans with `full_pass` false, and again with it true; the
+    second answer is kept only when it differs. Evidence comes from the evidence directory, as `pick` reads it, so
+    without one every source reads as missing and the answer widens.
+    """
+
+    def __init__(self, config: Config, inventory: Inventory, reader: EvidenceReader) -> None:
+        self.config = config
+        self.inventory = inventory
+        self.reader = reader
+
+    def _named(self, plan: dict[str, Any], targets: list[str]) -> str | list[str]:
+        return Obligations(list(plan["targets"])).named(set(targets))
+
+    def _obligations(self, plans: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The targets each kind of obligation reaches. A started plan's obligations do not depend on the stage."""
+        if not plans:
+            return []
+        by_kind: dict[str, set[str]] = {}
+        for plan in plans:
+            for target, entry in plan["targets"].items():
+                for obligation in entry.get("obligations", []):
+                    by_kind.setdefault(obligation["kind"], set()).add(target)
+        return [
+            {"kind": kind, "targets": self._named(plans[0], sorted(by_kind[kind]))} for kind in KINDS if kind in by_kind
+        ]
+
+    def _outcome(self, entry: dict[str, Any]) -> str:
+        if entry["verdict"] == "run" and entry.get("full", True) is False:
+            return "run_subset"
+        return entry["verdict"]
+
+    def _outcomes(self, plan: dict[str, Any]) -> list[dict[str, Any]]:
+        grouped: dict[tuple[str, tuple[str, ...], tuple[str, ...]], list[str]] = {}
+        for target, entry in plan["targets"].items():
+            if entry["verdict"] == "unaffected":
+                continue
+            rows = tuple(entry.get("decisions", []))
+            laters = sorted({plan["decisions"][row]["later"] for row in rows if "later" in plan["decisions"][row]})
+            grouped.setdefault((self._outcome(entry), tuple(laters), rows), []).append(target)
+        ordered = sorted(grouped.items(), key=lambda item: (OUTCOMES.index(item[0][0]), item[0][1:]))
+        return [
+            {"outcome": outcome, "later": list(laters), "rows": list(rows), "targets": self._named(plan, targets)}
+            for (outcome, laters, rows), targets in ordered
+        ]
+
+    def _rows(self, plans: list[dict[str, Any]]) -> dict[str, Any]:
+        rows: dict[str, Any] = {}
+        for plan in plans:
+            rows.update(plan["decisions"])
+        return dict(sorted(rows.items()))
+
+    def explain(self, path: str) -> dict[str, Any]:
+        changes = ChangeSet(files=(path,), deleted=frozenset())
+        evidence = self.reader.read(self.config, changes)
+        plans: list[dict[str, Any]] = []
+        # The plans of stages that do not run everything and that the path started: their obligations are the path's.
+        started: list[dict[str, Any]] = []
+        stages: list[dict[str, Any]] = []
+        for stage in self.config.stages:
+            facts = FactsReader().for_stage(stage.name)
+            plan = Planner(self.config, self.inventory, changes, evidence, facts).plan()
+            after = Planner(self.config, self.inventory, changes, evidence, replace(facts, full_pass=True)).plan()
+            plans += [plan, after]
+            if not stage.everything and plan["admission"]["started"]:
+                started += [plan, after]
+            outcomes = self._outcomes(plan)
+            stages.append({"stage": stage.name, "full_pass": False, "outcomes": outcomes})
+            after_outcomes = self._outcomes(after)
+            if after_outcomes != outcomes:
+                stages.append({"stage": stage.name, "full_pass": True, "outcomes": after_outcomes})
+        record = plans[0]["files"][0]
+        return {
+            "starts": self.config.starts(path),
+            "admitted_by": record["admitted_by"],
+            "matched_rules": record["matched_rules"],
+            "evidence": plans[0]["evidence"],
+            "diagnostics": started[0]["diagnostics"] if started else [],
+            "obligations": self._obligations(started),
+            "stages": stages,
+            "rows": self._rows(plans),
+        }
+
+
+class PathExplainer:
+    """Explains one path: the lane rule that decides it, and what each stage's test plan does with it alone."""
+
+    def __init__(self, lanes: LaneExplainer | None, stages: StageExplainer) -> None:
+        self.lanes = lanes
+        self.stages = stages
+
+    def explain(self, path: str) -> dict[str, Any]:
+        return {
+            "path": path,
+            "lanes": None if self.lanes is None else self.lanes.explain(path),
+            "tests": self.stages.explain(path),
+        }

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.0
+
+**`postmono explain` says which rules decide a path.** It takes one or more repo paths and the policy as `pick` and
+`lanes` read it (`--root`, `--config` or `--model`), and prints one Markdown section per path. For the `[lanes]` table: the
+alias, then each tripwire or path rule the path matches by position, `id`, pattern and kind, with every `domain:` ref
+spelled out to its lanes and what an unknown fact does. For the tests: how `[admit]` treats the path, the rules it
+matches, the obligations, and per stage what the planner does with a change to that path alone, by which row and with
+its `why`. It runs the planner's own matching, and reads evidence from `--evidence-dir` as `pick` does, so without it
+the answer widens. The output is Markdown, with names in backticks, so it reads raw in a terminal and renders on
+GitHub. Every list of names in it stops at eight, then counts the rest, while `--json` keeps them all. It shows the
+lane step that decides; `--steps` prints the whole walk, and `--json` prints
+every step for agents. A bad policy or path exits 2. No plan changes. See
+[Explaining a path](REFERENCE.md#explaining-a-path).
+
+**A directory git does not track is no unit.** `[units] glob` matched every directory on disk, so a cache such as
+`__pycache__` or `.ruff_cache` beside the units, ignored by git, became a unit in `pick`, `check --root` and
+`explain`. Unit discovery now skips a directory that holds no tracked file under `--root`. When git lists no tracked
+file there, as outside a repository, every matching directory still counts. A CI checkout tracks every unit it has, so
+its plans do not change.
+
+**The glossary covers the lanes.** It now defines lane, universe, family, lane fact, alias, tripwire, path rule, pass,
+inert, domain, domain ref, partition and crate, and the stage row terms `*` and `unless_*`.
+
 ## 0.2.0
 
 **The `watched` answer can state its `covers`.** A format 2 answer may list the globs its scan read, such as

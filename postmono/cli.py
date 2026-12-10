@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from postmono.config import Config, ConfigChecker, ConfigError, ConfigReader
+from postmono.explain import LaneExplainer, NameStyle, PathExplainer, StageExplainer
 from postmono.inputs import (
     ChangeReader,
     EvidenceReader,
@@ -18,6 +19,7 @@ from postmono.inputs import (
 from postmono.lane_facts import LaneFacts
 from postmono.lanes import LaneEngine
 from postmono.lanes_model import LaneModel, LaneModelReader
+from postmono.paths import is_repo_path
 from postmono.planner import Planner
 
 # A failure writes no plan, so the caller falls back to its full run.
@@ -74,6 +76,126 @@ class PlanExplainer:
             else:
                 parts.append(f"{variant} {decision['run']}")
         return f"{target}: run ({'; '.join(parts)})"
+
+
+class ExplainMarkdown:
+    """Renders what `explain` found for one path as Markdown, which reads raw in a terminal and renders in a Markdown
+    viewer. Names go in backticks, so a `*` or `<crate>` in them renders as written. It computes nothing itself."""
+
+    OUTCOME_WORDS = {"run": "run", "run_subset": "run the selector's subset", "deferred": "defer", "skipped": "skip"}
+    THEN_WORDS = {"decides": "decides", "goes_on": "goes on", "may_go_on": "may go on"}
+
+    def __init__(self, explanation: dict[str, Any], steps: bool) -> None:
+        self.explanation = explanation
+        # Print every lane step the path matched, not only the one that decides.
+        self.steps = steps
+        self.style = NameStyle(markdown=True)
+
+    def _targets(self, targets: str | list[str]) -> str:
+        return "every target" if targets == "all" else self.style.names(targets)
+
+    def _step(self, step: dict[str, Any]) -> list[str]:
+        name, names = self.style.name, self.style.names
+        title = name(step["step"]) if step["id"] is None else f"{name(step['step'])} ({name(step['id'])})"
+        lines = [
+            f"- {title}: kind {name(step['kind'])}, matches {name(step['pattern'])}, {self.THEN_WORDS[step['then']]}"
+        ]
+        if step["lanes"]:
+            refs = f"{names(step['refs'])} = " if step["refs"] and step["refs"] != step["lanes"] else ""
+            lines.append(f"  - lanes: {refs}{names(step['lanes'])}")
+        return lines + [f"  - {note}" for note in step["unknown"]]
+
+    def _passed_on(self, steps: list[dict[str, Any]]) -> str:
+        """One line naming the steps that matched the path and handed it on, in place of their full text."""
+        name = self.style.name
+        titles = self.style.bounded(
+            [name(step["step"]) if step["id"] is None else f"{name(step['step'])} {name(step['id'])}" for step in steps]
+        )
+        rules = "rule that goes on" if len(steps) == 1 else "rules that go on"
+        return f"- after {len(steps)} {rules}: {titles} ({name('--steps')} prints them)"
+
+    def _lanes(self, lanes: dict[str, Any] | None) -> list[str]:
+        name = self.style.name
+        lines = ["**Lanes**", ""]
+        if lanes is None:
+            return [*lines, f"- the policy has no {name('[lanes]')} table"]
+        alias = lanes["alias"]
+        if alias is not None:
+            lines.append(f"- alias {name(alias['prefix'])} -> {name(alias['to'])}: read as {name(alias['path'])}")
+        shown = lanes["steps"]
+        if not self.steps:
+            passed_on = [step for step in shown if step["then"] != "decides"]
+            if passed_on:
+                lines.append(self._passed_on(passed_on))
+            shown = [step for step in shown if step["then"] == "decides"]
+        for step in shown:
+            lines += self._step(step)
+        if lanes["widens"] is not None:
+            lines.append(f"- {lanes['widens']}")
+        return lines
+
+    def _admission(self, tests: dict[str, Any]) -> str:
+        name = self.style.name
+        admitted_by = tests["admitted_by"]
+        if admitted_by == "start_only":
+            admission = f"starts the plan but asks for nothing ({name('[admit] start_only')})"
+        elif admitted_by is not None:
+            admission = f"admitted by {name(f'[admit] {admitted_by}')}"
+        else:
+            admission = "not admitted, so alone it starts nothing"
+        rules = self.style.names(tests["matched_rules"]) or "no rule"
+        return f"- {admission}; matches {rules}"
+
+    def _evidence(self, evidence: dict[str, Any]) -> list[str]:
+        """One line per reason an evidence source was not used, with the sources it holds for."""
+        by_reason: dict[str, list[str]] = {}
+        for source, entry in evidence.items():
+            if entry.get("triggered") is False or not entry.get("reason"):
+                continue
+            by_reason.setdefault(entry["reason"], []).append(source)
+        return [f"- evidence {self.style.names(sources)}: {reason}" for reason, sources in by_reason.items()]
+
+    def _diagnostic(self, record: dict[str, Any]) -> str:
+        name = self.style.name
+        targets = self._targets(record["targets"])
+        if "from_kind" in record:
+            change = f"turns {name(record['from_kind'])} into {name(record['to_kind'])}"
+        else:
+            change = f"adds {name(record['to_kind'])}"
+        return f"- widened by {name(record['code'])} ({name(record['source'])}): {change} for {targets}"
+
+    def _stage_name(self, stage: dict[str, Any]) -> str:
+        name = self.style.name(stage["stage"])
+        return f"{name} after a full pass" if stage["full_pass"] else name
+
+    def _outcome(self, stage: dict[str, Any], outcome: dict[str, Any]) -> str:
+        names = self.style.names
+        words = self.OUTCOME_WORDS[outcome["outcome"]]
+        if outcome["later"]:
+            words += f" to {names(outcome['later'])}" if outcome["outcome"] == "deferred" else ", the rest later"
+        if outcome["rows"]:
+            words += f" by {names(outcome['rows'])}"
+        return f"- {self._stage_name(stage)}: {words}: {self._targets(outcome['targets'])}"
+
+    def _tests(self, tests: dict[str, Any]) -> list[str]:
+        name = self.style.name
+        lines = ["**Tests**", "", self._admission(tests)]
+        lines += self._evidence(tests["evidence"])
+        lines += [self._diagnostic(record) for record in tests["diagnostics"]]
+        for obligation in tests["obligations"]:
+            lines.append(f"- {name(obligation['kind'])}: {self._targets(obligation['targets'])}")
+        for stage in tests["stages"]:
+            if not stage["outcomes"]:
+                lines.append(f"- {self._stage_name(stage)}: runs nothing")
+            lines += [self._outcome(stage, outcome) for outcome in stage["outcomes"]]
+        for row, decision in tests["rows"].items():
+            if decision["why"]:
+                lines.append(f"- {name(row)}: {decision['why']}")
+        return lines
+
+    def lines(self) -> list[str]:
+        heading = f"### {self.style.name(self.explanation['path'])}"
+        return [heading, "", *self._lanes(self.explanation["lanes"]), "", *self._tests(self.explanation["tests"])]
 
 
 class LanesReport:
@@ -172,6 +294,19 @@ class Cli:
         )
         lanes.add_argument("--out", type=Path, required=True, help="where to write lanes.json")
         lanes.add_argument("--per-file", action="store_true", help="also write each file's claim alone")
+        explain = commands.add_parser("explain", help="say which rules decide each path, and what each stage does")
+        explain.add_argument("--root", type=Path, default=Path("."), help="repository root (default: .)")
+        self._policy_arguments(explain)
+        explain.add_argument(
+            "--evidence-dir",
+            type=Path,
+            help="where pick's evidence files sit, outside --root; without it every evidence file reads as missing",
+        )
+        explain.add_argument("--json", action="store_true", help="print JSON instead of text")
+        explain.add_argument(
+            "--steps", action="store_true", help="print every lane rule the path matched, not only the one that decides"
+        )
+        explain.add_argument("paths", nargs="+", metavar="path", help="a repo path, as git spells it")
         check = commands.add_parser("check", help="check the policy file")
         check.add_argument("--root", type=Path, help="repository root; also checks every [[inputs]] unit exists")
         self._policy_arguments(check)
@@ -218,6 +353,8 @@ class Cli:
                 return self._check(args)
             if args.command == "lanes":
                 return self._lanes(args)
+            if args.command == "explain":
+                return self._explain(args)
             return self._pick(args)
         except (ConfigError, InputError) as error:
             sys.stderr.write(f"postmono: {error}\n")
@@ -249,6 +386,26 @@ class Cli:
         deleted = frozenset(file for file in files if not (root / file).exists())
         report = LanesReport(engine, facts, head, model.digest).build(files, deleted, args.per_file)
         args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+        return 0
+
+    def _explain(self, args: argparse.Namespace) -> int:
+        for path in args.paths:
+            # The same paths `lanes --files` refuses: any other spelling would match no rule.
+            if not is_repo_path(path) or any(ord(char) < 32 or ord(char) == 127 for char in path):
+                raise InputError(f"path {path!r} is no relative path inside the repo")
+        root: Path = args.root
+        config = self._config(args)
+        model = self._lane_model(args)
+        lanes = None if model is None else LaneExplainer(model, NameStyle(markdown=not args.json))
+        reader = EvidenceReader(args.evidence_dir, root, Revisions(base=None, head=None), require_stamps=False)
+        stages = StageExplainer(config, Inventory.scan(root, config), reader)
+        explainer = PathExplainer(lanes, stages)
+        explanations = [explainer.explain(path) for path in args.paths]
+        if args.json:
+            sys.stdout.write(json.dumps(explanations, indent=2, sort_keys=True) + "\n")
+            return 0
+        blocks = ["\n".join(ExplainMarkdown(explanation, args.steps).lines()) for explanation in explanations]
+        sys.stdout.write("\n\n".join(blocks) + "\n")
         return 0
 
     def _pick(self, args: argparse.Namespace) -> int:

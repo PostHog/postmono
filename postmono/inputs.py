@@ -1,4 +1,5 @@
 import json
+import bisect
 import hashlib
 import subprocess
 from collections.abc import Iterable, Mapping
@@ -184,6 +185,21 @@ class TrackedFiles:
         return [file for file in output.split("\0") if file]
 
 
+class TrackedDirectories:
+    """Says whether a directory holds a file git tracks, from the tracked files under the same root."""
+
+    def __init__(self, files: list[str]) -> None:
+        self.files = sorted(files)
+
+    def holds(self, directory: str) -> bool:
+        inside = bisect.bisect_left(self.files, directory + "/")
+        if inside < len(self.files) and self.files[inside].startswith(directory + "/"):
+            return True
+        # A submodule is one entry, its gitlink, at the directory itself.
+        exact = bisect.bisect_left(self.files, directory)
+        return exact < len(self.files) and self.files[exact] == directory
+
+
 @dataclass(frozen=True)
 class Facts:
     stage: str
@@ -263,11 +279,18 @@ class Inventory:
     def scan(cls, root: Path, config: Config) -> "Inventory":
         units: dict[str, Unit] = {}
         suite_ids = {suite.id for suite in config.suites}
+        # A directory that holds no tracked file, such as a cache a tool left beside the units, is no unit. When git
+        # lists no tracked file under the root, as outside a repository, the directories on disk are all there is.
+        tracked = TrackedFiles().under(root)
+        directories = TrackedDirectories(tracked) if tracked else None
         for pattern in config.unit_globs:
             for directory in sorted(root.glob(pattern)):
                 if not directory.is_dir():
                     continue
-                unit = Unit(id=directory.name, directory=directory.relative_to(root).as_posix())
+                relative = directory.relative_to(root).as_posix()
+                if directories is not None and not directories.holds(relative):
+                    continue
+                unit = Unit(id=directory.name, directory=relative)
                 if unit.id in units:
                     raise ConfigError(f"two unit directories share the id {unit.id!r}")
                 # A plan keys units and suites in one targets table, so the suite's entry would replace the unit's.

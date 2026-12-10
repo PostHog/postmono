@@ -14,12 +14,14 @@ This file explains PostMono to a developer who meets it in CI, and holds the rul
 ## Install
 
 PostMono needs Python 3.13 or newer and has no dependencies.
-It is not on PyPI, so a repo pins a commit of this repository, for example in a dependency group of its own:
+It is on PyPI as `postmono`, and a repo pins a released version, for example in a dependency group of its own:
 
 ```sh
-uv add --group postmono git+https://github.com/PostHog/postmono --rev <commit>
+uv add --group postmono 'postmono==<version>'
 uv run --only-group postmono postmono check --root .
 ```
+
+To try a change that is not released yet, pin its commit instead: `uv add --group postmono git+https://github.com/PostHog/postmono --rev <commit>`.
 
 `python -m postmono` runs the same command line.
 [Writing an adapter](REFERENCE.md#writing-an-adapter) says what a repo writes around it.
@@ -52,6 +54,32 @@ A verdict is one of these:
 
 The plan's `--explain` output names the rule and the file behind each verdict; [A worked example](#a-worked-example) shows how to read it.
 The full list of obligation kinds is in [the reference](REFERENCE.md#2-obligations).
+
+To ask about one path instead of a whole plan, run `postmono explain <path>`.
+It prints, as Markdown, which merge-queue lane rule decides the path, which policy rules match it, and what each stage does with a change to that path alone, by which row.
+`--steps` also prints in full each lane rule that matched the path and passed it on.
+For the model monorepo of [A worked example](#a-worked-example), `postmono explain --evidence-dir <dir> apps/gamma/internal.py`, with the example's evidence in `<dir>`, prints:
+
+```markdown
+### `apps/gamma/internal.py`
+
+**Lanes**
+
+- the policy has no `[lanes]` table
+
+**Tests**
+
+- admitted by `[admit] paths`; matches `unit:gamma`
+- `changed`: `gamma`
+- `local`: defer to `review` by `local.defer[1]`: `gamma`
+- `review`: run: `gamma`
+- `gate`: run: `gamma`
+- `nightly`: run by `nightly.everything`: every target
+- `nightly.everything`: the stage runs every unit and every variant
+```
+
+[Explaining a path](REFERENCE.md#explaining-a-path) in the reference has the full output and its JSON form.
+
 The repo that uses PostMono says in its own docs where the plan of a CI run is, and how to force a full run.
 In PostHog, the later stage is the merge queue, and [My PR ran unexpected tests](https://github.com/PostHog/posthog/blob/master/tools/postmono-posthog/README.md#my-pr-ran-unexpected-tests) in PostHog's adapter README says where the plan of your pull request is, how to force a full run, and who owns PostMono.
 
@@ -167,4 +195,10 @@ CI runs the same checks on every pull request and on `main`.
 
 - A release is one commit, `chore(release): set the version to <version>`, that sets the version in `pyproject.toml` and `uv.lock` and adds a `## <version>` section on top of `CHANGELOG.md`.
 - The section has one entry per change a repo notices: a bold lead line, then a short paragraph on what changed, why, and any policy key, flag or format a repo must act on.
-- The owner tags that commit `v<version>`. A repo pins the tagged commit.
+- The owner tags that commit `v<version>` and pushes the tag. The push runs `.github/workflows/release.yml`, which:
+  - refuses a tag that is not `v<major>.<minor>.<patch>`, whose version differs from `pyproject.toml`, or that has no `## <version>` section in `CHANGELOG.md`;
+  - runs the tests, then builds the sdist and the wheel from the tagged commit;
+  - publishes them to PyPI through trusted publishing, in the `release` environment, with build attestations;
+  - creates the GitHub release, with that `CHANGELOG.md` section as its notes.
+- The workflow's manual trigger releases a tag that already exists, such as one pushed before the workflow was on `main`. It takes the tag name.
+- A repo then pins the published version.
