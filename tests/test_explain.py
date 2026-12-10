@@ -81,9 +81,9 @@ def test_an_excluded_markdown_file_falls_to_the_unit_rule(tmp_path: Path, capsys
 def test_a_path_no_rule_decides_widens(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     code, out = explain(tmp_path, capsys, ["stray.txt"])
     assert code == 0
-    assert "    a file that no matching rule claims widens the change to every lane\n" in out
-    assert "    not admitted, so alone it starts nothing; matches no rule\n" in out
-    assert "    review: runs nothing\n" in out
+    assert "- a file that no matching rule claims widens the change to every lane\n" in out
+    assert "- not admitted, so alone it starts nothing; matches no rule\n" in out
+    assert "- `review`: runs nothing\n" in out
 
 
 @pytest.mark.parametrize("steps", [False, True], ids=["deciding-step", "every-step"])
@@ -92,20 +92,21 @@ def test_text_shows_the_deciding_step_unless_asked_for_every_step(
 ) -> None:
     code, out = explain(tmp_path, capsys, ["shared/core.py"], ["--steps"] if steps else [])
     assert code == 0
-    lanes = out[out.index("  lanes:\n") : out.index("  tests:\n")]
-    headlines = [line for line in lanes.splitlines() if line.startswith("    ") and not line.startswith("      ")]
+    lanes = out[out.index("**Lanes**\n") : out.index("**Tests**\n")]
+    headlines = [line for line in lanes.splitlines() if line.startswith("- ")]
     if steps:
         assert headlines == [
-            "    paths[1] (registry): kind claim, matches **, may go on",
-            "    paths[2] (queue-links): kind linked, matches **, goes on",
-            "    paths[3] (shared): kind claim, matches shared/**, decides",
+            "- `paths[1]` (`registry`): kind `claim`, matches `**`, may go on",
+            "- `paths[2]` (`queue-links`): kind `linked`, matches `**`, goes on",
+            "- `paths[3]` (`shared`): kind `claim`, matches `shared/**`, decides",
         ]
     else:
         assert headlines == [
-            "    after 2 rules that go on: paths[1] registry, paths[2] queue-links (--steps prints them)",
-            "    paths[3] (shared): kind claim, matches shared/**, decides",
+            "- after 2 rules that go on: `paths[1]` `registry`, `paths[2]` `queue-links` (`--steps` prints them)",
+            "- `paths[3]` (`shared`): kind `claim`, matches `shared/**`, decides",
         ]
-    assert "      lanes: domain:back-all = core, back:*\n" in lanes
+    # In backticks, `*` renders as written rather than as emphasis.
+    assert "  - lanes: `domain:back-all` = `core`, `back:*`\n" in lanes
 
 
 def test_a_run_all_path_runs_every_target(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -125,26 +126,30 @@ def test_a_run_all_path_runs_every_target(tmp_path: Path, capsys: pytest.Capture
 def test_a_unit_path_says_which_row_defers_what(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     code, out = explain(tmp_path, capsys, ["apps/alpha/api.py"])
     assert code == 0
-    tests = out[out.index("  tests:\n") :]
+    assert out.startswith("### `apps/alpha/api.py`\n\n**Lanes**\n\n")
+    tests = out[out.index("\n\n**Tests**\n") :]
     assert tests.splitlines() == [
-        "  tests:",
-        "    admitted by [admit] paths; matches unit:alpha",
-        "    changed: alpha",
-        "    dependent: beta",
-        "    selected: core",
-        "    unit_cascade: beta, core, delta, gamma",
-        "    local: run the selector's subset, the rest later by local.defer[0]: core",
-        "    local: defer to gate by local.defer[0]: delta, gamma",
-        "    local: defer to gate, review by local.defer[0], local.defer[1]: beta",
-        "    local: defer to review by local.defer[1]: alpha",
-        "    review: run: alpha",
-        "    review: run, the rest later by review.defer[3]: beta",
-        "    review: run the selector's subset, the rest later by review.defer[3]: core",
-        "    review: defer to gate by review.defer[3]: delta, gamma",
-        "    gate: run: every target",
-        "    nightly: run by nightly.everything: every target",
-        "    nightly.everything: the stage runs every unit and every variant",
-        "    review.defer[3]: the gate runs every cascade before a change lands, so a review runs the chooser's subset",
+        "",
+        "",
+        "**Tests**",
+        "",
+        "- admitted by `[admit] paths`; matches `unit:alpha`",
+        "- `changed`: `alpha`",
+        "- `dependent`: `beta`",
+        "- `selected`: `core`",
+        "- `unit_cascade`: `beta`, `core`, `delta`, `gamma`",
+        "- `local`: run the selector's subset, the rest later by `local.defer[0]`: `core`",
+        "- `local`: defer to `gate` by `local.defer[0]`: `delta`, `gamma`",
+        "- `local`: defer to `gate`, `review` by `local.defer[0]`, `local.defer[1]`: `beta`",
+        "- `local`: defer to `review` by `local.defer[1]`: `alpha`",
+        "- `review`: run: `alpha`",
+        "- `review`: run, the rest later by `review.defer[3]`: `beta`",
+        "- `review`: run the selector's subset, the rest later by `review.defer[3]`: `core`",
+        "- `review`: defer to `gate` by `review.defer[3]`: `delta`, `gamma`",
+        "- `gate`: run: every target",
+        "- `nightly`: run by `nightly.everything`: every target",
+        "- `nightly.everything`: the stage runs every unit and every variant",
+        "- `review.defer[3]`: the gate runs every cascade before a change lands, so a review runs the chooser's subset",
     ]
 
 
@@ -166,9 +171,9 @@ def test_without_evidence_the_answer_widens(tmp_path: Path, capsys: pytest.Captu
     argv = ["explain", "--root", str(MODEL_REPO), "--config", str(policy(tmp_path)), "apps/gamma/internal.py"]
     assert Cli().run(argv) == 0
     out = capsys.readouterr().out
-    assert "    evidence chooser, imports, links: no --evidence-dir given\n" in out
-    assert "    uncertain: every target\n" in out
-    assert "    review: run: every target\n" in out
+    assert "- evidence `chooser`, `imports`, `links`: no --evidence-dir given\n" in out
+    assert "- `uncertain`: every target\n" in out
+    assert "- `review`: run: every target\n" in out
 
 
 def test_json_shape(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

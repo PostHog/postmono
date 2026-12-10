@@ -56,22 +56,26 @@ The plan's `--explain` output names the rule and the file behind each verdict; [
 The full list of obligation kinds is in [the reference](REFERENCE.md#2-obligations).
 
 To ask about one path instead of a whole plan, run `postmono explain <path>`.
-It prints which merge-queue lane rule decides the path, which policy rules match it, and what each stage does with a change to that path alone, by which row.
+It prints, as Markdown, which merge-queue lane rule decides the path, which policy rules match it, and what each stage does with a change to that path alone, by which row.
 `--steps` also prints in full each lane rule that matched the path and passed it on.
-For the model monorepo of [A worked example](#a-worked-example), with the example's evidence in `<dir>`:
+For the model monorepo of [A worked example](#a-worked-example), `postmono explain --evidence-dir <dir> apps/gamma/internal.py`, with the example's evidence in `<dir>`, prints:
 
-```text
-$ postmono explain --evidence-dir <dir> apps/gamma/internal.py
-apps/gamma/internal.py
-  lanes: the policy has no [lanes] table
-  tests:
-    admitted by [admit] paths; matches unit:gamma
-    changed: gamma
-    local: defer to review by local.defer[1]: gamma
-    review: run: gamma
-    gate: run: gamma
-    nightly: run by nightly.everything: every target
-    nightly.everything: the stage runs every unit and every variant
+```markdown
+### `apps/gamma/internal.py`
+
+**Lanes**
+
+- the policy has no `[lanes]` table
+
+**Tests**
+
+- admitted by `[admit] paths`; matches `unit:gamma`
+- `changed`: `gamma`
+- `local`: defer to `review` by `local.defer[1]`: `gamma`
+- `review`: run: `gamma`
+- `gate`: run: `gamma`
+- `nightly`: run by `nightly.everything`: every target
+- `nightly.everything`: the stage runs every unit and every variant
 ```
 
 [Explaining a path](REFERENCE.md#explaining-a-path) in the reference has the full output and its JSON form.

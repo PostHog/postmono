@@ -3,12 +3,13 @@
 ## 0.3.0
 
 **`postmono explain` says which rules decide a path.** It takes one or more repo paths and the policy as `pick` and
-`lanes` read it (`--root`, `--config` or `--model`), and prints one block per path. For the `[lanes]` table: the
+`lanes` read it (`--root`, `--config` or `--model`), and prints one Markdown section per path. For the `[lanes]` table: the
 alias, then each tripwire or path rule the path matches by position, `id`, pattern and kind, with every `domain:` ref
 spelled out to its lanes and what an unknown fact does. For the tests: how `[admit]` treats the path, the rules it
 matches, the obligations, and per stage what the planner does with a change to that path alone, by which row and with
 its `why`. It runs the planner's own matching, and reads evidence from `--evidence-dir` as `pick` does, so without it
-the answer widens. The text shows the lane step that decides; `--steps` prints the whole walk, and `--json` prints
+the answer widens. The output is Markdown, with names in backticks, so it reads raw in a terminal and renders on
+GitHub. It shows the lane step that decides; `--steps` prints the whole walk, and `--json` prints
 every step for agents. A bad policy or path exits 2. No plan changes. See
 [Explaining a path](REFERENCE.md#explaining-a-path).
 

@@ -102,9 +102,11 @@ It changes nothing and writes no file. It runs the same matching and the same pl
 - **Tests**: how `[admit]` treats the path, the rules it matches (the `matched_rules` of [Files](#files)), the evidence that could not be used, the diagnostics, and the obligations it gives each target. Then, per stage, what the planner does with a change to the path alone: which targets run, run the selector's subset, or defer to which later stage, by which rows, with each row's `why`. The path counts as changed, not deleted. Each stage plans with `full_pass` false; a second answer after a full pass is shown only when it differs.
 
 The test answer reads evidence from `--evidence-dir` as `pick` does, so without it every source reads as missing and the answer widens.
-The text output has one block per path, and lists up to eight target names per line, or `every target`.
-Its lanes part shows the step that decides, after one line that names the earlier steps that matched the path and passed it on; `--steps` prints each of those steps in full too.
+The output is Markdown that reads raw in a terminal and renders on GitHub: per path, a `### <path>` heading, then a **Lanes** and a **Tests** section, each a bullet list, with paths, globs, rule ids and lane and target names in backticks.
+It lists up to eight target names per line, or `every target`.
+Its lanes part shows the step that decides, after one bullet that names the earlier steps that matched the path and passed it on; `--steps` prints each of those steps in full too, with its lanes and notes as nested bullets.
 `--json` prints a list with one object per path: `path`; `lanes` (null without a `[lanes]` table) with `alias`, `steps` and `widens`, each step with `step`, `id`, `pattern`, `kind`, `refs`, `lanes`, `then` (`decides`, `goes_on` or `may_go_on`) and `unknown`; and `tests` with `starts`, `admitted_by`, `matched_rules`, `evidence`, `diagnostics`, `obligations`, `stages` and `rows`.
+Its notes spell names as the policy writes them, without backticks.
 A target list is `"all"` when it holds every target.
 
 ## The policy file

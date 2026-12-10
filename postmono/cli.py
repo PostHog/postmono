@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from postmono.config import Config, ConfigChecker, ConfigError, ConfigReader
-from postmono.explain import LaneExplainer, PathExplainer, StageExplainer
+from postmono.explain import NAMES_SHOWN, LaneExplainer, NameStyle, PathExplainer, StageExplainer
 from postmono.inputs import (
     ChangeReader,
     EvidenceReader,
@@ -24,8 +24,6 @@ from postmono.planner import Planner
 
 # A failure writes no plan, so the caller falls back to its full run.
 EXIT_NO_PLAN = 2
-# How many target names a line of `explain` text lists before it counts the rest.
-NAMES_SHOWN = 8
 
 
 class PlanExplainer:
@@ -43,7 +41,7 @@ class PlanExplainer:
         for file in self.plan["admission"]["ignored"]:
             lines.append(f"ignored, not admitted: {file}")
         for record in self.plan["diagnostics"]:
-            lines.append(self.diagnostic(record))
+            lines.append(self._diagnostic(record))
         for target, entry in self.plan["targets"].items():
             if entry["verdict"] == "unaffected":
                 continue
@@ -55,8 +53,7 @@ class PlanExplainer:
                 lines.append(f"    {decision}: {why}" if why else f"    {decision}")
         return lines
 
-    @staticmethod
-    def diagnostic(record: dict[str, Any]) -> str:
+    def _diagnostic(self, record: dict[str, Any]) -> str:
         targets = "every target" if record["targets"] == "all" else ", ".join(record["targets"])
         if "from_kind" in record:
             change = f"turns {record['from_kind']} into {record['to_kind']}"
@@ -81,43 +78,55 @@ class PlanExplainer:
         return f"{target}: run ({'; '.join(parts)})"
 
 
-class ExplainText:
-    """Renders what `explain` found for one path as a short block of text. It computes nothing itself."""
+class ExplainMarkdown:
+    """Renders what `explain` found for one path as Markdown, which reads raw in a terminal and renders in a Markdown
+    viewer. Names go in backticks, so a `*` or `<crate>` in them renders as written. It computes nothing itself."""
 
     OUTCOME_WORDS = {"run": "run", "run_subset": "run the selector's subset", "deferred": "defer", "skipped": "skip"}
+    THEN_WORDS = {"decides": "decides", "goes_on": "goes on", "may_go_on": "may go on"}
 
     def __init__(self, explanation: dict[str, Any], steps: bool) -> None:
         self.explanation = explanation
         # Print every lane step the path matched, not only the one that decides.
         self.steps = steps
+        self.style = NameStyle(markdown=True)
 
-    def _names(self, targets: str | list[str]) -> str:
+    def _targets(self, targets: str | list[str]) -> str:
         if targets == "all":
             return "every target"
+        shown = self.style.names(targets[:NAMES_SHOWN])
         if len(targets) <= NAMES_SHOWN:
-            return ", ".join(targets)
-        return f"{', '.join(targets[:NAMES_SHOWN])} and {len(targets) - NAMES_SHOWN} more"
+            return shown
+        return f"{shown} and {len(targets) - NAMES_SHOWN} more"
 
     def _step(self, step: dict[str, Any]) -> list[str]:
-        name = step["step"] if step["id"] is None else f"{step['step']} ({step['id']})"
-        then = {"decides": "decides", "goes_on": "goes on", "may_go_on": "may go on"}[step["then"]]
-        lines = [f"    {name}: kind {step['kind']}, matches {step['pattern']}, {then}"]
+        name, names = self.style.name, self.style.names
+        title = name(step["step"]) if step["id"] is None else f"{name(step['step'])} ({name(step['id'])})"
+        lines = [
+            f"- {title}: kind {name(step['kind'])}, matches {name(step['pattern'])}, {self.THEN_WORDS[step['then']]}"
+        ]
         if step["lanes"]:
-            refs = f"{', '.join(step['refs'])} = " if step["refs"] and step["refs"] != step["lanes"] else ""
-            lines.append(f"      lanes: {refs}{', '.join(step['lanes'])}")
-        return lines + [f"      {note}" for note in step["unknown"]]
+            refs = f"{names(step['refs'])} = " if step["refs"] and step["refs"] != step["lanes"] else ""
+            lines.append(f"  - lanes: {refs}{names(step['lanes'])}")
+        return lines + [f"  - {note}" for note in step["unknown"]]
 
     def _passed_on(self, steps: list[dict[str, Any]]) -> str:
         """One line naming the steps that matched the path and handed it on, in place of their full text."""
-        names = ", ".join(step["step"] if step["id"] is None else f"{step['step']} {step['id']}" for step in steps)
+        name = self.style.name
+        titles = ", ".join(
+            name(step["step"]) if step["id"] is None else f"{name(step['step'])} {name(step['id'])}" for step in steps
+        )
         rules = "rule that goes on" if len(steps) == 1 else "rules that go on"
-        return f"    after {len(steps)} {rules}: {names} (--steps prints them)"
+        return f"- after {len(steps)} {rules}: {titles} ({name('--steps')} prints them)"
 
-    def _lanes(self, lanes: dict[str, Any]) -> list[str]:
-        lines = ["  lanes:"]
+    def _lanes(self, lanes: dict[str, Any] | None) -> list[str]:
+        name = self.style.name
+        lines = ["**Lanes**", ""]
+        if lanes is None:
+            return [*lines, f"- the policy has no {name('[lanes]')} table"]
         alias = lanes["alias"]
         if alias is not None:
-            lines.append(f"    alias {alias['prefix']} -> {alias['to']}: read as {alias['path']}")
+            lines.append(f"- alias {name(alias['prefix'])} -> {name(alias['to'])}: read as {name(alias['path'])}")
         shown = lanes["steps"]
         if not self.steps:
             passed_on = [step for step in shown if step["then"] != "decides"]
@@ -127,62 +136,71 @@ class ExplainText:
         for step in shown:
             lines += self._step(step)
         if lanes["widens"] is not None:
-            lines.append(f"    {lanes['widens']}")
+            lines.append(f"- {lanes['widens']}")
         return lines
 
     def _admission(self, tests: dict[str, Any]) -> str:
+        name = self.style.name
         admitted_by = tests["admitted_by"]
         if admitted_by == "start_only":
-            admission = "starts the plan but asks for nothing ([admit] start_only)"
+            admission = f"starts the plan but asks for nothing ({name('[admit] start_only')})"
         elif admitted_by is not None:
-            admission = f"admitted by [admit] {admitted_by}"
+            admission = f"admitted by {name(f'[admit] {admitted_by}')}"
         else:
             admission = "not admitted, so alone it starts nothing"
-        rules = ", ".join(tests["matched_rules"]) or "no rule"
-        return f"    {admission}; matches {rules}"
+        rules = self.style.names(tests["matched_rules"]) or "no rule"
+        return f"- {admission}; matches {rules}"
 
     def _evidence(self, evidence: dict[str, Any]) -> list[str]:
         """One line per reason an evidence source was not used, with the sources it holds for."""
         by_reason: dict[str, list[str]] = {}
-        for name, entry in evidence.items():
+        for source, entry in evidence.items():
             if entry.get("triggered") is False or not entry.get("reason"):
                 continue
-            by_reason.setdefault(entry["reason"], []).append(name)
-        return [f"    evidence {', '.join(names)}: {reason}" for reason, names in by_reason.items()]
+            by_reason.setdefault(entry["reason"], []).append(source)
+        return [f"- evidence {self.style.names(sources)}: {reason}" for reason, sources in by_reason.items()]
+
+    def _diagnostic(self, record: dict[str, Any]) -> str:
+        name = self.style.name
+        targets = "every target" if record["targets"] == "all" else self.style.names(record["targets"])
+        if "from_kind" in record:
+            change = f"turns {name(record['from_kind'])} into {name(record['to_kind'])}"
+        else:
+            change = f"adds {name(record['to_kind'])}"
+        return f"- widened by {name(record['code'])} ({name(record['source'])}): {change} for {targets}"
+
+    def _stage_name(self, stage: dict[str, Any]) -> str:
+        name = self.style.name(stage["stage"])
+        return f"{name} after a full pass" if stage["full_pass"] else name
 
     def _outcome(self, stage: dict[str, Any], outcome: dict[str, Any]) -> str:
-        name = f"{stage['stage']} after a full pass" if stage["full_pass"] else stage["stage"]
+        names = self.style.names
         words = self.OUTCOME_WORDS[outcome["outcome"]]
         if outcome["later"]:
-            words += f" to {', '.join(outcome['later'])}" if outcome["outcome"] == "deferred" else ", the rest later"
+            words += f" to {names(outcome['later'])}" if outcome["outcome"] == "deferred" else ", the rest later"
         if outcome["rows"]:
-            words += f" by {', '.join(outcome['rows'])}"
-        return f"    {name}: {words}: {self._names(outcome['targets'])}"
+            words += f" by {names(outcome['rows'])}"
+        return f"- {self._stage_name(stage)}: {words}: {self._targets(outcome['targets'])}"
 
     def _tests(self, tests: dict[str, Any]) -> list[str]:
-        lines = ["  tests:", self._admission(tests)]
+        name = self.style.name
+        lines = ["**Tests**", "", self._admission(tests)]
         lines += self._evidence(tests["evidence"])
-        lines += [f"    {PlanExplainer.diagnostic(record)}" for record in tests["diagnostics"]]
+        lines += [self._diagnostic(record) for record in tests["diagnostics"]]
         for obligation in tests["obligations"]:
-            lines.append(f"    {obligation['kind']}: {self._names(obligation['targets'])}")
+            lines.append(f"- {name(obligation['kind'])}: {self._targets(obligation['targets'])}")
         for stage in tests["stages"]:
             if not stage["outcomes"]:
-                name = f"{stage['stage']} after a full pass" if stage["full_pass"] else stage["stage"]
-                lines.append(f"    {name}: runs nothing")
+                lines.append(f"- {self._stage_name(stage)}: runs nothing")
             lines += [self._outcome(stage, outcome) for outcome in stage["outcomes"]]
         for row, decision in tests["rows"].items():
             if decision["why"]:
-                lines.append(f"    {row}: {decision['why']}")
+                lines.append(f"- {name(row)}: {decision['why']}")
         return lines
 
     def lines(self) -> list[str]:
-        lines = [self.explanation["path"]]
-        lanes = self.explanation["lanes"]
-        if lanes is None:
-            lines.append("  lanes: the policy has no [lanes] table")
-        else:
-            lines += self._lanes(lanes)
-        return lines + self._tests(self.explanation["tests"])
+        heading = f"### {self.style.name(self.explanation['path'])}"
+        return [heading, "", *self._lanes(self.explanation["lanes"]), "", *self._tests(self.explanation["tests"])]
 
 
 class LanesReport:
@@ -383,7 +401,7 @@ class Cli:
         root: Path = args.root
         config = self._config(args)
         model = self._lane_model(args)
-        lanes = None if model is None else LaneExplainer(model)
+        lanes = None if model is None else LaneExplainer(model, NameStyle(markdown=not args.json))
         reader = EvidenceReader(args.evidence_dir, root, Revisions(base=None, head=None), require_stamps=False)
         stages = StageExplainer(config, Inventory.scan(root, config), reader)
         explainer = PathExplainer(lanes, stages)
@@ -391,7 +409,7 @@ class Cli:
         if args.json:
             sys.stdout.write(json.dumps(explanations, indent=2, sort_keys=True) + "\n")
             return 0
-        blocks = ["\n".join(ExplainText(explanation, args.steps).lines()) for explanation in explanations]
+        blocks = ["\n".join(ExplainMarkdown(explanation, args.steps).lines()) for explanation in explanations]
         sys.stdout.write("\n\n".join(blocks) + "\n")
         return 0
 
