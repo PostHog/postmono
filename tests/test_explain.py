@@ -8,28 +8,45 @@ from postmono.cli import EXIT_NO_PLAN, Cli
 from tests.test_pick import DEFAULT_EVIDENCE, MODEL_REPO
 
 
-def policy(directory: Path) -> Path:
-    """The model policy with its lanes table, in one file, as a repo that uses both commands keeps it."""
+def policy(directory: Path, edits: list[tuple[str, str]] | None = None) -> Path:
+    """The model policy with its lanes table, in one file, as a repo that uses both commands keeps it. Each `(old, new)`
+    edit is applied once, for a case that needs a rule or domain the model lacks."""
     text = (MODEL_REPO / "postmono.toml").read_text() + "\n" + (MODEL_REPO / "lanes.toml").read_text()
+    for old, new in edits or []:
+        assert old in text, f"policy edit finds no {old!r}"
+        text = text.replace(old, new, 1)
     path = directory / "postmono.toml"
     path.write_text(text)
     return path
 
 
+# Anchors in the model's lanes table for a case that adds a rule or a domain.
+LAST_DOMAIN = 'rust = { lanes = ["crate:*"] }'
+WEB_LOCK_TRIPWIRE = '{ paths = ["web.lock"], lanes = ["domain:web-lock"] },'
+SHARED_RULE = '{ id = "shared", paths = ["shared/**"], lanes = ["domain:back-all"] },'
+
+
 def explain(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], paths: list[str], extra: list[str] | None = None
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    paths: list[str],
+    extra: list[str] | None = None,
+    edits: list[tuple[str, str]] | None = None,
 ) -> tuple[int, str]:
     evidence = tmp_path / "evidence"
     evidence.mkdir(exist_ok=True)
     for name, content in DEFAULT_EVIDENCE.items():
         (evidence / name).write_text(json.dumps(content))
-    argv = ["explain", "--root", str(MODEL_REPO), "--config", str(policy(tmp_path)), "--evidence-dir", str(evidence)]
+    config = policy(tmp_path, edits)
+    argv = ["explain", "--root", str(MODEL_REPO), "--config", str(config), "--evidence-dir", str(evidence)]
     code = Cli().run([*argv, *(extra or []), *paths])
     return code, capsys.readouterr().out
 
 
-def explained(tmp_path: Path, capsys: pytest.CaptureFixture[str], path: str) -> dict[str, Any]:
-    code, out = explain(tmp_path, capsys, [path], ["--json"])
+def explained(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], path: str, edits: list[tuple[str, str]] | None = None
+) -> dict[str, Any]:
+    code, out = explain(tmp_path, capsys, [path], ["--json"], edits)
     assert code == 0
     [explanation] = json.loads(out)
     return explanation
@@ -70,6 +87,16 @@ def test_a_domain_is_spelled_out_less_its_exclusions(tmp_path: Path, capsys: pyt
     # web-only is front less queue, and front is front-all, every service and queue.
     assert step["lanes"] == ["web", "front:*", "svc:*"]
     assert "svc:* is one lane per name in the services fact" in step["unknown"]
+
+
+def test_a_family_wildcard_exclusion_removes_its_members(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    edits = [
+        (WEB_LOCK_TRIPWIRE, '{ paths = ["web.lock"], lanes = ["domain:some"] },'),
+        (LAST_DOMAIN, LAST_DOMAIN + '\nsome = { lanes = ["svc:api", "core"], exclude = ["svc:*"] }'),
+    ]
+    step = deciding_step(explained(tmp_path, capsys, "web.lock", edits))
+    # LaneEngine spells svc:* out to every service before it subtracts, so svc:api goes too.
+    assert step["lanes"] == ["core"]
 
 
 def test_an_excluded_markdown_file_falls_to_the_unit_rule(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -213,6 +213,12 @@ class LaneModel:
                 return target
         return None
 
+    def wildcard_family(self, ref: str) -> str | None:
+        """The family a ref such as `svc:*` stands for every member of, or None for any other ref."""
+        if ref.endswith("*") and ref[:-1] in self.families:
+            return ref[:-1]
+        return None
+
     def family_of(self, ref: str) -> str | None:
         """The family prefix a ref belongs to, longest first, or None for a ref outside every family."""
         for prefix in sorted(self.families, key=len, reverse=True):

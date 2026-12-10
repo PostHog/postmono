@@ -132,9 +132,10 @@ class LaneEngine:
             return self._cached_domain(ref[len(DOMAIN_PREFIX) :], file)
         if SEGMENT_TEMPLATE.search(ref):
             return self._segment_lane(ref, file)
-        if ref.endswith("*") and ref[:-1] in self.model.families:
-            members = self._members(ref[:-1])
-            return None if members is None else {ref[:-1] + member for member in members}
+        family = self.model.wildcard_family(ref)
+        if family is not None:
+            members = self._members(family)
+            return None if members is None else {family + member for member in members}
         return self._listed(ref)
 
     def _cached_domain(self, name: str, file: str) -> set[str] | None:
