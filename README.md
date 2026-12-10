@@ -14,12 +14,14 @@ This file explains PostMono to a developer who meets it in CI, and holds the rul
 ## Install
 
 PostMono needs Python 3.13 or newer and has no dependencies.
-It is not on PyPI, so a repo pins a commit of this repository, for example in a dependency group of its own:
+It is on PyPI as `postmono`, and a repo pins a released version, for example in a dependency group of its own:
 
 ```sh
-uv add --group postmono git+https://github.com/PostHog/postmono --rev <commit>
+uv add --group postmono 'postmono==<version>'
 uv run --only-group postmono postmono check --root .
 ```
+
+To try a change that is not released yet, pin its commit instead: `uv add --group postmono git+https://github.com/PostHog/postmono --rev <commit>`.
 
 `python -m postmono` runs the same command line.
 [Writing an adapter](REFERENCE.md#writing-an-adapter) says what a repo writes around it.
@@ -189,4 +191,10 @@ CI runs the same checks on every pull request and on `main`.
 
 - A release is one commit, `chore(release): set the version to <version>`, that sets the version in `pyproject.toml` and `uv.lock` and adds a `## <version>` section on top of `CHANGELOG.md`.
 - The section has one entry per change a repo notices: a bold lead line, then a short paragraph on what changed, why, and any policy key, flag or format a repo must act on.
-- The owner tags that commit `v<version>`. A repo pins the tagged commit.
+- The owner tags that commit `v<version>` and pushes the tag. The push runs `.github/workflows/release.yml`, which:
+  - refuses a tag that is not `v<major>.<minor>.<patch>`, whose version differs from `pyproject.toml`, or that has no `## <version>` section in `CHANGELOG.md`;
+  - runs the tests, then builds the sdist and the wheel from the tagged commit;
+  - publishes them to PyPI through trusted publishing, in the `release` environment, with build attestations;
+  - creates the GitHub release, with that `CHANGELOG.md` section as its notes.
+- The workflow's manual trigger releases a tag that already exists, such as one pushed before the workflow was on `main`. It takes the tag name.
+- A repo then pins the published version.
