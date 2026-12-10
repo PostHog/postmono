@@ -136,6 +136,25 @@ def test_text_shows_the_deciding_step_unless_asked_for_every_step(
     assert "  - lanes: `domain:back-all` = `core`, `back:*`\n" in lanes
 
 
+def test_an_add_rule_that_widens_on_an_unknown_fact_shows_by_default(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # An add rule goes on after it claims, but a lane it cannot name widens the change before a later rule decides.
+    edits = [
+        (SHARED_RULE, '{ id = "tally", kind = "add", paths = ["shared/**"], lanes = ["svc:api"] },\n  ' + SHARED_RULE)
+    ]
+    code, out = explain(tmp_path, capsys, ["shared/core.py"], edits=edits)
+    assert code == 0
+    lanes = out[out.index("**Lanes**\n") : out.index("**Tests**\n")]
+    headlines = [line for line in lanes.splitlines() if line.startswith("- ")]
+    assert headlines == [
+        "- after 2 rules that go on: `paths[1]` `registry`, `paths[2]` `queue-links` (`--steps` prints them)",
+        "- `paths[3]` (`tally`): kind `add`, matches `shared/**`, goes on or widens",
+        "- `paths[4]` (`shared`): kind `claim`, matches `shared/**`, decides",
+    ]
+    assert "  - a lane it cannot name widens the change\n" in lanes
+
+
 def test_a_run_all_path_runs_every_target(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     tests = explained(tmp_path, capsys, "build.lock")["tests"]
     assert tests["matched_rules"] == ["run_all"]

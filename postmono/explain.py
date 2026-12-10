@@ -11,6 +11,8 @@ from postmono.planner import Obligations, Planner
 DECIDES = "decides"
 GOES_ON = "goes_on"
 MAY_GO_ON = "may_go_on"
+# An add rule goes on after it claims, but widens the whole change when a lane it claims cannot be named.
+MAY_WIDEN = "may_widen"
 # The order in which a stage's outcomes are listed.
 OUTCOMES = ("run", "run_subset", "deferred", "skipped")
 # How many target names a line of `explain` Markdown lists before it counts the rest.
@@ -217,6 +219,8 @@ class LaneExplainer:
         }
 
     def _then(self, rule: LaneRule, needs_facts: bool) -> str:
+        if rule.kind == "add" and needs_facts and rule.unavailable != "next":
+            return MAY_WIDEN
         if rule.kind in ("add", "linked"):
             return GOES_ON
         if rule.if_target is not None or (rule.evidence is not None and rule.kind == "claim"):

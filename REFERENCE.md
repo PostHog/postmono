@@ -104,8 +104,8 @@ It changes nothing and writes no file. It runs the same matching and the same pl
 The test answer reads evidence from `--evidence-dir` as `pick` does, so without it every source reads as missing and the answer widens.
 The output is Markdown that reads raw in a terminal and renders on GitHub: per path, a `### <path>` heading, then a **Lanes** and a **Tests** section, each a bullet list, with paths, globs, rule ids and lane and target names in backticks.
 Every list of names in it, in a note too, shows at most eight names, then `and <n> more`; a list of every target reads `every target`. The JSON keeps every name.
-Its lanes part shows the step that decides, after one bullet that names the earlier steps that matched the path and passed it on; `--steps` prints each of those steps in full too, with its lanes and notes as nested bullets.
-`--json` prints a list with one object per path: `path`; `lanes` (null without a `[lanes]` table) with `alias`, `steps` and `widens`, each step with `step`, `id`, `pattern`, `kind`, `refs`, `lanes`, `then` (`decides`, `goes_on` or `may_go_on`) and `unknown`; and `tests` with `starts`, `admitted_by`, `matched_rules`, `evidence`, `diagnostics`, `obligations`, `stages` and `rows`.
+Its lanes part shows the step that decides, and each `add` step that widens the change while a lane it claims cannot be named, after one bullet that names the other steps that matched the path and passed it on; `--steps` prints each of those steps in full too, with its lanes and notes as nested bullets.
+`--json` prints a list with one object per path: `path`; `lanes` (null without a `[lanes]` table) with `alias`, `steps` and `widens`, each step with `step`, `id`, `pattern`, `kind`, `refs`, `lanes`, `then` (`decides`, `goes_on`, `may_go_on` or `may_widen`) and `unknown`; and `tests` with `starts`, `admitted_by`, `matched_rules`, `evidence`, `diagnostics`, `obligations`, `stages` and `rows`.
 Its notes spell names as the policy writes them, without backticks.
 A target list is `"all"` when it holds every target.
 

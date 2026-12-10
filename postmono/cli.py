@@ -83,7 +83,14 @@ class ExplainMarkdown:
     viewer. Names go in backticks, so a `*` or `<crate>` in them renders as written. It computes nothing itself."""
 
     OUTCOME_WORDS = {"run": "run", "run_subset": "run the selector's subset", "deferred": "defer", "skipped": "skip"}
-    THEN_WORDS = {"decides": "decides", "goes_on": "goes on", "may_go_on": "may go on"}
+    THEN_WORDS = {
+        "decides": "decides",
+        "goes_on": "goes on",
+        "may_go_on": "may go on",
+        "may_widen": "goes on or widens",
+    }
+    # The steps shown without `--steps`: each can decide the lanes alone, a widening add step while a fact is unknown.
+    SHOWN = ("decides", "may_widen")
 
     def __init__(self, explanation: dict[str, Any], steps: bool) -> None:
         self.explanation = explanation
@@ -124,10 +131,10 @@ class ExplainMarkdown:
             lines.append(f"- alias {name(alias['prefix'])} -> {name(alias['to'])}: read as {name(alias['path'])}")
         shown = lanes["steps"]
         if not self.steps:
-            passed_on = [step for step in shown if step["then"] != "decides"]
+            passed_on = [step for step in shown if step["then"] not in self.SHOWN]
             if passed_on:
                 lines.append(self._passed_on(passed_on))
-            shown = [step for step in shown if step["then"] == "decides"]
+            shown = [step for step in shown if step["then"] in self.SHOWN]
         for step in shown:
             lines += self._step(step)
         if lanes["widens"] is not None:
