@@ -58,6 +58,9 @@ class LaneRefs:
         # The domains being spelled out, so a domain whose note names itself, such as a crate closure among the
         # binding lanes, stays a ref.
         self.open: set[str] = set()
+        # Domains can share subdomains, so each one is spelled out once, as LaneEngine resolves it once per file. Its
+        # notes and needs_facts were recorded the first time, so the lanes are all a later reference needs.
+        self.spelled: dict[str, list[str]] = {}
 
     def _note(self, text: str) -> None:
         if text not in self.notes:
@@ -166,12 +169,15 @@ class LaneRefs:
 
     def _domain(self, domain: Domain) -> list[str]:
         name = DOMAIN_PREFIX + domain.name
+        if name in self.spelled:
+            return list(self.spelled[name])
         if name in self.open:
             return [name]
         self.open.add(name)
         lanes = self._domain_lanes(domain, name)
         self.open.discard(name)
-        return lanes
+        self.spelled[name] = lanes
+        return list(lanes)
 
     def _ref(self, ref: str) -> list[str]:
         if ref.startswith(DOMAIN_PREFIX):

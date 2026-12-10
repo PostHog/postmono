@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from postmono.cli import EXIT_NO_PLAN, Cli
+from postmono.explain import LaneRefs
 from tests.test_pick import DEFAULT_EVIDENCE, MODEL_REPO
 
 
@@ -117,6 +118,29 @@ def test_a_narrow_domain_of_fixed_targets_decides_while_its_evidence_is_unknown(
     assert (step["id"], step["lanes"]) == ("locks", ["core", "web"])
     assert not any("cannot name" in note for note in step["unknown"])
     assert lanes["widens"] is None
+
+
+def test_a_shared_domain_is_spelled_out_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each domain names its two predecessors, so spelling every reference out again would take about 200,000 expansions.
+    chain = ['d0 = { lanes = ["core"] }', 'd1 = { lanes = ["domain:d0", "web"] }']
+    chain += [f'd{index} = {{ lanes = ["domain:d{index - 1}", "domain:d{index - 2}"] }}' for index in range(2, 25)]
+    edits = [
+        (WEB_LOCK_TRIPWIRE, '{ paths = ["web.lock"], lanes = ["domain:d24"] },'),
+        (LAST_DOMAIN, "\n".join([LAST_DOMAIN, *chain])),
+    ]
+    expanded: list[str] = []
+    spell = LaneRefs._domain_lanes
+
+    def counting(refs: LaneRefs, domain: Any, name: str) -> list[str]:
+        expanded.append(name)
+        return spell(refs, domain, name)
+
+    monkeypatch.setattr(LaneRefs, "_domain_lanes", counting)
+    step = deciding_step(explained(tmp_path, capsys, "web.lock", edits))
+    assert step["lanes"] == ["core", "web"]
+    assert len(expanded) == 25
 
 
 def test_an_excluded_markdown_file_falls_to_the_unit_rule(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
