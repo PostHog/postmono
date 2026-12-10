@@ -14,6 +14,12 @@ lane step that decides; `--steps` prints the whole walk, and `--json` prints
 every step for agents. A bad policy or path exits 2. No plan changes. See
 [Explaining a path](REFERENCE.md#explaining-a-path).
 
+**A directory git does not track is no unit.** `[units] glob` matched every directory on disk, so a cache such as
+`__pycache__` or `.ruff_cache` beside the units, ignored by git, became a unit in `pick`, `check --root` and
+`explain`. Unit discovery now skips a directory that holds no tracked file under `--root`. When git lists no tracked
+file there, as outside a repository, every matching directory still counts. A CI checkout tracks every unit it has, so
+its plans do not change.
+
 **The glossary covers the lanes.** It now defines lane, universe, family, lane fact, alias, tripwire, path rule, pass,
 inert, domain, domain ref, partition and crate, and the stage row terms `*` and `unless_*`.
 

@@ -125,6 +125,9 @@ The policy file has these tables:
 | `[model]`       | `builder`: the command that builds the full policy from this file and the repo. See [Policies built from the repo](#policies-built-from-the-repo).                                            |
 | `[[stages]]`    | One entry per stage: its `name`, `everything = true` for a stage that runs everything, and its `defer` and `after_full_pass` rows.                                                            |
 
+`[units] glob` matches directories under `--root`. A directory that holds no file git tracks there, such as a cache that a tool or an ignore rule leaves beside the units, is no unit.
+When git lists no tracked file under `--root`, as outside a repository, every matching directory is a unit.
+
 Every path list is a list of globs.
 `**` spans directories, and the last pattern that matches a path decides.
 So a `!` pattern removes what earlier patterns matched, and a later pattern adds it back.

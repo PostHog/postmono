@@ -13,7 +13,7 @@ import pytest
 from postmono.cli import EXIT_NO_PLAN, Cli, PlanExplainer
 from postmono.config import ConfigError, ConfigReader
 from postmono.globs import GlobSet
-from postmono.inputs import ChangeReader, ChangeSet, WatchedAnswerReader
+from postmono.inputs import ChangeReader, ChangeSet, Inventory, WatchedAnswerReader
 from postmono.planner import Cause
 from tests.helpers import git
 
@@ -723,6 +723,25 @@ def test_a_unit_with_the_id_of_a_suite_writes_no_plan(command: str, tmp_path: Pa
         argv += ["--out", str(out)]
     assert Cli().run(argv) == EXIT_NO_PLAN
     assert not out.exists()
+
+
+@pytest.mark.parametrize("in_git", [True, False], ids=["git-repo", "no-git"])
+def test_a_directory_git_does_not_track_is_no_unit(in_git: bool, tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    shutil.copytree(MODEL_REPO, root)
+    if in_git:
+        git(root, "init", "--quiet")
+        (root / ".gitignore").write_text("__pycache__/\n")
+        git(root, "add", ".")
+        git(root, "commit", "--quiet", "-m", "base")
+    # A cache git ignores, and a directory nobody added yet.
+    for directory in ("apps/__pycache__", "apps/.cache"):
+        (root / directory).mkdir()
+        (root / directory / "x.pyc").write_text("")
+    ids = Inventory.scan(root, ConfigReader(root / "postmono.toml").read()).ids
+    # Without git, the directories on disk are all there is to go by.
+    extra = [] if in_git else [".cache", "__pycache__"]
+    assert ids == sorted(["alpha", "beta", "delta", "gamma", *extra])
 
 
 def committed_repo(tmp_path: Path) -> Path:
