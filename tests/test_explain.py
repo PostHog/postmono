@@ -202,10 +202,26 @@ def test_an_add_rule_that_widens_on_an_unknown_fact_shows_by_default(
     headlines = [line for line in lanes.splitlines() if line.startswith("- ")]
     assert headlines == [
         "- after 2 rules that go on: `paths[1]` `registry`, `paths[2]` `queue-links` (`--steps` prints them)",
-        "- `paths[3]` (`tally`): kind `add`, matches `shared/**`, goes on or widens",
+        "- `paths[3]` (`tally`): kind `add`, matches `shared/**`, may widen",
         "- `paths[4]` (`shared`): kind `claim`, matches `shared/**`, decides",
     ]
     assert "  - a lane it cannot name widens the change\n" in lanes
+
+
+def test_a_crate_rule_that_widens_without_the_crate_inventory_shows_by_default(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The crate rule decides for a file in a crate and widens while the crates fact is unknown, so it is no step to hide.
+    code, out = explain(tmp_path, capsys, ["crates/core/src/a.rs"])
+    assert code == 0
+    lanes = out[out.index("**Lanes**\n") : out.index("**Tests**\n")]
+    headlines = [line for line in lanes.splitlines() if line.startswith("- ")]
+    assert headlines == [
+        "- after 2 rules that go on: `paths[1]` `registry`, `paths[2]` `queue-links` (`--steps` prints them)",
+        "- `paths[8]` (`crates`): kind `crate`, matches `crates/**`, may widen",
+        "- `paths[10]` (`crates-unplaced`): kind `claim`, matches `crates/**`, decides",
+    ]
+    assert "an unknown `crates` fact widens the change" in lanes
 
 
 def test_a_run_all_path_runs_every_target(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

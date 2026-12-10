@@ -11,7 +11,8 @@ from postmono.planner import Obligations, Planner
 DECIDES = "decides"
 GOES_ON = "goes_on"
 MAY_GO_ON = "may_go_on"
-# An add rule goes on after it claims, but widens the whole change when a lane it claims cannot be named.
+# A step that widens the whole change while a fact is unknown, though the walk goes on past it otherwise: an add rule
+# whose lane cannot be named, or a crate rule without the crate inventory.
 MAY_WIDEN = "may_widen"
 # The order in which a stage's outcomes are listed.
 OUTCOMES = ("run", "run_subset", "deferred", "skipped")
@@ -234,7 +235,7 @@ class LaneExplainer:
         if rule.if_target is not None or (rule.evidence is not None and rule.kind == "claim"):
             return MAY_GO_ON
         if rule.kind == "crate":
-            return MAY_GO_ON
+            return MAY_WIDEN
         if rule.kind in ("inert", "partition", "unit"):
             return DECIDES
         return MAY_GO_ON if needs_facts and rule.unavailable == "next" else DECIDES

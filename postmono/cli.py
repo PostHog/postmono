@@ -87,9 +87,9 @@ class ExplainMarkdown:
         "decides": "decides",
         "goes_on": "goes on",
         "may_go_on": "may go on",
-        "may_widen": "goes on or widens",
+        "may_widen": "may widen",
     }
-    # The steps shown without `--steps`: each can decide the lanes alone, a widening add step while a fact is unknown.
+    # The steps shown without `--steps`: each can decide the lanes alone, a widening step while a fact is unknown.
     SHOWN = ("decides", "may_widen")
 
     def __init__(self, explanation: dict[str, Any], steps: bool) -> None:
