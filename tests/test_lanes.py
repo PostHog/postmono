@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from postmono.cli import EXIT_NO_PLAN, Cli
+from postmono.cli import EXIT_NO_PLAN, Cli, LanesReport
 from postmono.config import ConfigError
 from postmono.lane_facts import LaneFacts
 from postmono.lanes import LaneEngine
@@ -508,19 +508,30 @@ def committed_root(root: Path) -> tuple[str, str]:
 def test_require_stamps_reads_an_unstamped_fact_as_unknown(
     tmp_path: Path, unstamped: tuple[str, str] | None, require: bool, missing: list[str]
 ) -> None:
-    base, head = committed_root(tmp_path)
+    base, head = "b" * 40, "c" * 40
     # The crate closure reads the crate inventory, a tree fact, and the closure answer, a diff fact.
     write_facts(tmp_path / "facts", {"affected.json": ("crates_affected", {"crates": ["users-proto"]})}, head, base)
     if unstamped is not None:
         file, key = unstamped
         path = tmp_path / "facts" / file
         path.write_text(json.dumps({**json.loads(path.read_text()), key: None}))
-    # Only a run that requires stamps resolves revisions, so the other compares the SHAs as given.
-    extra = ["--head", "HEAD", "--base", "HEAD~1", "--require-stamps"] if require else ["--head", head, "--base", base]
+    model = LaneModelReader(LANES_TOML).read()
+    facts = LaneFacts(model, tmp_path / "facts", head, base, require)
+    report = LanesReport(LaneEngine(model, facts), facts, head, model.digest).build(
+        ["crates.lock"], frozenset({"crates.lock"}), per_file=False
+    )
+    assert report["evidence_missing"] == missing
+    assert report["head"] == head
+
+
+def test_require_stamps_reads_facts_stamped_with_the_resolved_revisions(tmp_path: Path) -> None:
+    base, head = committed_root(tmp_path)
+    write_facts(tmp_path / "facts", {"affected.json": ("crates_affected", {"crates": ["users-proto"]})}, head, base)
+    extra = ["--head", "HEAD", "--base", "HEAD~1", "--require-stamps"]
     code, out = lanes_cli(tmp_path, ["crates.lock"], extra)
     assert code == 0
     report = json.loads(out.read_text())
-    assert report["evidence_missing"] == missing
+    assert report["evidence_missing"] == []
     assert report["head"] == head
 
 
