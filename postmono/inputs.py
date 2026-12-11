@@ -4,7 +4,7 @@ import hashlib
 import subprocess
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from postmono.config import Config, ConfigError
@@ -86,11 +86,15 @@ class ChangeReader:
 
     def from_file(self, path: Path) -> ChangeSet:
         try:
-            # git escapes every control character inside a quoted name, so "\n" is the only line break. splitlines()
-            # would also break on U+0085 and U+2028, which git writes raw with core.quotePath=false.
-            lines = path.read_text(encoding="utf-8").split("\n")
+            text = path.read_text(encoding="utf-8")
         except (OSError, ValueError) as error:
             raise InputError(f"cannot read diff file {path}: {error}") from error
+        return self.from_text(text)
+
+    def from_text(self, text: str) -> ChangeSet:
+        # git escapes every control character inside a quoted name, so "\n" is the only line break. splitlines() would
+        # also break on U+0085 and U+2028, which git writes raw with core.quotePath=false.
+        lines = text.split("\n")
         pairs: list[tuple[str, str]] = []
         for line in lines:
             if not line.strip():
@@ -214,9 +218,16 @@ class FactsReader:
     def from_file(self, path: Path) -> Facts:
         try:
             raw = path.read_bytes()
-            data = json.loads(raw)
-        except (OSError, ValueError, RecursionError) as error:
+        except OSError as error:
             raise InputError(f"cannot read facts {path}: {error}") from error
+        return self.from_bytes(raw, str(path))
+
+    def from_bytes(self, raw: bytes, source: str) -> Facts:
+        """Reads facts from the bytes of `source`, a file name the errors cite."""
+        try:
+            data = json.loads(raw)
+        except (ValueError, RecursionError) as error:
+            raise InputError(f"cannot read facts {source}: {error}") from error
         return self._build(data, raw)
 
     def for_stage(self, stage: str) -> Facts:
@@ -277,26 +288,32 @@ class Inventory:
 
     @classmethod
     def scan(cls, root: Path, config: Config) -> "Inventory":
+        """Lists the directories `[units] glob` matches under `root`, and the files git tracks there."""
+        directories = [
+            directory.relative_to(root).as_posix()
+            for pattern in config.unit_globs
+            for directory in sorted(root.glob(pattern))
+            if directory.is_dir()
+        ]
+        return cls.discover(directories, TrackedFiles().under(root), frozenset(suite.id for suite in config.suites))
+
+    @classmethod
+    def discover(cls, directories: list[str], tracked: list[str] | None, suite_ids: frozenset[str]) -> "Inventory":
+        """The units among `directories`, the matches of each unit glob in turn, given the files git tracks."""
         units: dict[str, Unit] = {}
-        suite_ids = {suite.id for suite in config.suites}
         # A directory that holds no tracked file, such as a cache a tool left beside the units, is no unit. When git
         # lists no tracked file under the root, as outside a repository, the directories on disk are all there is.
-        tracked = TrackedFiles().under(root)
-        directories = TrackedDirectories(tracked) if tracked else None
-        for pattern in config.unit_globs:
-            for directory in sorted(root.glob(pattern)):
-                if not directory.is_dir():
-                    continue
-                relative = directory.relative_to(root).as_posix()
-                if directories is not None and not directories.holds(relative):
-                    continue
-                unit = Unit(id=directory.name, directory=relative)
-                if unit.id in units:
-                    raise ConfigError(f"two unit directories share the id {unit.id!r}")
-                # A plan keys units and suites in one targets table, so the suite's entry would replace the unit's.
-                if unit.id in suite_ids:
-                    raise ConfigError(f"the unit directory {unit.directory!r} has the id of suite {unit.id!r}")
-                units[unit.id] = unit
+        holding = TrackedDirectories(tracked) if tracked else None
+        for directory in directories:
+            if holding is not None and not holding.holds(directory):
+                continue
+            unit = Unit(id=PurePosixPath(directory).name, directory=directory)
+            if unit.id in units:
+                raise ConfigError(f"two unit directories share the id {unit.id!r}")
+            # A plan keys units and suites in one targets table, so the suite's entry would replace the unit's.
+            if unit.id in suite_ids:
+                raise ConfigError(f"the unit directory {unit.directory!r} has the id of suite {unit.id!r}")
+            units[unit.id] = unit
         return cls(list(units.values()))
 
     def owner_of(self, file: str) -> str | None:
@@ -664,26 +681,60 @@ class WatchedAnswerReader:
         )
 
 
-class EvidenceReader:
-    """Reads evidence files. A missing or malformed file reads as unknown, which widens the plan.
+@dataclass(frozen=True)
+class EvidenceFile:
+    """One evidence file as the evidence directory gave it: its bytes, or None with the reason it gave none."""
 
-    A reach file is read only when one of its triggers is among the changed files, since nothing else uses it. Any
-    changed file counts, because a joining file that is not admitted fires its triggers too.
+    raw: bytes | None
+    reason: str = ""
+
+
+class EvidenceDirectory:
+    """Reads the bytes of every evidence file the policy names, so that EvidenceReader decides from them alone.
+
+    Evidence inside --root could come from the change it plans, so a change could narrow its own plan. Such a file is
+    not read, and neither is any file without an evidence directory.
+    """
+
+    def __init__(self, directory: Path | None, root: Path) -> None:
+        self.directory = directory
+        self.root = root
+
+    def read(self, config: Config) -> dict[str, EvidenceFile]:
+        return {source.file: self._file(source.file) for source in config.evidence}
+
+    def _file(self, file: str) -> EvidenceFile:
+        if self.directory is None:
+            return EvidenceFile(None, "no --evidence-dir given")
+        root = self.root.resolve()
+        directory = self.directory.resolve()
+        if directory.is_relative_to(root):
+            return EvidenceFile(None, f"the evidence directory {directory} is inside --root {root}")
+        path = (directory / file).resolve()
+        if path.is_relative_to(root):
+            return EvidenceFile(None, f"{file} resolves to {path}, inside --root {root}")
+        if not path.exists():
+            return EvidenceFile(None, f"{file} is missing")
+        try:
+            return EvidenceFile(path.read_bytes())
+        except OSError as error:
+            return EvidenceFile(None, f"{file} is unreadable: {error}")
+
+
+class EvidenceReader:
+    """Reads evidence from the bytes of its files. A missing or malformed file reads as unknown, which widens the plan.
+
+    A file the mapping leaves out reads as missing. A reach file is read only when one of its triggers is among the
+    changed files, since nothing else uses it. Any changed file counts, because a joining file that is not admitted
+    fires its triggers too.
     """
 
     FORMAT = 1
     # The `watched` answer of an import-graph tool that names each group's closure and the group graph itself.
     WATCHED_FORMAT = 2
 
-    def __init__(
-        self,
-        directory: Path | None,
-        root: Path,
-        revisions: Revisions,
-        require_stamps: bool,
-    ) -> None:
-        self.directory = directory
-        self.root = root
+    def __init__(self, files: Mapping[str, EvidenceFile], revisions: Revisions, require_stamps: bool) -> None:
+        self.files = files
         self.revisions = revisions
         self.require_stamps = require_stamps
         self.digests: dict[str, str] = {}
@@ -705,37 +756,15 @@ class EvidenceReader:
         links = self._links(link_sources[0].file) if link_sources else None
         return EvidenceSet(graph=graph, selectors=selectors, reach=reach, links=links, digests=dict(self.digests))
 
-    def _path(self, file: str) -> tuple[Path | None, str]:
-        """Where `file` sits, or None with the reason it may not be read.
-
-        Evidence inside --root could come from the change it plans, so a change could narrow its own plan.
-        """
-        if self.directory is None:
-            return None, "no --evidence-dir given"
-        root = self.root.resolve()
-        directory = self.directory.resolve()
-        if directory.is_relative_to(root):
-            return None, f"the evidence directory {directory} is inside --root {root}"
-        path = (directory / file).resolve()
-        if path.is_relative_to(root):
-            return None, f"{file} resolves to {path}, inside --root {root}"
-        return path, ""
-
     def _load(
         self, file: str, formats: tuple[int, ...] = (FORMAT,), reads_base: bool = False
     ) -> tuple[dict[str, Any] | None, str]:
-        path, reason = self._path(file)
-        if path is None:
-            return None, reason
-        if not path.exists():
-            return None, f"{file} is missing"
+        found = self.files.get(file, EvidenceFile(None, f"{file} is missing"))
+        if found.raw is None:
+            return None, found.reason
+        self.digests[file] = hashlib.sha256(found.raw).hexdigest()
         try:
-            raw = path.read_bytes()
-        except OSError as error:
-            return None, f"{file} is unreadable: {error}"
-        self.digests[file] = hashlib.sha256(raw).hexdigest()
-        try:
-            data = json.loads(raw)
+            data = json.loads(found.raw)
         except (ValueError, RecursionError) as error:
             return None, f"{file} is unreadable: {error}"
         if not isinstance(data, dict) or data.get("format") not in formats:

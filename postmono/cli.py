@@ -8,6 +8,7 @@ from postmono.config import Config, ConfigChecker, ConfigError, ConfigReader
 from postmono.explain import LaneExplainer, NameStyle, PathExplainer, StageExplainer
 from postmono.inputs import (
     ChangeReader,
+    EvidenceDirectory,
     EvidenceReader,
     FactsReader,
     InputError,
@@ -404,7 +405,8 @@ class Cli:
         config = self._config(args)
         model = self._lane_model(args)
         lanes = None if model is None else LaneExplainer(model, NameStyle(markdown=not args.json))
-        reader = EvidenceReader(args.evidence_dir, root, Revisions(base=None, head=None), require_stamps=False)
+        files = EvidenceDirectory(args.evidence_dir, root).read(config)
+        reader = EvidenceReader(files, Revisions(base=None, head=None), require_stamps=False)
         stages = StageExplainer(config, Inventory.scan(root, config), reader)
         explainer = PathExplainer(lanes, stages)
         explanations = [explainer.explain(path) for path in args.paths]
@@ -440,10 +442,10 @@ class Cli:
             facts_reader.check_head(facts, revisions, args.require_stamps)
         else:
             facts = FactsReader().for_stage(args.stage)
-        reader = EvidenceReader(args.evidence_dir, root, revisions, args.require_stamps)
-        evidence = reader.read(config, changes)
+        files = EvidenceDirectory(args.evidence_dir, root).read(config)
+        evidence = EvidenceReader(files, revisions, args.require_stamps).read(config, changes)
         plan = Planner(config, Inventory.scan(root, config), changes, evidence, facts).plan()
-        args.out.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n")
+        args.out.write_text(Planner.text(plan))
         if args.explain:
             sys.stdout.write("\n".join(PlanExplainer(plan).lines()) + "\n")
         return 0

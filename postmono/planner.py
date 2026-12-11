@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -737,6 +738,11 @@ class Planner:
         self.changes = changes
         self.evidence = evidence
         self.facts = facts
+
+    @staticmethod
+    def text(plan: dict[str, Any]) -> str:
+        """plan.json as written: the same plan gives the same bytes."""
+        return json.dumps(plan, indent=2, sort_keys=True) + "\n"
 
     def _bound_to_inventory(self, evidence: EvidenceSet) -> EvidenceSet:
         """Reads evidence that names a unit with no directory as unknown.
