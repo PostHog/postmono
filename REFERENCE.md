@@ -488,6 +488,7 @@ With `--require-stamps`, a missing `--base` or `--head`, a revision `git rev-par
 
 - `evidence_read` and `evidence_missing`: the evidence the change's answer and the universe consulted, and the part of it that was unknown. A caller that can produce a missing fact runs the producer and `lanes` again.
 - `tripwires`: each file a tripwire claims, with the refs it claims. A `languages` domain shows as the ref the file maps to, or `widen`.
+- `postmono_version`: the version of the postmono package that wrote the file, or null when its package metadata cannot be read. It is there for audits, such as telling which version claimed a change's lanes; no decision reads it.
 - With `--per-file`, `files`: each file's claim alone (the universe when it widens, `unknown` without one), and `per_file_evidence_missing`, the evidence those single-file runs found unknown as well.
 
 The `watched` evidence is Hoglint's format 2 `watched` answer as it writes it, read with pick's reader (`WatchedAnswerReader`) in its lane reading: a missing head, `dirty` not false, or a head other than `--head` reads as unknown; an incomplete answer, or a group without a closure, isolates no unit but keeps the graph; an unreadable graph keeps the isolated units.

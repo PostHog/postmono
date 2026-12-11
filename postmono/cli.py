@@ -1,6 +1,7 @@
 import sys
 import json
 import argparse
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -209,11 +210,15 @@ class ExplainMarkdown:
 class LanesReport:
     """Builds lanes.json: the same inputs give the same bytes."""
 
-    def __init__(self, engine: LaneEngine, facts: LaneFacts, head: str | None, digest: str) -> None:
+    def __init__(
+        self, engine: LaneEngine, facts: LaneFacts, head: str | None, digest: str, version: str | None
+    ) -> None:
         self.engine = engine
         self.facts = facts
         self.head = head
         self.digest = digest
+        # The postmono version that wrote the file, for audits. No decision reads it.
+        self.version = version
 
     def build(self, files: list[str], deleted: frozenset[str], per_file: bool) -> dict[str, Any]:
         answer = self.engine.answer(files, deleted)
@@ -226,6 +231,7 @@ class LanesReport:
             "format": 1,
             "head": self.head,
             "policy_digest": self.digest,
+            "postmono_version": self.version,
             "status": "enumerated" if targets is not None else "unknown",
             "targets": targets,
             "universe": universe,
@@ -336,6 +342,13 @@ class Cli:
             return LaneModelReader(args.model).read_declared(model=True)
         return LaneModelReader(args.config or (args.root or Path(".")) / "postmono.toml").read_declared(model=False)
 
+    def _version(self) -> str | None:
+        """The installed postmono version, or None when the package metadata is not there to read."""
+        try:
+            return metadata.version("postmono")
+        except metadata.PackageNotFoundError:
+            return None
+
     def _glob_warnings(self, checker: ConfigChecker, root: Path) -> list[str]:
         tracked = TrackedFiles().under(root)
         if tracked is None:
@@ -392,7 +405,7 @@ class Cli:
         engine = LaneEngine(model, facts)
         # A path the head tree no longer holds was deleted or renamed away.
         deleted = frozenset(file for file in files if not (root / file).exists())
-        report = LanesReport(engine, facts, head, model.digest).build(files, deleted, args.per_file)
+        report = LanesReport(engine, facts, head, model.digest, self._version()).build(files, deleted, args.per_file)
         args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
         return 0
 

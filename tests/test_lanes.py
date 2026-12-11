@@ -1,5 +1,6 @@
 import json
 import tomllib
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -388,6 +389,12 @@ def test_lanes_json_names_the_evidence_the_universe_missed(tmp_path: Path) -> No
     assert report["evidence_missing"] == ["crates"]
 
 
+def test_lanes_json_names_the_postmono_version_that_wrote_it(tmp_path: Path) -> None:
+    code, out = run_lanes(tmp_path, ["web/a.js"], {})
+    assert code == 0
+    assert json.loads(out.read_text())["postmono_version"] == metadata.version("postmono")
+
+
 def test_lanes_json_names_a_reached_fact_the_model_lacks_as_missing(tmp_path: Path) -> None:
     code, out = run_lanes(tmp_path, ["web.lock"], {"reached.json": ("reached", {"lanes": ["q:typo"]})})
     assert code == 0
@@ -517,7 +524,7 @@ def test_require_stamps_reads_an_unstamped_fact_as_unknown(
         path.write_text(json.dumps({**json.loads(path.read_text()), key: None}))
     model = LaneModelReader(LANES_TOML).read()
     facts = LaneFacts(model, tmp_path / "facts", head, base, require)
-    report = LanesReport(LaneEngine(model, facts), facts, head, model.digest).build(
+    report = LanesReport(LaneEngine(model, facts), facts, head, model.digest, None).build(
         ["crates.lock"], frozenset({"crates.lock"}), per_file=False
     )
     assert report["evidence_missing"] == missing
