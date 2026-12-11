@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+**`lanes.json` names the postmono version that wrote it.** A new `postmono_version` field holds the version of the
+installed postmono package, or null when its package metadata cannot be read. It is there for audits, such as telling
+which version claimed a change's lanes after an upgrade; no decision reads it, so no lane answer changes. See
+[Lanes](REFERENCE.md#lanes).
+
 ## 0.3.1
 
 **`postmono explain` matches the lane engine in six more cases.** A domain `exclude` with a family wildcard, such as
