@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.1
+
+**`postmono explain` matches the lane engine in six more cases.** A domain `exclude` with a family wildcard, such as
+`svc:*`, now removes that family's members, so `explain` no longer names a lane such as `svc:api` that the engine leaves
+out, and it keeps a target that only shares the family's prefix, such as `svc:reserved`, which the engine leaves out
+only while the family's fact names it. An `add` rule whose lanes only a fact can name, without `unavailable = "next"`,
+widens the change while that fact is unknown, and so does a `crate` rule while the crate inventory is unknown: such a
+step now reads `may_widen` ("may widen"), and the default output shows it next to the step that decides. A `narrow`
+domain of fixed targets resolves while its evidence is unknown, so a claim of it no longer reads as one that hands the
+file on or widens. A domain that others share is spelled out once per path, so a deep chain of shared domains no longer
+takes exponential time. The unit notes say that a detached unit, one the `units.detached` fact lists and no unit
+imports, claims only its own backend lane. No plan or lane answer changes. See [Explaining a
+path](REFERENCE.md#explaining-a-path).
+
 ## 0.3.0
 
 **`postmono explain` says which rules decide a path.** It takes one or more repo paths and the policy as `pick` and

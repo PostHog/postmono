@@ -11,6 +11,9 @@ from postmono.planner import Obligations, Planner
 DECIDES = "decides"
 GOES_ON = "goes_on"
 MAY_GO_ON = "may_go_on"
+# A step that widens the whole change while a fact is unknown, though the walk goes on past it otherwise: an add rule
+# whose lane cannot be named, or a crate rule without the crate inventory.
+MAY_WIDEN = "may_widen"
 # The order in which a stage's outcomes are listed.
 OUTCOMES = ("run", "run_subset", "deferred", "skipped")
 # How many target names a line of `explain` Markdown lists before it counts the rest.
@@ -42,8 +45,9 @@ class LaneRefs:
     """Spells out lane refs for one path, the way LaneEngine resolves them, without reading a lane fact.
 
     A `domain:` ref of kind `lanes` becomes the lanes it names. A ref whose lanes only a fact can name stays as
-    written, and a note says what decides it. `needs_facts` says whether any ref depends on a fact, so it may not be
-    named.
+    written, and a note says what decides it. `needs_facts` says whether any ref depends on a fact to be named at
+    all, so it may not be named. Evidence that only narrows named lanes, as a `narrow` domain's does, leaves the refs
+    resolvable while it is unknown, so it shows in a note and not in `needs_facts`.
     """
 
     def __init__(self, model: LaneModel, path: str, style: NameStyle) -> None:
@@ -55,6 +59,12 @@ class LaneRefs:
         # The domains being spelled out, so a domain whose note names itself, such as a crate closure among the
         # binding lanes, stays a ref.
         self.open: set[str] = set()
+        # Domains can share subdomains, so each one is spelled out once, as LaneEngine resolves it once per file. Its
+        # notes and needs_facts were recorded the first time, so the lanes are all a later reference needs.
+        self.spelled: dict[str, list[str]] = {}
+        # Every domain the guard on `open` left as a ref, in order. An expansion that left a domain other than its own
+        # as a ref is cut short, so it is not cached: spelled out later, after that domain closes, it differs.
+        self.cut: list[str] = []
 
     def _note(self, text: str) -> None:
         if text not in self.notes:
@@ -71,15 +81,17 @@ class LaneRefs:
             return
         if lane in self.model.targets:
             return
-        family = self.model.family_of(lane)
-        if family is None:
-            return
-        fact = self.model.families[family]
-        if lane == family + "*":
+        wildcard = self.model.wildcard_family(lane)
+        if wildcard is not None:
+            fact = self.model.families[wildcard]
             self._note(f"{name(lane)} is one lane per name in the {name(fact)} fact")
             # The units fact is required, so only another family's fact can leave a wildcard unnamed.
             self.needs_facts = self.needs_facts or fact != self.model.units_evidence
             return
+        family = self.model.family_of(lane)
+        if family is None:
+            return
+        fact = self.model.families[family]
         self.needs_facts = True
         self._note(f"{name(lane)} is a lane only while the {name(fact)} fact names {name(lane[len(family) :])}")
 
@@ -115,20 +127,45 @@ class LaneRefs:
             "domains cannot be named"
         )
 
+    def _covers(self, excluded: str, lane: str) -> bool:
+        """Whether an excluded lane can take this one out. LaneEngine spells a family wildcard out to every member
+        before it subtracts, so `svc:*` takes out `svc:api`."""
+        family = self.model.wildcard_family(excluded)
+        return excluded == lane or (family is not None and lane.startswith(family))
+
+    def _kept(self, lane: str, excluded: list[str], name: str) -> bool:
+        """Whether the domain keeps a lane after its exclusions. A target that only shares a family's prefix is no
+        member of it, so a wildcard takes it out only while the family's fact happens to name it, which explain
+        cannot read: it keeps the target and says so."""
+        covering = [out for out in excluded if self._covers(out, lane)]
+        if not covering:
+            return True
+        if lane in covering:
+            return False
+        if lane not in self.model.targets and self.model.conditional(lane) is None:
+            return False
+        family = self.model.wildcard_family(covering[0]) or ""
+        style = self.style
+        self._note(
+            f"{style.name(name)} leaves out {style.name(lane)} only while the {style.name(self.model.families[family])} "
+            f"fact names {style.name(lane[len(family) :])}"
+        )
+        return True
+
     def _lanes_domain(self, domain: Domain, name: str) -> list[str]:
         lanes = self.expand(domain.lanes)
         excluded = self.expand(domain.exclude)
-        unmatched = [lane for lane in excluded if lane not in lanes]
+        unmatched = [out for out in excluded if not any(self._covers(out, lane) for lane in lanes)]
         if unmatched:
             self._note(f"{self.style.name(name)} leaves out {self.style.names(unmatched)}")
-        return [lane for lane in lanes if lane not in excluded]
+        return [lane for lane in lanes if self._kept(lane, excluded, name)]
 
     def _domain_lanes(self, domain: Domain, name: str) -> list[str]:
         if domain.kind == "lanes":
             return self._lanes_domain(domain, name)
-        self.needs_facts = True
         style = self.style
         if domain.kind == "narrow":
+            # Unknown narrowing evidence keeps the lanes, so only refs that need a fact can fail to be named.
             lanes = self.expand(domain.lanes)
             narrowable = style.names(self.expand(domain.narrowable))
             self._note(
@@ -136,6 +173,7 @@ class LaneRefs:
                 "not name; while that fact is unknown, or names a lane outside the universe, it drops none"
             )
             return lanes
+        self.needs_facts = True
         if domain.kind == "widen":
             self._note(f"{style.name(name)} widens the change to every lane")
         elif domain.kind == "universe":
@@ -154,12 +192,18 @@ class LaneRefs:
 
     def _domain(self, domain: Domain) -> list[str]:
         name = DOMAIN_PREFIX + domain.name
+        if name in self.spelled:
+            return list(self.spelled[name])
         if name in self.open:
+            self.cut.append(name)
             return [name]
         self.open.add(name)
+        cuts_before = len(self.cut)
         lanes = self._domain_lanes(domain, name)
         self.open.discard(name)
-        return lanes
+        if all(cut == name for cut in self.cut[cuts_before:]):
+            self.spelled[name] = lanes
+        return list(lanes)
 
     def _ref(self, ref: str) -> list[str]:
         if ref.startswith(DOMAIN_PREFIX):
@@ -209,12 +253,14 @@ class LaneExplainer:
         }
 
     def _then(self, rule: LaneRule, needs_facts: bool) -> str:
+        if rule.kind == "add" and needs_facts and rule.unavailable != "next":
+            return MAY_WIDEN
         if rule.kind in ("add", "linked"):
             return GOES_ON
         if rule.if_target is not None or (rule.evidence is not None and rule.kind == "claim"):
             return MAY_GO_ON
         if rule.kind == "crate":
-            return MAY_GO_ON
+            return MAY_WIDEN
         if rule.kind in ("inert", "partition", "unit"):
             return DECIDES
         return MAY_GO_ON if needs_facts and rule.unavailable == "next" else DECIDES
@@ -289,8 +335,11 @@ class LaneExplainer:
             "name widens the change",
             f"a backend file claims {name(backend_lane)} and the backend lane of every unit that imports the unit, "
             f"directly or through others, by the {name(units.graph)} fact; a file of an isolated unit outside its "
-            f"watched files and {contract} adds no importer; a deleted file, a unit the graph leaves out, or an "
-            f"unknown graph claims {all_backend} instead",
+            f"watched files and {contract} adds no importer; a deleted file, a unit the graph leaves out and that is "
+            f"not detached, or an unknown graph claims {all_backend} instead",
+            f"a unit the {name(units.graph)} fact leaves out, and that no unit there imports, is detached while the "
+            f"{name(units.detached)} fact lists {name(units.root + '/' + unit)}: its backend file claims "
+            f"{name(backend_lane)} alone",
             f"a frontend file claims {name(frontend_lane)}; a file that is neither claims both, less the frontend "
             f"lane for markdown and the backend lane for a file of the unit's {name(units.workspace_evidence)} "
             "packages",

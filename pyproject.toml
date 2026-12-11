@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "postmono"
-version = "0.3.0"
+version = "0.3.1"
 description = "Applies a monorepo's test policy to the evidence about one change and writes the plan of suites to run"
 readme = "README.md"
 license = "MIT"

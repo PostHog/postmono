@@ -5,31 +5,49 @@ from typing import Any
 import pytest
 
 from postmono.cli import EXIT_NO_PLAN, Cli
+from postmono.explain import LaneRefs
 from tests.test_pick import DEFAULT_EVIDENCE, MODEL_REPO
 
 
-def policy(directory: Path) -> Path:
-    """The model policy with its lanes table, in one file, as a repo that uses both commands keeps it."""
+def policy(directory: Path, edits: list[tuple[str, str]] | None = None) -> Path:
+    """The model policy with its lanes table, in one file, as a repo that uses both commands keeps it. Each `(old, new)`
+    edit is applied once, for a case that needs a rule or domain the model lacks."""
     text = (MODEL_REPO / "postmono.toml").read_text() + "\n" + (MODEL_REPO / "lanes.toml").read_text()
+    for old, new in edits or []:
+        assert old in text, f"policy edit finds no {old!r}"
+        text = text.replace(old, new, 1)
     path = directory / "postmono.toml"
     path.write_text(text)
     return path
 
 
+# Anchors in the model's lanes table for a case that adds a rule or a domain.
+LAST_DOMAIN = 'rust = { lanes = ["crate:*"] }'
+WEB_LOCK_TRIPWIRE = '{ paths = ["web.lock"], lanes = ["domain:web-lock"] },'
+SHARED_RULE = '{ id = "shared", paths = ["shared/**"], lanes = ["domain:back-all"] },'
+
+
 def explain(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], paths: list[str], extra: list[str] | None = None
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    paths: list[str],
+    extra: list[str] | None = None,
+    edits: list[tuple[str, str]] | None = None,
 ) -> tuple[int, str]:
     evidence = tmp_path / "evidence"
     evidence.mkdir(exist_ok=True)
     for name, content in DEFAULT_EVIDENCE.items():
         (evidence / name).write_text(json.dumps(content))
-    argv = ["explain", "--root", str(MODEL_REPO), "--config", str(policy(tmp_path)), "--evidence-dir", str(evidence)]
+    config = policy(tmp_path, edits)
+    argv = ["explain", "--root", str(MODEL_REPO), "--config", str(config), "--evidence-dir", str(evidence)]
     code = Cli().run([*argv, *(extra or []), *paths])
     return code, capsys.readouterr().out
 
 
-def explained(tmp_path: Path, capsys: pytest.CaptureFixture[str], path: str) -> dict[str, Any]:
-    code, out = explain(tmp_path, capsys, [path], ["--json"])
+def explained(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], path: str, edits: list[tuple[str, str]] | None = None
+) -> dict[str, Any]:
+    code, out = explain(tmp_path, capsys, [path], ["--json"], edits)
     assert code == 0
     [explanation] = json.loads(out)
     return explanation
@@ -72,6 +90,86 @@ def test_a_domain_is_spelled_out_less_its_exclusions(tmp_path: Path, capsys: pyt
     assert "svc:* is one lane per name in the services fact" in step["unknown"]
 
 
+def test_a_family_wildcard_exclusion_removes_its_members(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    some = '{ lanes = ["svc:api", "svc:reserved", "core"], exclude = ["svc:*"] }'
+    edits = [
+        ('targets = ["core",', 'targets = ["svc:reserved", "core",'),
+        (WEB_LOCK_TRIPWIRE, '{ paths = ["web.lock"], lanes = ["domain:some"] },'),
+        (LAST_DOMAIN, LAST_DOMAIN + f"\nsome = {some}"),
+    ]
+    step = deciding_step(explained(tmp_path, capsys, "web.lock", edits))
+    # LaneEngine spells svc:* out to every service before it subtracts, so svc:api goes too. The target svc:reserved
+    # only shares the prefix, so it goes only while the services fact happens to name reserved.
+    assert step["lanes"] == ["svc:reserved", "core"]
+    assert "domain:some leaves out svc:reserved only while the services fact names reserved" in step["unknown"]
+
+
+def test_a_narrow_domain_of_fixed_targets_decides_while_its_evidence_is_unknown(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Unknown narrowing evidence keeps the domain's lanes, so the claim resolves and never hands the file on.
+    narrowed = '{ kind = "narrow", lanes = ["core", "web"], narrowable = ["web"], evidence = "reached" }'
+    edits = [
+        (
+            SHARED_RULE,
+            SHARED_RULE
+            + '\n  { id = "locks", paths = ["locks/**"], lanes = ["domain:narrowed"], unavailable = "next" },',
+        ),
+        (LAST_DOMAIN, LAST_DOMAIN + f"\nnarrowed = {narrowed}"),
+    ]
+    lanes = explained(tmp_path, capsys, "locks/a.txt", edits)["lanes"]
+    step = deciding_step({"lanes": lanes})
+    assert (step["id"], step["lanes"]) == ("locks", ["core", "web"])
+    assert not any("cannot name" in note for note in step["unknown"])
+    assert lanes["widens"] is None
+
+
+def test_a_shared_domain_is_spelled_out_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each domain names its two predecessors, so spelling every reference out again would take about 200,000 expansions.
+    chain = ['d0 = { lanes = ["core"] }', 'd1 = { lanes = ["domain:d0", "web"] }']
+    chain += [f'd{index} = {{ lanes = ["domain:d{index - 1}", "domain:d{index - 2}"] }}' for index in range(2, 25)]
+    edits = [
+        (WEB_LOCK_TRIPWIRE, '{ paths = ["web.lock"], lanes = ["domain:d24"] },'),
+        (LAST_DOMAIN, "\n".join([LAST_DOMAIN, *chain])),
+    ]
+    expanded: list[str] = []
+    spell = LaneRefs._domain_lanes
+
+    def counting(refs: LaneRefs, domain: Any, name: str) -> list[str]:
+        expanded.append(name)
+        return spell(refs, domain, name)
+
+    monkeypatch.setattr(LaneRefs, "_domain_lanes", counting)
+    step = deciding_step(explained(tmp_path, capsys, "web.lock", edits))
+    assert step["lanes"] == ["core", "web"]
+    assert len(expanded) == 25
+
+
+def test_a_domain_cut_short_by_the_crate_closure_is_spelled_out_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Spelling a out reaches the closure, whose binding lanes reach b and through it a again, which stays a ref. That
+    # partial b must not stand in for b once a is spelled out.
+    edits = [
+        (WEB_LOCK_TRIPWIRE, '{ paths = ["web.lock"], lanes = ["domain:a", "domain:b"] },'),
+        (LAST_DOMAIN, LAST_DOMAIN + '\na = { lanes = ["core", "domain:lock"] }\nb = { lanes = ["domain:a", "web"] }'),
+        ('binding_lanes = ["domain:queue"]', 'binding_lanes = ["domain:b"]'),
+    ]
+    step = deciding_step(explained(tmp_path, capsys, "web.lock", edits))
+    assert step["lanes"] == ["core", "domain:lock", "web"]
+
+
+def test_a_detached_unit_claims_only_its_own_backend_lane(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # LaneEngine checks for a detached unit before it reads a unit the graph leaves out as one with unknown importers.
+    step = deciding_step(explained(tmp_path, capsys, "apps/epsilon/server/a.py"))
+    assert (
+        "a unit the graph fact leaves out, and that no unit there imports, is detached while the ignores fact lists "
+        "apps/epsilon: its backend file claims back:epsilon alone"
+    ) in step["unknown"]
+
+
 def test_an_excluded_markdown_file_falls_to_the_unit_rule(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     # The prose rule's `!apps/**/guides/**` removes the file, so the walk passes it by.
     step = deciding_step(explained(tmp_path, capsys, "apps/alpha/guides/a.md"))
@@ -107,6 +205,41 @@ def test_text_shows_the_deciding_step_unless_asked_for_every_step(
         ]
     # In backticks, `*` renders as written rather than as emphasis.
     assert "  - lanes: `domain:back-all` = `core`, `back:*`\n" in lanes
+
+
+def test_an_add_rule_that_widens_on_an_unknown_fact_shows_by_default(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # An add rule goes on after it claims, but a lane it cannot name widens the change before a later rule decides.
+    edits = [
+        (SHARED_RULE, '{ id = "tally", kind = "add", paths = ["shared/**"], lanes = ["svc:api"] },\n  ' + SHARED_RULE)
+    ]
+    code, out = explain(tmp_path, capsys, ["shared/core.py"], edits=edits)
+    assert code == 0
+    lanes = out[out.index("**Lanes**\n") : out.index("**Tests**\n")]
+    headlines = [line for line in lanes.splitlines() if line.startswith("- ")]
+    assert headlines == [
+        "- after 2 rules that go on: `paths[1]` `registry`, `paths[2]` `queue-links` (`--steps` prints them)",
+        "- `paths[3]` (`tally`): kind `add`, matches `shared/**`, may widen",
+        "- `paths[4]` (`shared`): kind `claim`, matches `shared/**`, decides",
+    ]
+    assert "  - a lane it cannot name widens the change\n" in lanes
+
+
+def test_a_crate_rule_that_widens_without_the_crate_inventory_shows_by_default(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The crate rule decides for a file in a crate and widens while the crates fact is unknown, so it is no step to hide.
+    code, out = explain(tmp_path, capsys, ["crates/core/src/a.rs"])
+    assert code == 0
+    lanes = out[out.index("**Lanes**\n") : out.index("**Tests**\n")]
+    headlines = [line for line in lanes.splitlines() if line.startswith("- ")]
+    assert headlines == [
+        "- after 2 rules that go on: `paths[1]` `registry`, `paths[2]` `queue-links` (`--steps` prints them)",
+        "- `paths[8]` (`crates`): kind `crate`, matches `crates/**`, may widen",
+        "- `paths[10]` (`crates-unplaced`): kind `claim`, matches `crates/**`, decides",
+    ]
+    assert "an unknown `crates` fact widens the change" in lanes
 
 
 def test_a_run_all_path_runs_every_target(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
