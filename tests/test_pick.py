@@ -4,6 +4,7 @@ import json
 import shutil
 import hashlib
 import tomllib
+import functools
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -11,10 +12,20 @@ from typing import Any
 import pytest
 
 from postmono.cli import EXIT_NO_PLAN, Cli, PlanExplainer
-from postmono.config import ConfigError, ConfigReader
+from postmono.config import Config, ConfigError, ConfigReader
 from postmono.globs import GlobSet
-from postmono.inputs import ChangeReader, ChangeSet, Inventory, WatchedAnswerReader
-from postmono.planner import Cause
+from postmono.inputs import (
+    ChangeReader,
+    ChangeSet,
+    EvidenceFile,
+    EvidenceReader,
+    FactsReader,
+    Inventory,
+    Revisions,
+    TrackedFiles,
+    WatchedAnswerReader,
+)
+from postmono.planner import Cause, Planner
 from tests.helpers import git
 
 TESTS = Path(__file__).parent
@@ -23,6 +34,8 @@ CASES_FILE = TESTS / "cases.json"
 EXPECTED_FILE = TESTS / "expected.json"
 CASES: dict[str, dict[str, Any]] = json.loads(CASES_FILE.read_text())
 CORE = TESTS.parent / "postmono"
+# Listed once: no case changes the model monorepo's tree.
+MODEL_TRACKED = TrackedFiles().under(MODEL_REPO)
 
 # A case names only the evidence it changes. Every other file takes this default, and null removes it.
 DEFAULT_EVIDENCE: dict[str, Any] = {
@@ -62,7 +75,22 @@ def edited_policy(config: Path, edits: list[list[str]], workdir: Path) -> Path:
     return edited
 
 
+@functools.cache
+def model_inventory(unit_globs: tuple[str, ...], suite_ids: frozenset[str]) -> Inventory:
+    """The model monorepo's units, listed once per unit globs and suites: no case changes its tree."""
+    directories = [
+        directory.relative_to(MODEL_REPO).as_posix()
+        for pattern in unit_globs
+        for directory in sorted(MODEL_REPO.glob(pattern))
+        if directory.is_dir()
+    ]
+    return Inventory.discover(directories, MODEL_TRACKED, suite_ids)
+
+
 class CaseRun:
+    """One case against the model monorepo. `plan` decides in memory, as the core does; `pick` runs the command on
+    files, as CI does."""
+
     def __init__(
         self,
         case: dict[str, Any],
@@ -76,22 +104,43 @@ class CaseRun:
         workdir.mkdir(parents=True, exist_ok=True)
         self.config = edited_policy(config, case["policy_edits"], workdir) if "policy_edits" in case else config
         evidence = {**DEFAULT_EVIDENCE, **self.case.get("evidence", {})}
-        for name, content in evidence.items():
-            if content is not None:
-                (workdir / name).write_text(json.dumps(content))
-        (workdir / "diff.txt").write_text("".join(line + "\n" for line in self.case["diff"]))
+        self.evidence = {name: json.dumps(content) for name, content in evidence.items() if content is not None}
+        self.diff = "".join(line + "\n" for line in self.case["diff"])
 
-    def facts(self) -> dict[str, Any]:
+    def facts(self, stage: str | None = None, full_pass: bool | None = None) -> dict[str, Any]:
         if "facts" in self.case:
-            return self.case["facts"]
-        return {"stage": self.case["stage"], "full_pass": False, "skips": {}, "stage_source": "test"}
-
-    def pick(self, stage: str | None = None, full_pass: bool | None = None) -> tuple[dict[str, Any], bytes]:
-        facts = self.facts()
+            facts = self.case["facts"]
+        else:
+            facts = {"stage": self.case["stage"], "full_pass": False, "skips": {}, "stage_source": "test"}
         if stage is not None:
             facts = {**facts, "stage": stage}
         if full_pass is not None:
             facts = {**facts, "full_pass": full_pass}
+        return facts
+
+    @functools.cached_property
+    def policy(self) -> Config:
+        if self.model_path is not None:
+            return ConfigReader(self.model_path).read_model()
+        return ConfigReader(self.config).read()
+
+    def plan(self, stage: str | None = None, full_pass: bool | None = None) -> tuple[dict[str, Any], str]:
+        """The plan and its text, from the case's inputs in memory."""
+        config = self.policy
+        facts = FactsReader().from_bytes(json.dumps(self.facts(stage, full_pass)).encode(), "facts.json")
+        files = {name: EvidenceFile(text.encode()) for name, text in self.evidence.items()}
+        changes = ChangeReader().from_text(self.diff)
+        evidence = EvidenceReader(files, Revisions(base=None, head=None), require_stamps=False).read(config, changes)
+        inventory = model_inventory(config.unit_globs, frozenset(suite.id for suite in config.suites))
+        plan = Planner(config, inventory, changes, evidence, facts).plan()
+        return plan, Planner.text(plan)
+
+    def pick(self, stage: str | None = None, full_pass: bool | None = None) -> tuple[dict[str, Any], bytes]:
+        """The plan `postmono pick` writes from the case's inputs in files."""
+        for name, text in self.evidence.items():
+            (self.workdir / name).write_text(text)
+        (self.workdir / "diff.txt").write_text(self.diff)
+        facts = self.facts(stage, full_pass)
         facts_file = self.workdir / f"facts-{facts['stage']}-{facts['full_pass']}.json"
         facts_file.write_text(json.dumps(facts))
         out = self.workdir / f"plan-{facts['stage']}-{facts['full_pass']}.json"
@@ -115,10 +164,13 @@ def update_expected(name: str, plan: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_case_matches_reviewed_plan(name: str, tmp_path: Path) -> None:
-    plan, _ = CaseRun(CASES[name], tmp_path).pick()
+    run = CaseRun(CASES[name], tmp_path)
+    plan, raw = run.pick()
     if os.environ.get("POSTMONO_UPDATE_EXPECTED") == "1":
         update_expected(name, plan)
     assert plan == json.loads(EXPECTED_FILE.read_text())[name]
+    # The other tests plan in memory, so the core must give the bytes the command writes.
+    assert run.plan()[1].encode() == raw
 
 
 def defers_nothing(stage: dict[str, Any]) -> bool:
@@ -130,12 +182,12 @@ def test_invariants_hold_on_every_stage(name: str, tmp_path: Path) -> None:
     run = CaseRun(CASES[name], tmp_path)
     by_stage = {stage["name"]: stage for stage in stages()}
     plans = {
-        (name, full_pass): run.pick(stage=name, full_pass=full_pass) for name in by_stage for full_pass in (False, True)
+        (name, full_pass): run.plan(stage=name, full_pass=full_pass) for name in by_stage for full_pass in (False, True)
     }
     selector = {**DEFAULT_EVIDENCE, **run.case.get("evidence", {})}["chooser.json"]
     selector_trusted = selector is not None and selector["status"] == "ok"
     for (name, full_pass), (plan, raw) in plans.items():
-        assert run.pick(stage=name, full_pass=full_pass)[1] == raw, "two runs gave different bytes"
+        assert run.plan(stage=name, full_pass=full_pass)[1] == raw, "two runs gave different bytes"
         stage = by_stage[name]
         if not plan["admission"]["started"]:
             assert plan["reached"] == [], "a plan that nothing started reached units"
