@@ -347,7 +347,7 @@ The job that resolves the stage writes it:
 
 ```json
 {
-  "stage": "ready",
+  "stage": "review",
   "full_pass": false,
   "skips": { "some_unit": "quarantined" },
   "stage_source": "pull_request",
