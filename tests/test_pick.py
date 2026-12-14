@@ -4,6 +4,7 @@ import json
 import shutil
 import hashlib
 import tomllib
+import functools
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -11,10 +12,21 @@ from typing import Any
 import pytest
 
 from postmono.cli import EXIT_NO_PLAN, Cli, PlanExplainer
-from postmono.config import ConfigError, ConfigReader
+from postmono.config import Config, ConfigError, ConfigReader
 from postmono.globs import GlobSet
-from postmono.inputs import ChangeReader, ChangeSet, Inventory, WatchedAnswerReader
-from postmono.planner import Cause
+from postmono.inputs import (
+    ChangeReader,
+    ChangeSet,
+    EvidenceFile,
+    EvidenceReader,
+    FactsReader,
+    InputError,
+    Inventory,
+    Revisions,
+    TrackedFiles,
+    WatchedAnswerReader,
+)
+from postmono.planner import Cause, Planner
 from tests.helpers import git
 
 TESTS = Path(__file__).parent
@@ -23,6 +35,8 @@ CASES_FILE = TESTS / "cases.json"
 EXPECTED_FILE = TESTS / "expected.json"
 CASES: dict[str, dict[str, Any]] = json.loads(CASES_FILE.read_text())
 CORE = TESTS.parent / "postmono"
+# Listed once: no case changes the model monorepo's tree.
+MODEL_TRACKED = TrackedFiles().under(MODEL_REPO)
 
 # A case names only the evidence it changes. Every other file takes this default, and null removes it.
 DEFAULT_EVIDENCE: dict[str, Any] = {
@@ -62,7 +76,22 @@ def edited_policy(config: Path, edits: list[list[str]], workdir: Path) -> Path:
     return edited
 
 
+@functools.cache
+def model_inventory(unit_globs: tuple[str, ...], suite_ids: frozenset[str]) -> Inventory:
+    """The model monorepo's units, listed once per unit globs and suites: no case changes its tree."""
+    directories = [
+        directory.relative_to(MODEL_REPO).as_posix()
+        for pattern in unit_globs
+        for directory in sorted(MODEL_REPO.glob(pattern))
+        if directory.is_dir()
+    ]
+    return Inventory.discover(directories, MODEL_TRACKED, suite_ids)
+
+
 class CaseRun:
+    """One case against the model monorepo. `plan` decides in memory, as the core does; `pick` runs the command on
+    files, as CI does."""
+
     def __init__(
         self,
         case: dict[str, Any],
@@ -76,22 +105,55 @@ class CaseRun:
         workdir.mkdir(parents=True, exist_ok=True)
         self.config = edited_policy(config, case["policy_edits"], workdir) if "policy_edits" in case else config
         evidence = {**DEFAULT_EVIDENCE, **self.case.get("evidence", {})}
-        for name, content in evidence.items():
-            if content is not None:
-                (workdir / name).write_text(json.dumps(content))
-        (workdir / "diff.txt").write_text("".join(line + "\n" for line in self.case["diff"]))
+        self.evidence = {name: json.dumps(content) for name, content in evidence.items() if content is not None}
+        self.diff = "".join(line + "\n" for line in self.case["diff"])
 
-    def facts(self) -> dict[str, Any]:
+    def facts(self, stage: str | None = None, full_pass: bool | None = None) -> dict[str, Any]:
         if "facts" in self.case:
-            return self.case["facts"]
-        return {"stage": self.case["stage"], "full_pass": False, "skips": {}, "stage_source": "test"}
-
-    def pick(self, stage: str | None = None, full_pass: bool | None = None) -> tuple[dict[str, Any], bytes]:
-        facts = self.facts()
+            facts = self.case["facts"]
+        else:
+            facts = {"stage": self.case["stage"], "full_pass": False, "skips": {}, "stage_source": "test"}
         if stage is not None:
             facts = {**facts, "stage": stage}
         if full_pass is not None:
             facts = {**facts, "full_pass": full_pass}
+        return facts
+
+    @functools.cached_property
+    def policy(self) -> Config:
+        if self.model_path is not None:
+            return ConfigReader(self.model_path).read_model()
+        return ConfigReader(self.config).read()
+
+    def plan(
+        self,
+        stage: str | None = None,
+        full_pass: bool | None = None,
+        revisions: Revisions | None = None,
+        require_stamps: bool = False,
+    ) -> tuple[dict[str, Any], str]:
+        """The plan and its text, from the case's inputs in memory. Without `revisions` it plans a diff file, which
+        names no revision."""
+        config = self.policy
+        revisions = revisions or Revisions(base=None, head=None)
+        facts_reader = FactsReader()
+        facts = facts_reader.from_bytes(json.dumps(self.facts(stage, full_pass)).encode(), "facts.json")
+        # A case without facts plans as `--stage` does, with no head to compare.
+        if "facts" in self.case:
+            facts_reader.check_head(facts, revisions, require_stamps)
+        files = {name: EvidenceFile(text.encode()) for name, text in self.evidence.items()}
+        changes = ChangeReader().from_text(self.diff)
+        evidence = EvidenceReader(files, revisions, require_stamps).read(config, changes)
+        inventory = model_inventory(config.unit_globs, frozenset(suite.id for suite in config.suites))
+        plan = Planner(config, inventory, changes, evidence, facts).plan()
+        return plan, Planner.text(plan)
+
+    def pick(self, stage: str | None = None, full_pass: bool | None = None) -> tuple[dict[str, Any], bytes]:
+        """The plan `postmono pick` writes from the case's inputs in files."""
+        for name, text in self.evidence.items():
+            (self.workdir / name).write_text(text)
+        (self.workdir / "diff.txt").write_text(self.diff)
+        facts = self.facts(stage, full_pass)
         facts_file = self.workdir / f"facts-{facts['stage']}-{facts['full_pass']}.json"
         facts_file.write_text(json.dumps(facts))
         out = self.workdir / f"plan-{facts['stage']}-{facts['full_pass']}.json"
@@ -115,10 +177,13 @@ def update_expected(name: str, plan: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_case_matches_reviewed_plan(name: str, tmp_path: Path) -> None:
-    plan, _ = CaseRun(CASES[name], tmp_path).pick()
+    run = CaseRun(CASES[name], tmp_path)
+    plan, raw = run.pick()
     if os.environ.get("POSTMONO_UPDATE_EXPECTED") == "1":
         update_expected(name, plan)
     assert plan == json.loads(EXPECTED_FILE.read_text())[name]
+    # The other tests plan in memory, so the core must give the bytes the command writes.
+    assert run.plan()[1].encode() == raw
 
 
 def defers_nothing(stage: dict[str, Any]) -> bool:
@@ -130,12 +195,12 @@ def test_invariants_hold_on_every_stage(name: str, tmp_path: Path) -> None:
     run = CaseRun(CASES[name], tmp_path)
     by_stage = {stage["name"]: stage for stage in stages()}
     plans = {
-        (name, full_pass): run.pick(stage=name, full_pass=full_pass) for name in by_stage for full_pass in (False, True)
+        (name, full_pass): run.plan(stage=name, full_pass=full_pass) for name in by_stage for full_pass in (False, True)
     }
     selector = {**DEFAULT_EVIDENCE, **run.case.get("evidence", {})}["chooser.json"]
     selector_trusted = selector is not None and selector["status"] == "ok"
     for (name, full_pass), (plan, raw) in plans.items():
-        assert run.pick(stage=name, full_pass=full_pass)[1] == raw, "two runs gave different bytes"
+        assert run.plan(stage=name, full_pass=full_pass)[1] == raw, "two runs gave different bytes"
         stage = by_stage[name]
         if not plan["admission"]["started"]:
             assert plan["reached"] == [], "a plan that nothing started reached units"
@@ -257,7 +322,7 @@ def test_plan_names_ignored_files_each_widening_and_each_files_rules(
     line: str | None,
     tmp_path: Path,
 ) -> None:
-    plan, _ = CaseRun(CASES[name], tmp_path).pick()
+    plan, _ = CaseRun(CASES[name], tmp_path).plan()
     assert plan["admission"]["ignored"] == ignored
     assert file in plan["files"]
     assert plan["diagnostics"] == ([diagnostic] if diagnostic else [])
@@ -271,7 +336,7 @@ def test_shared_selector_answers_each_suite_only_for_its_own_variants(tmp_path: 
     config = tmp_path / "postmono.toml"
     config.write_text(text + '\n[suites.edge]\nvariants = ["wide"]\nsubset_from = "chooser"\n')
     case = {"stage": "review", "diff": ["M\tshared/core.py"]}
-    plan, _ = CaseRun(case, tmp_path / "run", config).pick()
+    plan, _ = CaseRun(case, tmp_path / "run", config).plan()
     assert plan["targets"]["edge"]["variants"] == {"wide": {"run": "full"}}
 
 
@@ -291,7 +356,7 @@ def test_shared_selector_answers_each_suite_only_for_its_own_variants(tmp_path: 
 def test_unnormalized_link_path_widens_every_target(link: str, target: str, tmp_path: Path) -> None:
     links = {"format": 1, "links": [{"link": link, "target": target}]}
     case = {"stage": "review", "diff": ["M\tlibs/delta/impl.py"], "evidence": {"links.json": links}}
-    plan, _ = CaseRun(case, tmp_path / "run").pick()
+    plan, _ = CaseRun(case, tmp_path / "run").plan()
     assert plan["evidence"]["links"]["present"] is False
     assert all(entry["verdict"] == "run" for entry in plan["targets"].values())
 
@@ -604,48 +669,53 @@ def test_evidence_without_a_directory_or_from_inside_root_reads_as_missing(
 def test_a_stamp_for_another_revision_reads_as_missing(
     stamps: dict[str, str], require: bool, source: str, reason: str, tmp_path: Path
 ) -> None:
+    revisions = Revisions(base="b" * 40, head="c" * 40)
+    placeholders = {"BASE": revisions.base, "HEAD": revisions.head}
+    stamped = {key: placeholders.get(value, value) for key, value in stamps.items()}
+    evidence = {name: {**content, **stamped} for name, content in DEFAULT_EVIDENCE.items()}
+    run = CaseRun({"stage": "review", "diff": ["M\tapps/alpha/api.py"], "evidence": evidence}, tmp_path)
+    plan, _ = run.plan(revisions=revisions, require_stamps=require)
+    entry = plan["evidence"][source]
+    if source == "imports":
+        assert entry["present"] is (reason == "")
+    else:
+        assert entry["status"] == ("ok" if reason == "" else "not_run")
+        assert entry["present"] is (reason == "")
+    assert entry["reason"].startswith(reason.replace("HEAD", revisions.head))
+    file = "graph.json" if source == "imports" else "chooser.json"
+    assert entry["sha256"] == hashlib.sha256(run.evidence[file].encode()).hexdigest()
+
+
+def committed_repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     shutil.copytree(MODEL_REPO, root)
     git(root, "init", "--quiet")
     git(root, "add", ".")
     git(root, "commit", "--quiet", "-m", "base")
-    base = git(root, "rev-parse", "HEAD")
     (root / "apps/alpha/api.py").write_text("changed\n")
     git(root, "commit", "--quiet", "-am", "head")
-    head = git(root, "rev-parse", "HEAD")
-    revisions = {"BASE": base, "HEAD": head}
-    write_evidence(tmp_path / "evidence", {key: revisions.get(value, value) for key, value in stamps.items()})
+    return root
+
+
+def test_require_stamps_compares_evidence_with_the_resolved_revisions(tmp_path: Path) -> None:
+    root = committed_repo(tmp_path)
+    base, head = git(root, "rev-parse", "HEAD~1"), git(root, "rev-parse", "HEAD")
+    write_evidence(tmp_path / "evidence", {"base": base, "head": head})
+    (tmp_path / "evidence" / "graph.json").write_text(json.dumps({**DEFAULT_EVIDENCE["graph.json"], "head": base}))
     out = tmp_path / "plan.json"
     argv = ["pick", "--root", str(root), "--evidence-dir", str(tmp_path / "evidence"), "--base", "HEAD~1"]
-    argv += ["--head", "HEAD", "--stage", "review", "--out", str(out)]
-    assert Cli().run([*argv, "--require-stamps"] if require else argv) == 0
-    evidence = json.loads(out.read_text())["evidence"][source]
-    if source == "imports":
-        assert evidence["present"] is (reason == "")
-    else:
-        assert evidence["status"] == ("ok" if reason == "" else "not_run")
-        assert evidence["present"] is (reason == "")
-    assert evidence["reason"].startswith(reason.replace("HEAD", head))
-    file = "graph.json" if source == "imports" else "chooser.json"
-    assert evidence["sha256"] == hashlib.sha256((tmp_path / "evidence" / file).read_bytes()).hexdigest()
+    argv += ["--head", "HEAD", "--require-stamps", "--stage", "review", "--out", str(out)]
+    assert Cli().run(argv) == 0
+    evidence = json.loads(out.read_text())["evidence"]
+    assert evidence["chooser"]["present"] is True
+    assert evidence["imports"]["reason"] == f"graph.json describes head {base}, not {head}"
 
 
 def test_evidence_nested_too_deep_reads_as_unreadable(tmp_path: Path) -> None:
-    write_evidence(tmp_path, {})
-    (tmp_path / "graph.json").write_text("[" * 100_000)
-    (tmp_path / "diff.txt").write_text("M\tapps/alpha/api.py\n")
-    out = tmp_path / "plan.json"
-    argv = [
-        "pick",
-        "--root",
-        str(MODEL_REPO),
-        "--evidence-dir",
-        str(tmp_path),
-        "--diff-file",
-        str(tmp_path / "diff.txt"),
-    ]
-    assert Cli().run([*argv, "--stage", "review", "--out", str(out)]) == 0
-    assert "graph.json is unreadable" in json.loads(out.read_text())["evidence"]["imports"]["reason"]
+    run = CaseRun({"stage": "review", "diff": ["M\tapps/alpha/api.py"]}, tmp_path)
+    run.evidence["graph.json"] = "[" * 100_000
+    plan, _ = run.plan()
+    assert "graph.json is unreadable" in plan["evidence"]["imports"]["reason"]
 
 
 def test_git_diff_of_a_path_that_is_not_utf8_writes_no_plan(tmp_path: Path) -> None:
@@ -744,17 +814,6 @@ def test_a_directory_git_does_not_track_is_no_unit(in_git: bool, tmp_path: Path)
     assert ids == sorted(["alpha", "beta", "delta", "gamma", *extra])
 
 
-def committed_repo(tmp_path: Path) -> Path:
-    root = tmp_path / "repo"
-    shutil.copytree(MODEL_REPO, root)
-    git(root, "init", "--quiet")
-    git(root, "add", ".")
-    git(root, "commit", "--quiet", "-m", "base")
-    (root / "apps/alpha/api.py").write_text("changed\n")
-    git(root, "commit", "--quiet", "-am", "head")
-    return root
-
-
 @pytest.mark.parametrize("option", ["--base", "--head"])
 def test_a_revision_that_reads_as_a_git_option_writes_no_plan_and_no_file(option: str, tmp_path: Path) -> None:
     root = committed_repo(tmp_path)
@@ -779,31 +838,42 @@ def test_require_stamps_with_another_commit_checked_out_writes_no_plan(tmp_path:
     assert not out.exists()
 
 
-def facts_run(tmp_path: Path, facts_head: str | None, require: bool, diff_file: bool = False) -> tuple[int, Path]:
-    root = committed_repo(tmp_path)
-    head = git(root, "rev-parse", "HEAD")
-    write_evidence(tmp_path / "evidence", {"base": git(root, "rev-parse", "HEAD~1"), "head": head})
-    facts = {"stage": "review", "full_pass": False, "skips": {}}
+HEAD_SHA = "c" * 40
+
+
+@pytest.mark.parametrize(
+    "facts_head,head,require,refused",
+    [
+        ("1" * 40, HEAD_SHA, False, True),
+        ("1" * 40, HEAD_SHA, True, True),
+        (None, HEAD_SHA, True, True),
+        (None, HEAD_SHA, False, False),
+        (HEAD_SHA, HEAD_SHA, True, False),
+        ("1" * 40, None, False, False),
+    ],
+    ids=[
+        "another-commit",
+        "another-commit-require-stamps",
+        "no-head-require-stamps",
+        "no-head",
+        "this-commit-is-recorded",
+        "diff-file-names-no-revision",
+    ],
+)
+def test_facts_head_of_another_commit_writes_no_plan(
+    facts_head: str | None, head: str | None, require: bool, refused: bool, tmp_path: Path
+) -> None:
+    facts: dict[str, Any] = {"stage": "review", "full_pass": False, "skips": {}}
     if facts_head is not None:
-        facts["head"] = head if facts_head == "HEAD" else facts_head
-    facts_file = tmp_path / "facts.json"
-    facts_file.write_text(json.dumps(facts))
-    out = tmp_path / "plan.json"
-    argv = ["pick", "--root", str(root), "--evidence-dir", str(tmp_path / "evidence")]
-    if diff_file:
-        (tmp_path / "diff.txt").write_text("M\tapps/alpha/api.py\n")
-        argv += ["--diff-file", str(tmp_path / "diff.txt")]
-    else:
-        argv += ["--base", "HEAD~1", "--head", "HEAD"]
-    argv += ["--facts", str(facts_file), "--out", str(out)]
-    return Cli().run([*argv, "--require-stamps"] if require else argv), out
-
-
-@pytest.mark.parametrize("require", [False, True])
-def test_facts_head_of_another_commit_writes_no_plan(require: bool, tmp_path: Path) -> None:
-    code, out = facts_run(tmp_path, "1" * 40, require)
-    assert code == EXIT_NO_PLAN
-    assert not out.exists()
+        facts["head"] = facts_head
+    run = CaseRun({"facts": facts, "diff": ["M\tapps/alpha/api.py"]}, tmp_path)
+    revisions = Revisions(base=None if head is None else "b" * 40, head=head)
+    if refused:
+        with pytest.raises(InputError):
+            run.plan(revisions=revisions, require_stamps=require)
+        return
+    plan, _ = run.plan(revisions=revisions, require_stamps=require)
+    assert plan["inputs"].get("facts_head") == facts_head
 
 
 def test_facts_head_that_is_not_a_string_writes_no_plan(tmp_path: Path) -> None:
@@ -814,21 +884,18 @@ def test_facts_head_that_is_not_a_string_writes_no_plan(tmp_path: Path) -> None:
     assert Cli().run([*argv, "--facts", str(facts_file), "--out", str(tmp_path / "plan.json")]) == EXIT_NO_PLAN
 
 
-def test_facts_without_a_head_write_no_plan_only_under_require_stamps(tmp_path: Path) -> None:
-    assert facts_run(tmp_path / "strict", None, True)[0] == EXIT_NO_PLAN
-    code, out = facts_run(tmp_path / "loose", None, False)
-    assert code == 0
-    assert "facts_head" not in json.loads(out.read_text())["inputs"]
-
-
-def test_facts_head_of_this_commit_is_recorded_in_the_plan(tmp_path: Path) -> None:
-    code, out = facts_run(tmp_path, "HEAD", True)
-    assert code == 0
-    assert json.loads(out.read_text())["inputs"]["facts_head"] == git(tmp_path / "repo", "rev-parse", "HEAD")
-
-
-def test_a_diff_file_names_no_revision_so_facts_head_is_not_compared(tmp_path: Path) -> None:
-    assert facts_run(tmp_path, "1" * 40, False, diff_file=True)[0] == 0
+def test_pick_compares_the_facts_head_with_the_resolved_head(tmp_path: Path) -> None:
+    root = committed_repo(tmp_path)
+    head = git(root, "rev-parse", "HEAD")
+    write_evidence(tmp_path / "evidence", {"base": git(root, "rev-parse", "HEAD~1"), "head": head})
+    out = tmp_path / "plan.json"
+    argv = ["pick", "--root", str(root), "--evidence-dir", str(tmp_path / "evidence"), "--base", "HEAD~1"]
+    argv += ["--head", "HEAD", "--require-stamps", "--facts", str(tmp_path / "facts.json"), "--out", str(out)]
+    for facts_head, code in (("1" * 40, EXIT_NO_PLAN), (head, 0)):
+        (tmp_path / "facts.json").write_text(json.dumps({"stage": "review", "head": facts_head}))
+        assert Cli().run(argv) == code
+        assert out.exists() is (code == 0)
+    assert json.loads(out.read_text())["inputs"]["facts_head"] == head
 
 
 def test_check_with_root_refuses_an_inputs_unit_with_no_directory(tmp_path: Path) -> None:
@@ -879,6 +946,7 @@ def watched_answer(graph: dict[str, Any]) -> dict[str, Any]:
         "inputs": "1" * 64,
         "complete": True,
         "problems": [],
+        "covers": graph["covers"],
         "groups": groups,
         "graph": graph["imports"],
     }
@@ -909,8 +977,8 @@ def test_watched_answer_plans_like_the_graph_it_states(name: str, tmp_path: Path
     graph = {**DEFAULT_EVIDENCE, **run.case.get("evidence", {})}["graph.json"]
     translated = {**run.case, "evidence": {**run.case.get("evidence", {}), "graph.json": watched_answer(graph)}}
 
-    expected, _ = run.pick()
-    plan, _ = CaseRun(translated, tmp_path / "format2").pick()
+    expected, _ = run.plan()
+    plan, _ = CaseRun(translated, tmp_path / "format2").plan()
 
     for entry in (expected, plan):
         entry["evidence"]["imports"].pop("sha256")
@@ -954,8 +1022,18 @@ PASSES_NOT_A_FLAG = {
 def test_watched_answer_that_cannot_describe_the_tree_reads_as_unknown(change: dict[str, Any], tmp_path: Path) -> None:
     answer = {**watched_answer(DEFAULT_EVIDENCE["graph.json"]), **change}
     case = {"stage": "review", "diff": ["M\tapps/gamma/internal.py"], "evidence": {"graph.json": answer}}
-    plan, _ = CaseRun(case, tmp_path / "run").pick()
+    plan, _ = CaseRun(case, tmp_path / "run").plan()
     assert plan["evidence"]["imports"]["present"] is False
+    assert all(entry["verdict"] == "run" for unit, entry in plan["targets"].items() if unit != "fast")
+
+
+def test_watched_answer_without_covers_reads_as_unknown(tmp_path: Path) -> None:
+    answer = watched_answer(DEFAULT_EVIDENCE["graph.json"])
+    del answer["covers"]
+    case = {"stage": "review", "diff": ["M\tapps/gamma/internal.py"], "evidence": {"graph.json": answer}}
+    plan, _ = CaseRun(case, tmp_path / "run").plan()
+    assert plan["evidence"]["imports"]["present"] is False
+    assert plan["evidence"]["imports"]["reason"].endswith("has no covers")
     assert all(entry["verdict"] == "run" for unit, entry in plan["targets"].items() if unit != "fast")
 
 
@@ -964,7 +1042,7 @@ def test_watched_answer_counts_a_claiming_unit_that_fails_as_not_isolated(tmp_pa
     answer["groups"]["gamma"]["claimed"] = "gamma/product.yaml"
     answer["groups"]["gamma"]["passes"] = False
     case = {"stage": "review", "diff": ["M\tapps/gamma/internal.py"], "evidence": {"graph.json": answer}}
-    plan, _ = CaseRun(case, tmp_path / "run").pick()
+    plan, _ = CaseRun(case, tmp_path / "run").plan()
     assert {"kind": "dependent", "witness": ["apps/gamma/internal.py"]} in plan["targets"]["beta"]["obligations"]
 
 
@@ -1035,9 +1113,19 @@ def test_model_plans_like_the_policy_it_was_built_from(name: str, tmp_path: Path
     policy_run = CaseRun(CASES[name], tmp_path / "policy")
     model = tmp_path / "model.json"
     model.write_text(json.dumps(tomllib.loads(policy_run.config.read_text())))
-    from_policy, _ = policy_run.pick()
-    from_model, _ = CaseRun(CASES[name], tmp_path / "model", model_path=model).pick()
+    from_policy, _ = policy_run.plan()
+    from_model, _ = CaseRun(CASES[name], tmp_path / "model", model_path=model).plan()
 
+    for plan in (from_policy, from_model):
+        plan["inputs"].pop("config")
+    assert from_model == from_policy
+
+
+def test_pick_with_model_plans_like_pick_with_the_policy(tmp_path: Path) -> None:
+    model = tmp_path / "model.json"
+    model.write_text(json.dumps(tomllib.loads((MODEL_REPO / "postmono.toml").read_text())))
+    from_policy, _ = CaseRun(CASES["alpha_code_review"], tmp_path / "policy").pick()
+    from_model, _ = CaseRun(CASES["alpha_code_review"], tmp_path / "model", model_path=model).pick()
     for plan in (from_policy, from_model):
         plan["inputs"].pop("config")
     assert from_model == from_policy

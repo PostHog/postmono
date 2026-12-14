@@ -1,6 +1,7 @@
 import sys
 import json
 import argparse
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -8,6 +9,7 @@ from postmono.config import Config, ConfigChecker, ConfigError, ConfigReader
 from postmono.explain import LaneExplainer, NameStyle, PathExplainer, StageExplainer
 from postmono.inputs import (
     ChangeReader,
+    EvidenceDirectory,
     EvidenceReader,
     FactsReader,
     InputError,
@@ -208,11 +210,15 @@ class ExplainMarkdown:
 class LanesReport:
     """Builds lanes.json: the same inputs give the same bytes."""
 
-    def __init__(self, engine: LaneEngine, facts: LaneFacts, head: str | None, digest: str) -> None:
+    def __init__(
+        self, engine: LaneEngine, facts: LaneFacts, head: str | None, digest: str, version: str | None
+    ) -> None:
         self.engine = engine
         self.facts = facts
         self.head = head
         self.digest = digest
+        # The postmono version that wrote the file, for audits. No decision reads it.
+        self.version = version
 
     def build(self, files: list[str], deleted: frozenset[str], per_file: bool) -> dict[str, Any]:
         answer = self.engine.answer(files, deleted)
@@ -225,6 +231,7 @@ class LanesReport:
             "format": 1,
             "head": self.head,
             "policy_digest": self.digest,
+            "postmono_version": self.version,
             "status": "enumerated" if targets is not None else "unknown",
             "targets": targets,
             "universe": universe,
@@ -335,6 +342,13 @@ class Cli:
             return LaneModelReader(args.model).read_declared(model=True)
         return LaneModelReader(args.config or (args.root or Path(".")) / "postmono.toml").read_declared(model=False)
 
+    def _version(self) -> str | None:
+        """The installed postmono version, or None when the package metadata is not there to read."""
+        try:
+            return metadata.version("postmono")
+        except metadata.PackageNotFoundError:
+            return None
+
     def _glob_warnings(self, checker: ConfigChecker, root: Path) -> list[str]:
         tracked = TrackedFiles().under(root)
         if tracked is None:
@@ -378,6 +392,14 @@ class Cli:
             raise InputError(f"--root has not checked out --head {head_sha}, so its files are another tree's")
         return head_sha, base_sha
 
+    def _lane_inventory(self, root: Path, model: LaneModel) -> Inventory:
+        """The units `[units] glob` finds under `root`, as `pick` lists them. Unlike `pick`, lanes never falls back to
+        the directories on disk: a queue decision needs git's word on which units the tree holds."""
+        tracked = TrackedFiles().under(root)
+        if not tracked:
+            raise InputError(f"git lists no tracked file under {root}, so the units of [units] cannot be listed")
+        return Inventory.discover(Inventory.directories(root, model.unit_globs), tracked, frozenset())
+
     def _lanes(self, args: argparse.Namespace) -> int:
         root: Path = args.root
         head, base = args.head, args.base
@@ -388,10 +410,10 @@ class Cli:
             raise ConfigError("the policy has no [lanes] table")
         files = ChangeReader().from_paths(args.files)
         facts = LaneFacts(model, args.evidence_dir, head, base, args.require_stamps)
-        engine = LaneEngine(model, facts)
+        engine = LaneEngine(model, facts, self._lane_inventory(root, model))
         # A path the head tree no longer holds was deleted or renamed away.
         deleted = frozenset(file for file in files if not (root / file).exists())
-        report = LanesReport(engine, facts, head, model.digest).build(files, deleted, args.per_file)
+        report = LanesReport(engine, facts, head, model.digest, self._version()).build(files, deleted, args.per_file)
         args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
         return 0
 
@@ -403,9 +425,11 @@ class Cli:
         root: Path = args.root
         config = self._config(args)
         model = self._lane_model(args)
-        lanes = None if model is None else LaneExplainer(model, NameStyle(markdown=not args.json))
-        reader = EvidenceReader(args.evidence_dir, root, Revisions(base=None, head=None), require_stamps=False)
-        stages = StageExplainer(config, Inventory.scan(root, config), reader)
+        inventory = Inventory.scan(root, config)
+        lanes = None if model is None else LaneExplainer(model, NameStyle(markdown=not args.json), inventory)
+        files = EvidenceDirectory(args.evidence_dir, root).read(config)
+        reader = EvidenceReader(files, Revisions(base=None, head=None), require_stamps=False)
+        stages = StageExplainer(config, inventory, reader)
         explainer = PathExplainer(lanes, stages)
         explanations = [explainer.explain(path) for path in args.paths]
         if args.json:
@@ -440,10 +464,10 @@ class Cli:
             facts_reader.check_head(facts, revisions, args.require_stamps)
         else:
             facts = FactsReader().for_stage(args.stage)
-        reader = EvidenceReader(args.evidence_dir, root, revisions, args.require_stamps)
-        evidence = reader.read(config, changes)
+        files = EvidenceDirectory(args.evidence_dir, root).read(config)
+        evidence = EvidenceReader(files, revisions, args.require_stamps).read(config, changes)
         plan = Planner(config, Inventory.scan(root, config), changes, evidence, facts).plan()
-        args.out.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n")
+        args.out.write_text(Planner.text(plan))
         if args.explain:
             sys.stdout.write("\n".join(PlanExplainer(plan).lines()) + "\n")
         return 0

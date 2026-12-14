@@ -163,11 +163,18 @@ def test_a_domain_cut_short_by_the_crate_closure_is_spelled_out_again(
 
 def test_a_detached_unit_claims_only_its_own_backend_lane(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     # LaneEngine checks for a detached unit before it reads a unit the graph leaves out as one with unknown importers.
-    step = deciding_step(explained(tmp_path, capsys, "apps/epsilon/server/a.py"))
+    step = deciding_step(explained(tmp_path, capsys, "apps/beta/server/a.py"))
     assert (
         "a unit the graph fact leaves out, and that no unit there imports, is detached while the ignores fact lists "
-        "apps/epsilon: its backend file claims back:epsilon alone"
+        "apps/beta: its backend file claims back:beta alone"
     ) in step["unknown"]
+
+
+def test_a_unit_path_that_no_unit_holds_widens(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The unit comes from the directories [units] glob finds, not from the path, as LaneEngine reads it.
+    step = deciding_step(explained(tmp_path, capsys, "apps/epsilon/server/a.py"))
+    assert (step["id"], step["lanes"]) == ("units", [])
+    assert step["unknown"] == ["no unit that [units] finds holds the path, so it widens the change"]
 
 
 def test_an_excluded_markdown_file_falls_to_the_unit_rule(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -240,6 +247,16 @@ def test_a_crate_rule_that_widens_without_the_crate_inventory_shows_by_default(
         "- `paths[10]` (`crates-unplaced`): kind `claim`, matches `crates/**`, decides",
     ]
     assert "an unknown `crates` fact widens the change" in lanes
+
+
+def test_a_crate_rule_names_the_binding_lanes_of_each_kind(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    edits = [('binding_lanes = ["domain:queue"]', 'binding_lanes = { node = ["q:a"], python = ["domain:queue"] }')]
+    code, out = explain(tmp_path, capsys, ["crates/core/src/a.rs"], ["--steps"], edits)
+    assert code == 0
+    assert (
+        "plus, for each binding crate among them, the lanes of each kind it binds (`node`: `q:a`; `python`: `q:a`, "
+        "`q:b`), or `q:a`, `q:b` when it names no kind or a kind not listed;"
+    ) in out
 
 
 def test_a_run_all_path_runs_every_target(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -1,9 +1,10 @@
+import re
 import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from postmono.inputs import EvidenceFields, InputError, MalformedEvidence, Revisions, WatchedAnswerReader
+from postmono.inputs import EvidenceFields, MalformedEvidence, Revisions, WatchedAnswerReader
 from postmono.lanes_model import LaneModel
 
 FORMAT = 1
@@ -11,6 +12,10 @@ FORMAT = 1
 WATCHED_FORMAT = 2
 # The kinds whose producer reads the base as well as the head. Their answer holds for one diff only.
 DIFF_KINDS = ("reached", "crates_affected")
+# Each `*`, `**` or `?` is a point where matching can retry a path that does not match, so the work grows by a power of
+# the path length per wildcard. A workspace glob with more reads as unknown, which widens.
+MAX_GLOB_WILDCARDS = 2
+WILDCARD = re.compile(r"\*\*?|\?")
 
 
 @dataclass(frozen=True)
@@ -18,6 +23,8 @@ class Crate:
     name: str
     dir: str
     binding: bool
+    # The kinds of binding the crate builds, such as a package for one runtime. Empty reads as every kind.
+    binds: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -59,6 +66,10 @@ class FactData(EvidenceFields):
     def strings(self, key: str) -> list[str]:
         self.require(key)
         return super().strings(key)
+
+    def optional_strings(self, key: str) -> tuple[str, ...]:
+        """A list the fact may leave out, for a field added after the fact's format. Left out, it reads as empty."""
+        return tuple(super().strings(key))
 
     def table(self, key: str) -> dict[str, Any]:
         self.require(key)
@@ -136,14 +147,6 @@ class LaneFacts:
         self.problems[name] = problem
         self.missing.add(name)
 
-    def units(self) -> tuple[str, ...]:
-        """The units are required: without them no rule can tell a unit file from a stray one."""
-        name = self.model.units_evidence
-        units = self._get(name, lambda data: tuple(data.strings("units")))
-        if units is None:
-            raise InputError(f"unit evidence {name!r} is unusable: {self.problems[name]}")
-        return units
-
     def names(self, name: str) -> tuple[str, ...] | None:
         return self._get(name, lambda data: tuple(data.strings("names")))
 
@@ -161,7 +164,10 @@ class LaneFacts:
                     and isinstance(entry.get("binding"), bool)
                 ):
                     raise BadFact(f"{data.where} has a crate without a name, a dir and a binding flag")
-                crates.append(Crate(name=entry["name"], dir=entry["dir"], binding=entry["binding"]))
+                binds = FactData(entry, f"{data.where} crate {entry['name']}").optional_strings("binds")
+                if binds and not entry["binding"]:
+                    raise BadFact(f"{data.where} crate {entry['name']} names binds but is no binding")
+                crates.append(Crate(name=entry["name"], dir=entry["dir"], binding=entry["binding"], binds=binds))
             # An inventory that found no crate cannot place a crate path either.
             if not crates:
                 raise BadFact(f"{data.where} names no crate")
@@ -200,7 +206,11 @@ class LaneFacts:
             globs = {}
             for unit, entry in data.table("units").items():
                 fields = FactData(entry, f"{data.where} unit {unit}")
-                globs[unit] = WorkspaceGlobs(tuple(fields.strings("include")), tuple(fields.strings("exclude")))
+                unit_globs = WorkspaceGlobs(tuple(fields.strings("include")), tuple(fields.strings("exclude")))
+                for glob in (*unit_globs.include, *unit_globs.exclude):
+                    if len(WILDCARD.findall(glob)) > MAX_GLOB_WILDCARDS:
+                        raise BadFact(f"{fields.where} glob {glob!r} has more than {MAX_GLOB_WILDCARDS} wildcards")
+                globs[unit] = unit_globs
             return globs
 
         return self._get(name, parse)

@@ -8,7 +8,7 @@ Start with the [README](README.md) to learn what PostMono does and why a change 
 | Term           | Meaning                                                                                                                                                                                                                                                |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | policy         | The repo's rules, in `postmono.toml`. It lists what counts as a code change, the units, the suites, the evidence sources and the stages.                                                                                                               |
-| unit           | A directory whose tests run as one job, for example one product or package. `[units] glob` finds them. In `[lanes]`, a unit is a name in the units fact, and a `unit` path rule reads it from the path's second segment.                               |
+| unit           | A directory whose tests run as one job, for example one product or package. `[units] glob` finds them, for `pick` and `lanes` alike. A `unit` path rule gives a file to the unit whose directory holds it.                                             |
 | suite          | A shared test suite that belongs to no unit, for example the tests of the core application. It has one or more variants.                                                                                                                               |
 | variant        | One run of a suite, such as a separate CI leg with its own settings. A plan runs each variant in full, as a subset, or not at all.                                                                                                                     |
 | target         | A unit or a suite. Every target gets a verdict in the plan. In `[lanes]`, `targets` lists the fixed lanes, and the `targets` of `lanes.json` are the lanes a change claims.                                                                            |
@@ -42,8 +42,8 @@ Start with the [README](README.md) to learn what PostMono does and why a change 
 | widen          | Claim more when in doubt. In a plan, missing or bad evidence adds `uncertain` or `selector_full` and more targets run. In lanes, a widened change claims the universe, or is `unknown` when the universe cannot be named.                              |
 | lane           | A name a change claims in a merge queue. Two changes may run side by side only when their lane sets do not overlap. A lane is a `[lanes] targets` entry, a conditional target while its unit exists, or a family member.                               |
 | universe       | Every lane a rule can claim: the fixed targets, each conditional target whose unit exists, and one lane per family member. A widened change claims it. It is unknown while the fact of any family is unknown.                                          |
-| family         | A `[lanes.families]` entry: a lane prefix, such as `svc:`, and the fact that names its members. Each member is a lane, the prefix plus a name (`svc:api`). A family over the units fact has one lane per unit.                                         |
-| lane fact      | An evidence file that `postmono lanes` reads, named in `[lanes.evidence]`: an envelope with a `kind`, or a format 2 `watched` answer. A missing or bad fact reads as unknown; without the units fact, `lanes` writes nothing.                          |
+| family         | A `[lanes.families]` entry: a lane prefix, such as `svc:`, and where its members come from, the units inventory or a lane fact. Each member is a lane, the prefix plus a name (`svc:api`). A family over the units has one lane per unit.              |
+| lane fact      | An evidence file that `postmono lanes` reads, named in `[lanes.evidence]`: an envelope with a `kind`, or a format 2 `watched` answer. A missing or bad fact reads as unknown.                                                                          |
 | alias          | A `[lanes.aliases]` prefix rewrite, such as `mirror/` to `ci/`. Only the first alias whose prefix matches applies. Tripwires match the rewritten path; path rules match the path as changed.                                                           |
 | tripwire       | A `[lanes] tripwires` rule. Tripwires are tried first, in order, and the first that matches decides: kind `claim` claims its lanes, and a lane it cannot name widens the change; kind `pass` sends the file on to the path rules.                      |
 | path rule      | A `[lanes] paths` rule, tried in order after the tripwires. Its `kind` says what a match does: `claim` (the default), `inert`, `add`, `linked`, `partition`, `crate` or `unit`. A file that no rule decides widens the change.                         |
@@ -52,7 +52,7 @@ Start with the [README](README.md) to learn what PostMono does and why a change 
 | domain         | A named lane set in `[lanes.domains]`. Its `kind` says how the set is built: `lanes` (less `exclude`), `widen`, `universe`, `crate-closure`, `trees`, `languages` or `narrow`. See [Lanes](#lanes).                                                    |
 | domain ref     | In a lane list, `domain:<name>` stands for the lanes of that domain. Any other ref names lanes itself: a target (`core`), a family member (`svc:api`), a family wildcard (`svc:*`) or a path segment (`svc:{1}`).                                      |
 | partition      | `[lanes.partition]`: a tree under its `root` whose files claim the lanes a `lane_map` fact gives them, or their owner lane when the map leaves them out. A file the map cannot place, or an unknown map, claims every partition lane.                  |
-| crate          | An entry of the crate inventory fact: a name, a directory under `[lanes.crates] root` and a binding flag. A file in a crate claims the crate's family lane and the crates the closure answer says it reaches.                                          |
+| crate          | An entry of the crate inventory fact: a name, a directory under `[lanes.crates] root`, a binding flag and the binding kinds. A file in a crate claims the crate's family lane and the crates the closure answer says it reaches.                       |
 | adapter        | The repo's own code that builds or checks the policy from its sources and writes the evidence. It is the `[model] builder` when the policy is built from the repo. See [Writing an adapter](#writing-an-adapter).                                      |
 | model monorepo | The invented repo in `tests/model_monorepo/` that the tests and the examples plan against. Its unit, suite and stage names differ from any real repo's on purpose.                                                                                     |
 | `chooser`      | The model monorepo's selector evidence source. Its units and its `core` suite take their subsets from it.                                                                                                                                              |
@@ -126,7 +126,8 @@ The policy file has these tables:
 | `[[stages]]`    | One entry per stage: its `name`, `everything = true` for a stage that runs everything, and its `defer` and `after_full_pass` rows.                                                            |
 
 `[units] glob` matches directories under `--root`. A directory that holds no file git tracks there, such as a cache that a tool or an ignore rule leaves beside the units, is no unit.
-When git lists no tracked file under `--root`, as outside a repository, every matching directory is a unit.
+When git lists no tracked file under `--root`, as outside a repository, every matching directory is a unit for `pick`; `lanes` then writes nothing (see [Lanes](#lanes)).
+`[units] glob` is the one inventory of units: `lanes` reads it too, so the test plan and the merge-queue lanes always name the same units.
 
 Every path list is a list of globs.
 `**` spans directories, and the last pattern that matches a path decides.
@@ -283,9 +284,9 @@ Hoglint's `hoglint watched --level <level>` is one producer that writes it:
 - A unit is isolated when the answer is complete and the group's `passes` is true.
 - `claimed` is the file that claims the level for the group, or null when nothing claims it. It does not decide isolation, but a value that is neither a path nor null makes the answer unknown.
 - `graph` is the `imports` table.
-- `covers`, when present, lists the globs the scan read, with every `!` exclusion after every include. Without it, the answer covers every Python file. Every closure file is covered either way. A changed file of an isolated unit that `covers` leaves out is a contract change, and a deleted one still counts as a deleted import target (see [Deleted files](#deleted-files)).
+- `covers` lists the globs the scan read, with every `!` exclusion after every include. Every closure file is covered either way. A changed file of an isolated unit that `covers` leaves out is a contract change, and a deleted one still counts as a deleted import target (see [Deleted files](#deleted-files)).
 
-It reads as unknown when `head` is not a string, `dirty` is not exactly `false`, `complete` is not exactly `true` (the reason lists `problems`), a group has no `closure` list, a group's `passes` is not exactly true or false, or `covers` is present but not a non-empty list of globs with every exclusion after every include.
+It reads as unknown when `head` is not a string, `dirty` is not exactly `false`, `complete` is not exactly `true` (the reason lists `problems`), a group has no `closure` list, a group's `passes` is not exactly true or false, or `covers` is absent or not a non-empty list of globs with every exclusion after every include.
 Its `head` stamp is compared like any evidence file's. It has no `base`, since it describes the head tree only.
 
 ### Selector evidence
@@ -470,24 +471,28 @@ Every rule leans towards claiming more.
 A file no rule claims, a lane a rule cannot name in full, and unknown evidence all widen the change to every lane.
 `tests/model_monorepo/lanes.toml` shows each part of the table:
 
-- **`targets`, `conditional_targets` and `families`.** The lanes a rule can claim. A family (`"svc:" = "services"`) has one lane per member of an inventory fact. A conditional target exists only while its unit does.
+- **`targets`, `conditional_targets` and `families`.** The lanes a rule can claim. A family names where its members come from: `"back:" = { inventory = "units" }` has one lane per unit that `[units] glob` finds, and `"svc:" = { evidence = "services" }` one lane per name in that lane fact. A family names exactly one of the two; a bare name is refused, so no family takes its members from the units without saying so. A conditional target exists only while its unit does.
 - **`tripwires`.** Tried first, in order, on the path after `[lanes.aliases]`; the first match decides. Kind `pass` sends the file on to `paths`.
 - **`paths`.** Tried in order on the path as changed. Kinds: `claim` (the default), `inert` (counts towards `only_inert`), `add` (claims and goes on), `linked`, `partition`, `crate` and `unit`, each configured in its own table. `from` limits a rule to the files an evidence fact lists, and `fallback_paths` says which files it decides when that fact is unknown. Without `fallback_paths`, every file the rule's paths match claims its lanes when that fact is unknown and goes on to the next rule. `unavailable = "next"` hands a file to the next rule when a lane cannot be named, where the default widens.
 - **Lane refs.** A target, a family member (`"svc:api"`, which must exist), a family wildcard (`"svc:*"`), a path segment (`"svc:{1}"`, whose lane must exist too) or a domain (`"domain:back"`).
 - **`[lanes.domains]`.** Named lane sets. Kinds: `lanes` (with `exclude`), `widen`, `universe`, `crate-closure`, `trees`, `languages` (one domain per rule file, from the languages it declares) and `narrow` (drops each `narrowable` lane the evidence did not reach; evidence that names a lane outside the universe narrows nothing and counts as missing).
 - **`[lanes.crates]`.** Claimed crates are seeds. The `affected` fact names what they reach; a missing answer, or one that omits a seed, claims every crate.
-- **`[lanes.units]`.** A unit file is backend, frontend or neither. A backend change claims the unit's own lane and the lanes of every unit that imports it, directly or through other units, from the graph fact, unless the unit is isolated and the file is outside its watched set and contract declarations.
+  A binding crate in that closure, one that builds a package for another language, also claims `binding_lanes`. As a list, every binding crate claims all of it. As a table of lane refs per binding kind, such as `{ node = ["domain:node"], python = ["domain:python"] }`, a crate claims the lanes of the kinds its `binds` names; a crate that names no kind, or a kind the table does not list, claims every lane of the table.
+- **`[lanes.units]`.** How a unit's files claim lanes. The units themselves come from `[units] glob`, and a file belongs to the unit whose directory holds it; a file no unit holds widens the change. `backend_lane` and `frontend_lane` must each be a family over the units followed by `{unit}`. A unit file is backend, frontend or neither. A backend change claims the unit's own lane and the lanes of every unit that imports it, directly or through other units, from the graph fact, unless the unit is isolated and the file is outside its watched set and contract declarations.
   The whole chain counts because a change can alter what an importer does without the importer naming a changed symbol, and that reaches the importer's own importers. Lanes serve only the merge queue, so the wider claim costs queue parallelism and runs no test on the pull request.
 
 When the change widens, `lanes.json` claims the universe. When the universe cannot be enumerated (an inventory fact is unknown), `status` is `unknown` and `targets` is null, which is a different statement from "every lane".
-A missing or unreadable file list, a path in it that is no relative path inside the repo or holds a control character, a policy without a valid `[lanes]` table, or a unit fact that is missing, writes no file and exits 2.
+`lanes` lists the units as `pick` does, from the directories `[units] glob` matches under `--root` that hold a file git tracks. Unlike `pick`, it never falls back to the directories on disk: when git lists no tracked file under `--root`, the units are unknown, and it writes no file and exits 2, so the caller claims every lane.
+A missing or unreadable file list, a path in it that is no relative path inside the repo or holds a control character, a policy without a valid `[lanes]` table or `[units] glob`, or units that cannot be listed, writes no file and exits 2.
 With `--require-stamps`, a missing `--base` or `--head`, a revision `git rev-parse` cannot resolve, or a `--root` that has not checked out `--head` also writes no file and exits 2.
 `postmono check` reads the `[lanes]` table too, so a table `lanes` would refuse fails its own pull request.
 
 `lanes.json` also carries:
 
+- `policy_digest`: the digest of every value `lanes` reads from the policy, the `[lanes]` table and `[units] glob`, so an edit to either changes it. A built model gives the same digest as the policy file it was built from.
 - `evidence_read` and `evidence_missing`: the evidence the change's answer and the universe consulted, and the part of it that was unknown. A caller that can produce a missing fact runs the producer and `lanes` again.
 - `tripwires`: each file a tripwire claims, with the refs it claims. A `languages` domain shows as the ref the file maps to, or `widen`.
+- `postmono_version`: the version of the postmono package that wrote the file, or null when its package metadata cannot be read. It is there for audits, such as telling which version claimed a change's lanes; no decision reads it.
 - With `--per-file`, `files`: each file's claim alone (the universe when it widens, `unknown` without one), and `per_file_evidence_missing`, the evidence those single-file runs found unknown as well.
 
 The `watched` evidence is Hoglint's format 2 `watched` answer as it writes it, read with pick's reader (`WatchedAnswerReader`) in its lane reading: a missing head, `dirty` not false, or a head other than `--head` reads as unknown; an incomplete answer, or a group without a closure, isolates no unit but keeps the graph; an unreadable graph keeps the isolated units.
@@ -503,11 +508,11 @@ Every other **lane fact** shares one envelope, and a missing file, another `form
   "base": null,
   "complete": true,
   "problems": [],
-  "data": { "crates": [{ "name": "core-lib", "dir": "core", "binding": true }] }
+  "data": { "crates": [{ "name": "core-lib", "dir": "core", "binding": true, "binds": ["node"] }] }
 }
 ```
 
-`data` per kind: `units` `{"units": [...]}`; `names` `{"names": [...]}`; `crates` as above; `lane_map` `{"files": {path: [lanes]}, "packages": {name: [lanes]}}`; `linked` `{"dirs": {dir: [packages]}}`; `globs` `{"units": {unit: {"include": [...], "exclude": [...]}}}`; `languages` `{"files": {path: [languages]}}`; `files` `{"files": [...]}`; `reached` `{"lanes": [...]}`; `crates_affected` `{"crates": [...]}`.
+`data` per kind: `names` `{"names": [...]}`; `crates` as above, where each crate may also carry `binds`, the binding kinds it builds, and a crate that names one without `binding` true makes the fact unknown; `lane_map` `{"files": {path: [lanes]}, "packages": {name: [lanes]}}`; `linked` `{"dirs": {dir: [packages]}}`; `globs` `{"units": {unit: {"include": [...], "exclude": [...]}}}`, where a glob with more than two wildcards (`*`, `**` or `?`) makes the fact unknown, since each one multiplies the matching work; `languages` `{"files": {path: [languages]}}`; `files` `{"files": [...]}`; `reached` `{"lanes": [...]}`; `crates_affected` `{"crates": [...]}`.
 
 A fact without a `head` or `base` stamp is read without that comparison, unless `--require-stamps` is given.
 With `--require-stamps`, `lanes` resolves `--head` and `--base` to full SHAs as `pick` does, and a fact without a `head` stamp reads as unknown.
@@ -638,3 +643,15 @@ They refuse such a policy file without `--model` and name the builder, because i
 
 The builder is the adapter.
 PostHog's adapter, [`tools/postmono-posthog`](https://github.com/PostHog/posthog/tree/master/tools/postmono-posthog), is one example; it also fills `[units] testless`.
+
+### Helpers for an adapter
+
+An adapter often needs a check that PostMono already makes, such as whether a builder's glob can cancel another, or which units a lib change reaches.
+`postmono.adapters` exports those checks, so the adapter calls them and its answers cannot drift from the core's.
+A minor release keeps these names and what they answer; any other module of the package may change in any release.
+PostMono has no dependencies, so a script that otherwise runs on the standard library alone can depend on it.
+
+- **`is_repo_path(path)`.** Whether `path` is spelled as git spells a repo path: relative, with no empty, `.` or `..` segment. The policy refuses any other path, because it would match nothing.
+- **`GlobOverlap(left, right).exists()`.** Whether one path can match both globs. `**` spans directories and a `[...]` class counts as any one character, so it can answer yes when no path fits both, never no when one does.
+- **`ImportGraph(imports).importers(units)`.** Each unit that imports one of `units`, directly or through other units, with its shortest hop count. `imports` maps each unit to the units it imports. The `units` themselves are left out, even on a cycle.
+- **`WatchedGraphReader(head, base).read(file, data)`.** The parsed `watched` answer (format 2) as a `WatchedGraph`: `imports`, each group's imported groups, and `isolated`, the groups that pass the level. It requires what `pick` requires of the whole answer except `covers` (see [Graph evidence](#graph-evidence)): clean, complete, a closure for every group. It also requires the `head` stamp, and a `base` stamp only when the answer carries one. Anything less raises `WatchedGraphError`, which the adapter reads as unknown.

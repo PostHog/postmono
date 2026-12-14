@@ -1,21 +1,27 @@
 import json
 import tomllib
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from postmono.cli import EXIT_NO_PLAN, Cli
+from postmono.cli import EXIT_NO_PLAN, Cli, LanesReport
 from postmono.config import ConfigError
+from postmono.inputs import Inventory
 from postmono.lane_facts import LaneFacts
 from postmono.lanes import LaneEngine
-from postmono.lanes_model import LaneModelReader
+from postmono.lanes_model import LaneModel, LaneModelReader
 from tests.helpers import git
 
-LANES_TOML = Path(__file__).parent / "model_monorepo" / "lanes.toml"
+MODEL_REPO = Path(__file__).parent / "model_monorepo"
+LANES_TOML = MODEL_REPO / "lanes.toml"
+# The model policy in one file, as a repo that uses both commands keeps it: the lanes read its [units] glob.
+POLICY = (MODEL_REPO / "postmono.toml").read_text() + "\n" + LANES_TOML.read_text()
 UNIVERSE = "universe"
 UNKNOWN = "unknown"
 
+# The units of every case, each a directory under apps/ that [units] glob finds.
 UNITS = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"]
 BACK_ALL = {"core", *(f"back:{unit}" for unit in UNITS)}
 FRONT_ALL = {"web", *(f"front:{unit}" for unit in UNITS)}
@@ -35,9 +41,10 @@ def watched_fact(graph: Any, isolated: dict[str, list[str]], **change: Any) -> t
     return "watched", {**answer, "graph": graph, **change}
 
 
-# A case names only the facts it changes. Every other file takes this default, and null makes it unknown.
+# A case names only the facts it changes. Every other file takes this default, and null makes it unknown. The key
+# UNITS_KEY is no fact: it lists the units, when a case has other units than UNITS.
+UNITS_KEY = "units"
 DEFAULT_FACTS: dict[str, tuple[str, Any]] = {
-    "units.json": ("units", {"units": UNITS}),
     "services.json": ("names", {"names": ["api"]}),
     "crates.json": (
         "crates",
@@ -76,7 +83,7 @@ DEFAULT_FACTS: dict[str, tuple[str, Any]] = {
         {"gamma": ["apps/gamma/server/api.py"]},
     ),
 }
-WITHOUT_GAMMA = {"units.json": ("units", {"units": [unit for unit in UNITS if unit != "gamma"]})}
+WITHOUT_GAMMA = {UNITS_KEY: [unit for unit in UNITS if unit != "gamma"]}
 
 
 def queue_map(files: dict[str, list[str]], packages: dict[str, list[str]] | None = None) -> dict[str, Any]:
@@ -87,7 +94,7 @@ def write_facts(directory: Path, overrides: dict[str, Any], head: str | None = N
     """Writes every fact. `head` stamps each envelope, and `base` stamps the facts that describe one diff."""
     directory.mkdir(parents=True, exist_ok=True)
     for file, entry in {**DEFAULT_FACTS, **overrides}.items():
-        if entry is None:
+        if entry is None or file == UNITS_KEY:
             continue
         kind, data = entry
         diff_base = base if kind in ("reached", "crates_affected") else None
@@ -95,10 +102,36 @@ def write_facts(directory: Path, overrides: dict[str, Any], head: str | None = N
         (directory / file).write_text(json.dumps(data if kind == "watched" else envelope))
 
 
-def answer(tmp_path: Path, files: list[str], deleted: list[str], overrides: dict[str, Any]) -> Any:
-    model = LaneModelReader(LANES_TOML).read()
+def policy_file(directory: Path, text: str = POLICY) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "postmono.toml"
+    path.write_text(text)
+    return path
+
+
+def lane_model(directory: Path, text: str = POLICY) -> LaneModel:
+    return LaneModelReader(policy_file(directory, text)).read()
+
+
+def inventory(overrides: dict[str, Any]) -> Inventory:
+    units = overrides.get(UNITS_KEY, UNITS)
+    return Inventory.discover([f"apps/{unit}" for unit in units], None, frozenset())
+
+
+def unit_root(root: Path, overrides: dict[str, Any]) -> None:
+    """Makes `root` a repository that tracks a file in each unit directory, since lanes list only tracked units."""
+    for unit in overrides.get(UNITS_KEY, UNITS):
+        (root / "apps" / unit).mkdir(parents=True, exist_ok=True)
+        (root / "apps" / unit / "owners.yaml").write_text("")
+    git(root, "init", "--quiet")
+    git(root, "add", "apps")
+    git(root, "commit", "--quiet", "-m", "units")
+
+
+def answer(tmp_path: Path, files: list[str], deleted: list[str], overrides: dict[str, Any], text: str = POLICY) -> Any:
+    model = lane_model(tmp_path / "policy", text)
     write_facts(tmp_path, overrides)
-    engine = LaneEngine(model, LaneFacts(model, tmp_path, None, None))
+    engine = LaneEngine(model, LaneFacts(model, tmp_path, None, None), inventory(overrides))
     result = engine.answer(files, frozenset(deleted))
     if result.targets is not None:
         return set(result.targets)
@@ -325,6 +358,20 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
         {"front:gamma", "back:gamma", "extra"},
     ),
     ("workspace-own-file-claims-frontend-only", ["apps/gamma/workspace.yaml"], [], {}, {"front:gamma"}),
+    (
+        "workspace-glob-with-two-wildcards-is-read",
+        ["apps/gamma/pkgs/ui/logo.svg"],
+        [],
+        {"workspaces.json": ("globs", {"units": {"gamma": {"include": ["pkgs/**/*"], "exclude": []}}})},
+        {"front:gamma"},
+    ),
+    (
+        "workspace-glob-with-three-wildcards-is-unknown",
+        ["apps/gamma/pkgs/ui/logo.svg"],
+        [],
+        {"workspaces.json": ("globs", {"units": {"gamma": {"include": ["pkgs/*", "x/**/y?/*"], "exclude": []}}})},
+        {"front:gamma", "back:gamma", "extra"},
+    ),
     ("unit-markdown-claims-backend-only", ["apps/alpha/guides/a.md"], [], {}, {"back:alpha", "back:beta"}),
     ("file-claiming-nothing-widens", ["apps/gamma/pkgs/ui/guides/a.md"], [], {}, UNIVERSE),
 ]
@@ -339,13 +386,44 @@ def test_lanes_claim(
     assert answer(tmp_path, files, deleted, overrides) == expected
 
 
+BINDING_KINDS_POLICY = POLICY.replace(
+    'binding_lanes = ["domain:queue"]', 'binding_lanes = { node = ["q:a"], python = ["q:b"] }', 1
+)
+
+
+def core_lib(**change: Any) -> dict[str, Any]:
+    """The default crate inventory, with `change` applied to the binding crate core-lib."""
+    crates = DEFAULT_FACTS["crates.json"][1]["crates"]
+    changed = [{**crate, **change} if crate["name"] == "core-lib" else crate for crate in crates]
+    return {"crates.json": ("crates", {"crates": changed})}
+
+
+@pytest.mark.parametrize(
+    ("text", "overrides", "expected"),
+    [
+        (BINDING_KINDS_POLICY, core_lib(binds=["node"]), CRATES | {"q:a"}),
+        (BINDING_KINDS_POLICY, core_lib(binds=["python", "node"]), CRATES | QUEUE),
+        (BINDING_KINDS_POLICY, core_lib(binds=["node", "wasm"]), CRATES | QUEUE),
+        (BINDING_KINDS_POLICY, core_lib(), CRATES | QUEUE),
+        (POLICY, core_lib(binds=["node"]), CRATES | QUEUE),
+        (BINDING_KINDS_POLICY, core_lib(binding=False, binds=["node"]), UNKNOWN),
+    ],
+    ids=["one-kind", "both-kinds", "kind-not-listed", "no-kinds", "binding-lanes-list", "binds-without-binding"],
+)
+def test_a_binding_crate_claims_the_lanes_of_the_kinds_it_binds(
+    tmp_path: Path, text: str, overrides: dict[str, Any], expected: Any
+) -> None:
+    assert answer(tmp_path, ["crates/core/lib.rs"], [], overrides, text) == expected
+
+
 def lanes_cli(tmp_path: Path, files: list[str], extra: list[str] | None = None) -> tuple[int, Path]:
     """Runs `lanes` on the facts already written under tmp_path/facts, with tmp_path as the root."""
     facts = tmp_path / "facts"
     changed = tmp_path / "changed.txt"
     changed.write_text("".join(f"{file}\n" for file in files))
     out = tmp_path / "lanes.json"
-    argv = ["lanes", "--root", str(tmp_path), "--config", str(LANES_TOML), "--files", str(changed)]
+    config = policy_file(tmp_path / "policy")
+    argv = ["lanes", "--root", str(tmp_path), "--config", str(config), "--files", str(changed)]
     argv += ["--evidence-dir", str(facts), "--out", str(out), *(extra or [])]
     return Cli().run(argv), out
 
@@ -354,6 +432,7 @@ def run_lanes(
     tmp_path: Path, files: list[str], overrides: dict[str, Any], extra: list[str] | None = None
 ) -> tuple[int, Path]:
     write_facts(tmp_path / "facts", overrides)
+    unit_root(tmp_path, overrides)
     return lanes_cli(tmp_path, files, extra)
 
 
@@ -386,6 +465,12 @@ def test_lanes_json_names_the_evidence_the_universe_missed(tmp_path: Path) -> No
     report = json.loads(out.read_text())
     assert report["status"] == "unknown"
     assert report["evidence_missing"] == ["crates"]
+
+
+def test_lanes_json_names_the_postmono_version_that_wrote_it(tmp_path: Path) -> None:
+    code, out = run_lanes(tmp_path, ["web/a.js"], {})
+    assert code == 0
+    assert json.loads(out.read_text())["postmono_version"] == metadata.version("postmono")
 
 
 def test_lanes_json_names_a_reached_fact_the_model_lacks_as_missing(tmp_path: Path) -> None:
@@ -454,7 +539,7 @@ def test_lanes_json_names_each_tripwire_claim_with_languages_resolved(tmp_path: 
 @pytest.mark.parametrize("as_model", [False, True], ids=["policy", "model"])
 @pytest.mark.parametrize("broken", [False, True], ids=["sound", "broken"])
 def test_check_refuses_a_broken_lanes_table(tmp_path: Path, as_model: bool, broken: bool) -> None:
-    policy_text = (LANES_TOML.parent / "postmono.toml").read_text() + "\n" + LANES_TOML.read_text()
+    policy_text = POLICY
     if broken:
         policy_text = policy_text.replace('lanes = ["domain:back-all"] }', 'lanes = ["domain:nowhere"] }', 1)
     policy = tmp_path / "postmono.toml"
@@ -472,14 +557,14 @@ def test_stale_head_stamp_reads_as_unknown(tmp_path: Path) -> None:
     write_facts(facts, {})
     envelope = json.loads((facts / "queue-map.json").read_text())
     (facts / "queue-map.json").write_text(json.dumps({**envelope, "head": "old"}))
-    model = LaneModelReader(LANES_TOML).read()
-    engine = LaneEngine(model, LaneFacts(model, facts, "new", None))
+    model = lane_model(tmp_path / "policy")
+    engine = LaneEngine(model, LaneFacts(model, facts, "new", None), inventory({}))
     assert engine.answer(["queue/src/a/x.ts"], frozenset()).targets == ("q:a", "q:b")
 
 
 def committed_root(root: Path) -> tuple[str, str]:
-    """A repo with two commits, so HEAD~1 and HEAD resolve. Returns the base and head SHAs."""
-    git(root, "init", "--quiet")
+    """A repo of the units with two commits, so HEAD~1 and HEAD resolve. Returns the base and head SHAs."""
+    unit_root(root, {})
     (root / "a.txt").write_text("base\n")
     git(root, "add", "a.txt")
     git(root, "commit", "--quiet", "-m", "base")
@@ -508,19 +593,30 @@ def committed_root(root: Path) -> tuple[str, str]:
 def test_require_stamps_reads_an_unstamped_fact_as_unknown(
     tmp_path: Path, unstamped: tuple[str, str] | None, require: bool, missing: list[str]
 ) -> None:
-    base, head = committed_root(tmp_path)
+    base, head = "b" * 40, "c" * 40
     # The crate closure reads the crate inventory, a tree fact, and the closure answer, a diff fact.
     write_facts(tmp_path / "facts", {"affected.json": ("crates_affected", {"crates": ["users-proto"]})}, head, base)
     if unstamped is not None:
         file, key = unstamped
         path = tmp_path / "facts" / file
         path.write_text(json.dumps({**json.loads(path.read_text()), key: None}))
-    # Only a run that requires stamps resolves revisions, so the other compares the SHAs as given.
-    extra = ["--head", "HEAD", "--base", "HEAD~1", "--require-stamps"] if require else ["--head", head, "--base", base]
+    model = lane_model(tmp_path / "policy")
+    facts = LaneFacts(model, tmp_path / "facts", head, base, require)
+    report = LanesReport(LaneEngine(model, facts, inventory({})), facts, head, model.digest, None).build(
+        ["crates.lock"], frozenset({"crates.lock"}), per_file=False
+    )
+    assert report["evidence_missing"] == missing
+    assert report["head"] == head
+
+
+def test_require_stamps_reads_facts_stamped_with_the_resolved_revisions(tmp_path: Path) -> None:
+    base, head = committed_root(tmp_path)
+    write_facts(tmp_path / "facts", {"affected.json": ("crates_affected", {"crates": ["users-proto"]})}, head, base)
+    extra = ["--head", "HEAD", "--base", "HEAD~1", "--require-stamps"]
     code, out = lanes_cli(tmp_path, ["crates.lock"], extra)
     assert code == 0
     report = json.loads(out.read_text())
-    assert report["evidence_missing"] == missing
+    assert report["evidence_missing"] == []
     assert report["head"] == head
 
 
@@ -537,15 +633,21 @@ def test_require_stamps_writes_nothing_without_the_revisions_checked_out(tmp_pat
     assert not out.exists()
 
 
-@pytest.mark.parametrize(
-    ("files", "overrides"),
-    [([], {}), (["web/a.js"], {"units.json": None}), (["web/a.js"], {"units.json": ("units", {"units": "alpha"})})],
-    ids=["no-changed-file", "units-missing", "units-mistyped"],
-)
-def test_lanes_writes_nothing_without_files_or_units(
-    tmp_path: Path, files: list[str], overrides: dict[str, Any]
-) -> None:
-    code, out = run_lanes(tmp_path, files, overrides)
+def test_lanes_writes_nothing_without_a_changed_file(tmp_path: Path) -> None:
+    code, out = run_lanes(tmp_path, [], {})
+    assert code == EXIT_NO_PLAN
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("repository", [False, True], ids=["not-a-repository", "nothing-tracked"])
+def test_lanes_writes_nothing_while_git_lists_no_unit(tmp_path: Path, repository: bool) -> None:
+    # pick falls back to the directories on disk here; a queue decision must not, so the change claims every lane.
+    for unit in UNITS:
+        (tmp_path / "apps" / unit).mkdir(parents=True)
+    if repository:
+        git(tmp_path, "init", "--quiet")
+    write_facts(tmp_path / "facts", {})
+    code, out = lanes_cli(tmp_path, ["web/a.js"])
     assert code == EXIT_NO_PLAN
     assert not out.exists()
 
@@ -554,10 +656,8 @@ def test_model_checks_shared_domains_once(tmp_path: Path) -> None:
     # Each domain names the two before it, so walking every path again would take about 2^40 steps.
     chain = ['d0 = { lanes = ["core"] }', 'd1 = { lanes = ["domain:d0"] }']
     chain += [f'd{index} = {{ lanes = ["domain:d{index - 1}", "domain:d{index - 2}"] }}' for index in range(2, 40)]
-    config = tmp_path / "lanes.toml"
     domains = "[lanes.domains]\n" + "\n".join(chain) + "\n"
-    config.write_text(LANES_TOML.read_text().replace("[lanes.domains]\n", domains))
-    assert "d39" in LaneModelReader(config).read().domains
+    assert "d39" in lane_model(tmp_path, POLICY.replace("[lanes.domains]\n", domains)).domains
 
 
 @pytest.mark.parametrize(
@@ -569,7 +669,7 @@ def test_model_checks_shared_domains_once(tmp_path: Path) -> None:
         ('from = "extra_files"', 'from = "nothing"', "does not define"),
         ('{ id = "prose", kind', '{ id = "prose", knd = "inert", kind', "unknown keys knd"),
         ('"!apps/**/guides/**"', '"!../apps/**/guides/**"', "no relative path inside the repo"),
-        ('root = "apps"', 'root = "/apps"', "no relative path inside the repo"),
+        ('root = "schemas"', 'root = "/schemas"', "no relative path inside the repo"),
         ('"mirror/" = "ci/"', '"mirror/" = "../ci/"', "no directory prefix inside the repo"),
         ('backend_lane = "back:{unit}"', 'backend_lane = "bak:{unit}"', "backend_lane"),
         ('frontend_lane = "front:{unit}"', 'frontend_lane = "front:{unit}:x"', "frontend_lane"),
@@ -579,6 +679,15 @@ def test_model_checks_shared_domains_once(tmp_path: Path) -> None:
         ('family = "crate:"', 'family = "crat:"', "family"),
         ('family = "crate:"', 'family = "svc:"', "family"),
         ('only_inert = "notes"', 'only_inert = "note"', "only_inert"),
+        ('"svc:" = { evidence = "services" }', '"svc:" = "services"', "must be a table"),
+        ('"back:" = { inventory = "units" }', '"back:" = { inventory = "crates" }', "names inventory 'crates'"),
+        (
+            '"svc:" = { evidence = "services" }',
+            '"svc:" = { evidence = "services", inventory = "units" }',
+            "exactly one",
+        ),
+        ('"back:" = { inventory = "units" }', '"back:" = { evidence = "services" }', "backend_lane"),
+        ('glob = ["apps/*", "libs/*"]', "glob = []", "names no unit directories"),
     ],
     ids=[
         "undefined-domain",
@@ -597,23 +706,42 @@ def test_model_checks_shared_domains_once(tmp_path: Path) -> None:
         "crate-family-not-declared",
         "crate-family-of-other-members",
         "only-inert-that-is-no-target",
+        "family-as-a-bare-name",
+        "family-of-an-unknown-inventory",
+        "family-of-two-sources",
+        "unit-family-over-a-fact",
+        "no-unit-glob",
     ],
 )
 def test_model_refuses_names_it_cannot_resolve(tmp_path: Path, old: str, new: str, message: str) -> None:
-    text = LANES_TOML.read_text()
-    assert old in text
-    config = tmp_path / "lanes.toml"
-    config.write_text(text.replace(old, new, 1))
+    assert old in POLICY
     with pytest.raises(ConfigError, match=message):
-        LaneModelReader(config).read()
+        lane_model(tmp_path, POLICY.replace(old, new, 1))
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('glob = ["apps/*", "libs/*"]', 'glob = ["apps/*"]'),
+        ('backend = ["apps/*/server/**"', 'backend = ["apps/*/api/**"'),
+    ],
+    ids=["units-glob", "lanes-table"],
+)
+def test_policy_digest_covers_every_table_lanes_read(tmp_path: Path, old: str, new: str) -> None:
+    digest = lane_model(tmp_path / "policy").digest
+    assert lane_model(tmp_path / "edited", POLICY.replace(old, new, 1)).digest != digest
+    # A model built from the policy carries the same values, so it gives the same digest.
+    model = tmp_path / "model.json"
+    model.write_text(json.dumps(tomllib.loads(POLICY)))
+    assert LaneModelReader(model).read_declared(model=True).digest == digest
 
 
 def test_binding_lanes_that_name_the_crate_closure_claim_no_mark(tmp_path: Path) -> None:
-    config = tmp_path / "lanes.toml"
-    config.write_text(
-        LANES_TOML.read_text().replace('binding_lanes = ["domain:queue"]', 'binding_lanes = ["domain:lock"]', 1)
+    config = policy_file(
+        tmp_path, POLICY.replace('binding_lanes = ["domain:queue"]', 'binding_lanes = ["domain:lock"]', 1)
     )
     write_facts(tmp_path / "facts", {})
+    unit_root(tmp_path, {})
     changed = tmp_path / "changed.txt"
     changed.write_text("crates/core/lib.rs\n")
     out = tmp_path / "lanes.json"
@@ -629,13 +757,13 @@ def test_lanes_resolve_shared_domains_once(tmp_path: Path) -> None:
     # Each domain names the two before it, so resolving every path again would take about 2^40 steps.
     chain = ['d0 = { lanes = ["core"] }', 'd1 = { lanes = ["domain:d0"] }']
     chain += [f'd{index} = {{ lanes = ["domain:d{index - 1}", "domain:d{index - 2}"] }}' for index in range(2, 40)]
-    text = LANES_TOML.read_text().replace("[lanes.domains]\n", "[lanes.domains]\n" + "\n".join(chain) + "\n")
+    text = POLICY.replace("[lanes.domains]\n", "[lanes.domains]\n" + "\n".join(chain) + "\n")
     text = text.replace(
         'paths = ["shared/**"], lanes = ["domain:back-all"] }', 'paths = ["shared/**"], lanes = ["domain:d39"] }', 1
     )
-    config = tmp_path / "lanes.toml"
-    config.write_text(text)
+    config = policy_file(tmp_path, text)
     write_facts(tmp_path / "facts", {})
+    unit_root(tmp_path, {})
     changed = tmp_path / "changed.txt"
     changed.write_text("shared/a.py\n")
     out = tmp_path / "lanes.json"

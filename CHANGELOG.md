@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.4.0
+
+**One units inventory for `pick` and `lanes`, named by the families.** `lanes` used to take its units from a `units`
+lane fact and a `[lanes.units] root`, apart from the `[units] glob` that `pick` reads, so the two lists could disagree.
+`lanes` now lists the units from `[units] glob` as `pick` does, from the matching directories that hold a file git
+tracks, and gives a unit file to the unit whose directory holds it. Each `[lanes.families]` entry is now a table that
+names where its members come from: `{ inventory = "units" }` for one lane per unit, `{ evidence = "<fact>" }` for the
+names of a lane fact. A policy must change to adopt it: drop `units_evidence`, the `units` lane fact and `[lanes.units]
+root`, and rewrite each family as a table. A bare family name, the `units` fact kind and the removed keys are refused.
+When git lists no tracked file under `--root`, `lanes` writes nothing and exits 2, as it did without the units fact,
+where `pick` falls back to the directories on disk. `policy_digest` now covers `[units] glob` as well as `[lanes]`, so
+an edit to the units changes it, and a built model still gives the policy file's digest. `explain` names the unit of
+a path by the same inventory. No lane answer changes for the same units; `evidence_read` no longer lists the `units`
+fact. See [Lanes](REFERENCE.md#lanes).
+
+**A `watched` answer without `covers` reads as unknown.** `pick` used to take an absent `covers` to mean every Python
+file. Hoglint has written `covers` since 0.3.5, so the guess is gone: an answer without it is malformed, and the plan
+widens as for any unreadable graph. The lanes read the group graph and the watched sets, not `covers`, so a missing
+`covers` changes no lane answer. See [Watched answer](REFERENCE.md#graph-evidence).
+
+**`lanes.json` names the postmono version that wrote it.** A new `postmono_version` field holds the version of the
+installed postmono package, or null when its package metadata cannot be read. It is there for audits, such as telling
+which version claimed a change's lanes after an upgrade; no decision reads it, so no lane answer changes. See
+[Lanes](REFERENCE.md#lanes).
+
+**`postmono.adapters` exports the checks an adapter needs.** An adapter kept its own copies of the repo path check,
+the glob overlap check, the importer closure and the `watched` answer validation, and copies drift: one glob copy read
+`[ab]` and `a` as disjoint. The module exports `is_repo_path`, `GlobOverlap`, `ImportGraph` and `WatchedGraphReader`,
+and a minor release keeps these names and what they answer. `WatchedGraphReader` requires what `pick` requires of a
+whole `watched` answer, a closure for every group included, plus the head stamp. No plan or lane answer changes. See
+[Helpers for an adapter](REFERENCE.md#helpers-for-an-adapter).
+
+**A workspace glob with more than two wildcards reads as unknown.** Each `*`, `**` or `?` in a `globs` fact's glob
+multiplies the work of matching a path that does not fit, so a producer could make `lanes` slow with one glob. A glob
+with more than two now makes the whole fact unknown, and a unit file outside the frontend and backend globs claims the
+backend lane again, as it does without the fact. A producer that already refuses to write such a glob sees no lane
+answer change. See [Lanes](REFERENCE.md#lanes).
+
+**A binding crate claims the lanes of the kinds it binds.** A binding crate in a change's crate closure claimed every
+`binding_lanes` lane, so a crate that builds only one runtime's package also claimed the other runtime's lanes. A crate
+in the `crates` fact may now name its binding kinds in `binds`, and `[lanes.crates] binding_lanes` may be a table of
+lane refs per kind; the crate then claims only the lanes of the kinds it names. A crate that names no kind, or a kind
+the table does not list, claims every binding lane, and a list keeps meaning every binding lane for every binding
+crate, so a policy and a fact written before this change claim what they did. A crate that names `binds` without
+`binding` true makes the fact unknown. See [Lanes](REFERENCE.md#lanes).
+
 ## 0.3.1
 
 **`postmono explain` matches the lane engine in six more cases.** A domain `exclude` with a family wildcard, such as

@@ -1,11 +1,11 @@
 # An invented repo's merge-queue lanes. Its unit, lane and path names differ from any real repo's on purpose.
-# A separate file from postmono.toml, whose digest every reviewed plan carries.
+# The [lanes] part of the model policy: the tests join it to postmono.toml, whose [units] glob it reads. It sits in a
+# file of its own, so that the digest every reviewed plan carries stays the same.
 
 [lanes]
 targets = ["core", "web", "notes", "tool:lint", "q:a", "q:b"]
 conditional_targets = [{ name = "extra", requires_unit = "gamma" }]
 only_inert = "notes"
-units_evidence = "units"
 
 tripwires = [
   { kind = "pass", paths = ["ci/**/*.md"] },
@@ -38,16 +38,15 @@ paths = [
 ]
 
 [lanes.families]
-"back:" = "units"
-"front:" = "units"
-"svc:" = "services"
-"crate:" = "crates"
+"back:" = { inventory = "units" }
+"front:" = { inventory = "units" }
+"svc:" = { evidence = "services" }
+"crate:" = { evidence = "crates" }
 
 [lanes.aliases]
 "mirror/" = "ci/"
 
 [lanes.evidence]
-units = { file = "units.json", kind = "units" }
 services = { file = "services.json", kind = "names" }
 crates = { file = "crates.json", kind = "crates" }
 queue_map = { file = "queue-map.json", kind = "lane_map" }
@@ -102,7 +101,6 @@ affected = "affected"
 binding_lanes = ["domain:queue"]
 
 [lanes.units]
-root = "apps"
 backend = ["apps/*/server/**", "apps/**/*.py"]
 frontend = ["apps/*/client/**", "apps/**/*.ts"]
 markdown = ["apps/**/*.md"]

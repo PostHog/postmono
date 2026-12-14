@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import PurePosixPath
 
-from postmono.inputs import ImportGraph
+from postmono.inputs import ImportGraph, Inventory
 from postmono.lane_facts import Crate, LaneFacts
 from postmono.lanes_model import DOMAIN_PREFIX, SEGMENT_TEMPLATE, UNIT_TEMPLATE, Domain, LaneModel, LaneRule
 
@@ -65,18 +65,20 @@ class LaneEngine:
     unknown all widen, never narrow.
     """
 
-    def __init__(self, model: LaneModel, facts: LaneFacts) -> None:
+    def __init__(self, model: LaneModel, facts: LaneFacts, inventory: Inventory) -> None:
         self.model = model
         self.facts = facts
-        self.unit_ids = frozenset(facts.units())
+        self.inventory = inventory
+        self.unit_ids = frozenset(inventory.ids)
+        self.unit_directories = {unit.id: unit.directory for unit in inventory.units}
         # Domains can share subdomains, so each (domain, file) pair resolves once rather than once per path to it.
         self._domains: dict[tuple[str, str], frozenset[str] | None] = {}
 
     # --- Inventories and refs ---
 
     def _members(self, family: str) -> frozenset[str] | None:
-        name = self.model.families[family]
-        if name == self.model.units_evidence:
+        name = self.model.families[family].evidence
+        if name is None:
             return self.unit_ids
         kind = self.model.evidence[name].kind
         if kind == "crates":
@@ -389,9 +391,11 @@ class LaneEngine:
         answer = self._affected(names)
         affected = list(answer) if answer and all(seed in answer for seed in seeds) else names
         run.targets.update(family + name for name in affected)
-        bindings = {crate.name for crate in crates if crate.binding}
-        if bindings & set(affected):
-            lanes = self._resolve_all(self.model.crates.binding_lanes, "")
+        reached = set(affected)
+        bindings = [crate for crate in crates if crate.binding and crate.name in reached]
+        refs = tuple(dict.fromkeys(ref for crate in bindings for ref in self.model.crates.binding_refs(crate.binds)))
+        if refs:
+            lanes = self._resolve_all(refs, "")
             if lanes is None:
                 return Outcome.WIDEN
             # The closure is already claimed above, so a binding lane that names it adds no lane.
@@ -428,7 +432,7 @@ class LaneEngine:
         if imports is None:
             return False
         ignored = self.facts.files(self.model.units.detached)
-        if ignored is None or f"{self.model.units.root}/{unit}" not in ignored or unit in imports:
+        if ignored is None or self.unit_directories[unit] not in ignored or unit in imports:
             return False
         return not any(unit in imported for imported in imports.values())
 
@@ -470,11 +474,10 @@ class LaneEngine:
         """A unit file claims its own lanes. A backend change also seeds the cascade to the units that import the unit,
         unless the unit is isolated and the file is outside its contract."""
         units = self.model.units
-        segments = file.split("/")
-        unit = segments[1]
-        if unit not in self.unit_ids:
+        unit = self.inventory.owner_of(file)
+        if unit is None:
             return Outcome.WIDEN
-        relative = file[len(f"{units.root}/{unit}/") :]
+        relative = file[len(self.unit_directories[unit]) + 1 :]
         is_backend = units.backend.match(file)
         is_frontend = units.frontend.match(file)
         neither = not is_backend and not is_frontend

@@ -76,7 +76,7 @@ class CasePlans:
 
     def __init__(self, case: dict[str, Any], workdir: Path) -> None:
         run = CaseRun(case, workdir)
-        self.by_stage = {name: PlanCoverage(run.pick(stage=name)[0]) for name in STAGES}
+        self.by_stage = {name: PlanCoverage(run.plan(stage=name)[0]) for name in STAGES}
 
 
 def is_terminal(stage: dict[str, Any]) -> bool:
