@@ -32,6 +32,12 @@ and a minor release keeps these names and what they answer. `WatchedGraphReader`
 whole `watched` answer, a closure for every group included, plus the head stamp. No plan or lane answer changes. See
 [Helpers for an adapter](REFERENCE.md#helpers-for-an-adapter).
 
+**A workspace glob with more than two wildcards reads as unknown.** Each `*`, `**` or `?` in a `globs` fact's glob
+multiplies the work of matching a path that does not fit, so a producer could make `lanes` slow with one glob. A glob
+with more than two now makes the whole fact unknown, and a unit file outside the frontend and backend globs claims the
+backend lane again, as it does without the fact. A producer that already refuses to write such a glob sees no lane
+answer change. See [Lanes](REFERENCE.md#lanes).
+
 ## 0.3.1
 
 **`postmono explain` matches the lane engine in six more cases.** A domain `exclude` with a family wildcard, such as

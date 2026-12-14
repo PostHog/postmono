@@ -1,3 +1,4 @@
+import re
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +12,10 @@ FORMAT = 1
 WATCHED_FORMAT = 2
 # The kinds whose producer reads the base as well as the head. Their answer holds for one diff only.
 DIFF_KINDS = ("reached", "crates_affected")
+# Each `*`, `**` or `?` is a point where matching can retry a path that does not match, so the work grows by a power of
+# the path length per wildcard. A workspace glob with more reads as unknown, which widens.
+MAX_GLOB_WILDCARDS = 2
+WILDCARD = re.compile(r"\*\*?|\?")
 
 
 @dataclass(frozen=True)
@@ -192,7 +197,11 @@ class LaneFacts:
             globs = {}
             for unit, entry in data.table("units").items():
                 fields = FactData(entry, f"{data.where} unit {unit}")
-                globs[unit] = WorkspaceGlobs(tuple(fields.strings("include")), tuple(fields.strings("exclude")))
+                unit_globs = WorkspaceGlobs(tuple(fields.strings("include")), tuple(fields.strings("exclude")))
+                for glob in (*unit_globs.include, *unit_globs.exclude):
+                    if len(WILDCARD.findall(glob)) > MAX_GLOB_WILDCARDS:
+                        raise BadFact(f"{fields.where} glob {glob!r} has more than {MAX_GLOB_WILDCARDS} wildcards")
+                globs[unit] = unit_globs
             return globs
 
         return self._get(name, parse)

@@ -358,6 +358,20 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
         {"front:gamma", "back:gamma", "extra"},
     ),
     ("workspace-own-file-claims-frontend-only", ["apps/gamma/workspace.yaml"], [], {}, {"front:gamma"}),
+    (
+        "workspace-glob-with-two-wildcards-is-read",
+        ["apps/gamma/pkgs/ui/logo.svg"],
+        [],
+        {"workspaces.json": ("globs", {"units": {"gamma": {"include": ["pkgs/**/*"], "exclude": []}}})},
+        {"front:gamma"},
+    ),
+    (
+        "workspace-glob-with-three-wildcards-is-unknown",
+        ["apps/gamma/pkgs/ui/logo.svg"],
+        [],
+        {"workspaces.json": ("globs", {"units": {"gamma": {"include": ["pkgs/*", "x/**/y?/*"], "exclude": []}}})},
+        {"front:gamma", "back:gamma", "extra"},
+    ),
     ("unit-markdown-claims-backend-only", ["apps/alpha/guides/a.md"], [], {}, {"back:alpha", "back:beta"}),
     ("file-claiming-nothing-widens", ["apps/gamma/pkgs/ui/guides/a.md"], [], {}, UNIVERSE),
 ]
