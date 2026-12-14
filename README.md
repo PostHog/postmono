@@ -175,6 +175,11 @@ These rules hold for every change to the core:
 
 - **The core names no repo, CI system, merge queue or stage.** `tests/test_pick.py::test_core_names_no_repo_and_no_stage` checks the Python sources. A repo specific belongs in the repo's `postmono.toml` or in a producer.
 - **The core uses the standard library only.** A repo installs it next to its own pinned tools, so a dependency could clash with the repo's pins and would slow every CI job that installs PostMono.
+- **Code that decides is a functional core, and I/O stays in a thin shell.** The core decides: it plans, selects lanes, and parses the policy, evidence, facts and diffs. It takes values and returns values, with no git, disk, subprocess, network or environment access. The shell reads, calls the core, and writes. Tests call the core directly over many cases, such as property tests or differential runs against an oracle, and give the shell a few wiring tests. A core that plans in memory keeps the suite fast enough to check far more cases than a run that sets up a repo on disk. Apply it pragmatically:
+  - It is for logic that decides something and needs checking against many cases. Thin glue, one-shot scripts and code that only moves bytes stay as they are.
+  - A function that takes data and returns data is enough. Add no abstraction layer only to make code pure, and keep the shell boring.
+  - New logic lands as a core and a shell from its first commit. Existing code moves when someone works on it and its test cost shows, with no sweeping rewrite.
+  - A move to a core and a shell must not change behavior. Gate it with a parity check: `tests/expected.json` stays byte-identical, or a differential run against the old path finds no difference.
 - **Missing or bad evidence widens the plan, and a bad policy, facts or diff writes no plan.** The caller treats a missing plan as "run everything". `tests/test_properties.py` checks every case for this: with an evidence file missing, or with one more changed file, each stage still runs what it ran, or defers it to a stage that runs it.
 - **A new behavior gets a case in `tests/cases.json` with a reviewed plan in `tests/expected.json`, both keyed by the case name.** The case runs against the model monorepo. `POSTMONO_UPDATE_EXPECTED=1` rewrites the expected plans; read the diff before you commit it. A plan that now runs less needs a reason, the same as in the replay gate.
   `tests/cases.json` feeds only `pick`; lanes keep their reviewed cases in the `CASES` table of `tests/test_lanes.py`, with the expected lane sets inline.
@@ -190,6 +195,59 @@ uv run ruff format --check .
 ```
 
 CI runs the same checks on every pull request and on `main`.
+
+### Where things live
+
+The code, in `postmono/`:
+
+- `cli.py`: the command line, and the text and Markdown renderers. `--explain` renders the written `plan.json` and recomputes nothing, so a wrong line there is either a renderer bug or a wrong plan.
+- `config.py`: reads the policy file, and `postmono check`.
+- `inputs.py`: reads the diff, the facts, the units on disk and the evidence, and turns them into values.
+- `planner.py`: the plan itself: obligations, trust in evidence, stage rows and diagnostics.
+- `explain.py`: `postmono explain`, which rules decide a path.
+- `lanes.py`, `lanes_model.py`, `lane_facts.py`: `postmono lanes`, with the lane engine, the `[lanes]` table and the lane facts.
+- `globs.py`, `paths.py`: glob matching and repo path checks.
+
+The tests, in `tests/`:
+
+- `model_monorepo/`: the invented repo every case plans against. Its evidence is not on disk: it is `DEFAULT_EVIDENCE` in `test_pick.py`.
+- `cases.json` and `expected.json`: the reviewed `pick` plans, keyed by case name. `test_pick.py` runs them and also holds the command line tests, the policy refusals (the table of `test_config_check_refuses_unsound_policy`), bad input (`test_bad_input_writes_no_plan`) and the lint of the first rule.
+- `test_properties.py`: the safety rule, over every case.
+- `test_lanes.py`: `postmono lanes`, with its reviewed `CASES` table.
+- `test_explain.py`: `postmono explain`.
+
+### A case in tests/cases.json
+
+A case has a `diff` (lines of `git diff --name-status`) and either a `stage` or full `facts`.
+`evidence` names only the files that differ from `DEFAULT_EVIDENCE`, and `null` removes one.
+`policy_edits` is a list of `[old, new]` text replacements applied to a copy of the model policy.
+Use it instead of editing `tests/model_monorepo/postmono.toml`: the plan records the policy's digest, so an edit there changes every reviewed plan.
+
+### Running the model monorepo by hand
+
+The worked example above runs like this, from the repo root:
+
+```sh
+mkdir -p /tmp/postmono-model/evidence
+uv run python -c "
+import json, sys
+sys.path.insert(0, 'tests')
+from test_pick import DEFAULT_EVIDENCE
+for name, content in DEFAULT_EVIDENCE.items():
+    open(f'/tmp/postmono-model/evidence/{name}', 'w').write(json.dumps(content))
+"
+printf 'M\tapps/alpha/api.py\n' > /tmp/postmono-model/diff.txt
+uv run postmono pick --root tests/model_monorepo --diff-file /tmp/postmono-model/diff.txt \
+  --evidence-dir /tmp/postmono-model/evidence --stage review --out /tmp/postmono-model/plan.json --explain
+```
+
+The evidence must sit outside `--root`, which is why it goes to a temporary directory.
+`postmono check --root tests/model_monorepo` warns that some globs match no tracked file. That is expected: the cases name files that the model repo does not hold.
+
+### Adding a policy key
+
+Look for an existing key of the same kind and follow it everywhere it goes. For a stage row condition, `rg -n unless_models postmono tests REFERENCE.md` lists the parser, the row, the row context, the plan's `decisions` and the docs.
+`ConfigChecker` builds its own row context to check later stages, and is the place most easily missed.
 
 ## Releasing
 
