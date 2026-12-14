@@ -163,11 +163,18 @@ def test_a_domain_cut_short_by_the_crate_closure_is_spelled_out_again(
 
 def test_a_detached_unit_claims_only_its_own_backend_lane(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     # LaneEngine checks for a detached unit before it reads a unit the graph leaves out as one with unknown importers.
-    step = deciding_step(explained(tmp_path, capsys, "apps/epsilon/server/a.py"))
+    step = deciding_step(explained(tmp_path, capsys, "apps/beta/server/a.py"))
     assert (
         "a unit the graph fact leaves out, and that no unit there imports, is detached while the ignores fact lists "
-        "apps/epsilon: its backend file claims back:epsilon alone"
+        "apps/beta: its backend file claims back:beta alone"
     ) in step["unknown"]
+
+
+def test_a_unit_path_that_no_unit_holds_widens(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The unit comes from the directories [units] glob finds, not from the path, as LaneEngine reads it.
+    step = deciding_step(explained(tmp_path, capsys, "apps/epsilon/server/a.py"))
+    assert (step["id"], step["lanes"]) == ("units", [])
+    assert step["unknown"] == ["no unit that [units] finds holds the path, so it widens the change"]
 
 
 def test_an_excluded_markdown_file_falls_to_the_unit_rule(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

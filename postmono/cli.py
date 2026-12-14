@@ -392,6 +392,14 @@ class Cli:
             raise InputError(f"--root has not checked out --head {head_sha}, so its files are another tree's")
         return head_sha, base_sha
 
+    def _lane_inventory(self, root: Path, model: LaneModel) -> Inventory:
+        """The units `[units] glob` finds under `root`, as `pick` lists them. Unlike `pick`, lanes never falls back to
+        the directories on disk: a queue decision needs git's word on which units the tree holds."""
+        tracked = TrackedFiles().under(root)
+        if not tracked:
+            raise InputError(f"git lists no tracked file under {root}, so the units of [units] cannot be listed")
+        return Inventory.discover(Inventory.directories(root, model.unit_globs), tracked, frozenset())
+
     def _lanes(self, args: argparse.Namespace) -> int:
         root: Path = args.root
         head, base = args.head, args.base
@@ -402,7 +410,7 @@ class Cli:
             raise ConfigError("the policy has no [lanes] table")
         files = ChangeReader().from_paths(args.files)
         facts = LaneFacts(model, args.evidence_dir, head, base, args.require_stamps)
-        engine = LaneEngine(model, facts)
+        engine = LaneEngine(model, facts, self._lane_inventory(root, model))
         # A path the head tree no longer holds was deleted or renamed away.
         deleted = frozenset(file for file in files if not (root / file).exists())
         report = LanesReport(engine, facts, head, model.digest, self._version()).build(files, deleted, args.per_file)
@@ -417,10 +425,11 @@ class Cli:
         root: Path = args.root
         config = self._config(args)
         model = self._lane_model(args)
-        lanes = None if model is None else LaneExplainer(model, NameStyle(markdown=not args.json))
+        inventory = Inventory.scan(root, config)
+        lanes = None if model is None else LaneExplainer(model, NameStyle(markdown=not args.json), inventory)
         files = EvidenceDirectory(args.evidence_dir, root).read(config)
         reader = EvidenceReader(files, Revisions(base=None, head=None), require_stamps=False)
-        stages = StageExplainer(config, Inventory.scan(root, config), reader)
+        stages = StageExplainer(config, inventory, reader)
         explainer = PathExplainer(lanes, stages)
         explanations = [explainer.explain(path) for path in args.paths]
         if args.json:

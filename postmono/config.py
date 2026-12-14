@@ -264,6 +264,19 @@ class TableReader:
                 raise ConfigError(f"{where} {key} names {pattern!r}, which is no relative path inside the repo")
         return patterns
 
+    def _unit_globs(self, units: dict[str, Any]) -> tuple[str, ...]:
+        """The `[units] glob` patterns, which pick and lanes both list the units from."""
+        # Inventory.scan globs these from --root, so a pattern that left the repo would name directories outside it.
+        if isinstance(units.get("glob"), str):
+            units = {**units, "glob": [units["glob"]]}
+        patterns = self._globs(units, "glob", "[units]")
+        if not patterns:
+            raise ConfigError("[units] glob names no unit directories")
+        excludes = [pattern for pattern in patterns if pattern.startswith("!")]
+        if excludes:
+            raise ConfigError(f"[units] glob cannot exclude, but names {', '.join(excludes)}")
+        return tuple(patterns)
+
 
 class ConfigReader(TableReader):
     """Reads the policy, postmono.toml or a model built from it, and refuses any policy the planner could not honor.
@@ -365,18 +378,6 @@ class ConfigReader(TableReader):
         if not isinstance(value, bool):
             raise ConfigError(f"{where} {key} must be true or false")
         return value
-
-    def _unit_globs(self, units: dict[str, Any]) -> tuple[str, ...]:
-        # Inventory.scan globs these from --root, so a pattern that left the repo would name directories outside it.
-        if isinstance(units.get("glob"), str):
-            units = {**units, "glob": [units["glob"]]}
-        patterns = self._globs(units, "glob", "[units]")
-        if not patterns:
-            raise ConfigError("[units] glob names no unit directories")
-        excludes = [pattern for pattern in patterns if pattern.startswith("!")]
-        if excludes:
-            raise ConfigError(f"[units] glob cannot exclude, but names {', '.join(excludes)}")
-        return tuple(patterns)
 
     def _suite(self, suite_id: str, table: Any) -> Suite:
         where = f"suite {suite_id!r}"

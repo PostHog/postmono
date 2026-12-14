@@ -8,7 +8,7 @@ Start with the [README](README.md) to learn what PostMono does and why a change 
 | Term           | Meaning                                                                                                                                                                                                                                                |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | policy         | The repo's rules, in `postmono.toml`. It lists what counts as a code change, the units, the suites, the evidence sources and the stages.                                                                                                               |
-| unit           | A directory whose tests run as one job, for example one product or package. `[units] glob` finds them. In `[lanes]`, a unit is a name in the units fact, and a `unit` path rule reads it from the path's second segment.                               |
+| unit           | A directory whose tests run as one job, for example one product or package. `[units] glob` finds them, for `pick` and `lanes` alike. A `unit` path rule gives a file to the unit whose directory holds it.                                             |
 | suite          | A shared test suite that belongs to no unit, for example the tests of the core application. It has one or more variants.                                                                                                                               |
 | variant        | One run of a suite, such as a separate CI leg with its own settings. A plan runs each variant in full, as a subset, or not at all.                                                                                                                     |
 | target         | A unit or a suite. Every target gets a verdict in the plan. In `[lanes]`, `targets` lists the fixed lanes, and the `targets` of `lanes.json` are the lanes a change claims.                                                                            |
@@ -42,8 +42,8 @@ Start with the [README](README.md) to learn what PostMono does and why a change 
 | widen          | Claim more when in doubt. In a plan, missing or bad evidence adds `uncertain` or `selector_full` and more targets run. In lanes, a widened change claims the universe, or is `unknown` when the universe cannot be named.                              |
 | lane           | A name a change claims in a merge queue. Two changes may run side by side only when their lane sets do not overlap. A lane is a `[lanes] targets` entry, a conditional target while its unit exists, or a family member.                               |
 | universe       | Every lane a rule can claim: the fixed targets, each conditional target whose unit exists, and one lane per family member. A widened change claims it. It is unknown while the fact of any family is unknown.                                          |
-| family         | A `[lanes.families]` entry: a lane prefix, such as `svc:`, and the fact that names its members. Each member is a lane, the prefix plus a name (`svc:api`). A family over the units fact has one lane per unit.                                         |
-| lane fact      | An evidence file that `postmono lanes` reads, named in `[lanes.evidence]`: an envelope with a `kind`, or a format 2 `watched` answer. A missing or bad fact reads as unknown; without the units fact, `lanes` writes nothing.                          |
+| family         | A `[lanes.families]` entry: a lane prefix, such as `svc:`, and where its members come from, the units inventory or a lane fact. Each member is a lane, the prefix plus a name (`svc:api`). A family over the units has one lane per unit.              |
+| lane fact      | An evidence file that `postmono lanes` reads, named in `[lanes.evidence]`: an envelope with a `kind`, or a format 2 `watched` answer. A missing or bad fact reads as unknown.                                                                          |
 | alias          | A `[lanes.aliases]` prefix rewrite, such as `mirror/` to `ci/`. Only the first alias whose prefix matches applies. Tripwires match the rewritten path; path rules match the path as changed.                                                           |
 | tripwire       | A `[lanes] tripwires` rule. Tripwires are tried first, in order, and the first that matches decides: kind `claim` claims its lanes, and a lane it cannot name widens the change; kind `pass` sends the file on to the path rules.                      |
 | path rule      | A `[lanes] paths` rule, tried in order after the tripwires. Its `kind` says what a match does: `claim` (the default), `inert`, `add`, `linked`, `partition`, `crate` or `unit`. A file that no rule decides widens the change.                         |
@@ -126,7 +126,8 @@ The policy file has these tables:
 | `[[stages]]`    | One entry per stage: its `name`, `everything = true` for a stage that runs everything, and its `defer` and `after_full_pass` rows.                                                            |
 
 `[units] glob` matches directories under `--root`. A directory that holds no file git tracks there, such as a cache that a tool or an ignore rule leaves beside the units, is no unit.
-When git lists no tracked file under `--root`, as outside a repository, every matching directory is a unit.
+When git lists no tracked file under `--root`, as outside a repository, every matching directory is a unit for `pick`; `lanes` then writes nothing (see [Lanes](#lanes)).
+`[units] glob` is the one inventory of units: `lanes` reads it too, so the test plan and the merge-queue lanes always name the same units.
 
 Every path list is a list of globs.
 `**` spans directories, and the last pattern that matches a path decides.
@@ -470,22 +471,24 @@ Every rule leans towards claiming more.
 A file no rule claims, a lane a rule cannot name in full, and unknown evidence all widen the change to every lane.
 `tests/model_monorepo/lanes.toml` shows each part of the table:
 
-- **`targets`, `conditional_targets` and `families`.** The lanes a rule can claim. A family (`"svc:" = "services"`) has one lane per member of an inventory fact. A conditional target exists only while its unit does.
+- **`targets`, `conditional_targets` and `families`.** The lanes a rule can claim. A family names where its members come from: `"back:" = { inventory = "units" }` has one lane per unit that `[units] glob` finds, and `"svc:" = { evidence = "services" }` one lane per name in that lane fact. A family names exactly one of the two; a bare name is refused, so no family takes its members from the units without saying so. A conditional target exists only while its unit does.
 - **`tripwires`.** Tried first, in order, on the path after `[lanes.aliases]`; the first match decides. Kind `pass` sends the file on to `paths`.
 - **`paths`.** Tried in order on the path as changed. Kinds: `claim` (the default), `inert` (counts towards `only_inert`), `add` (claims and goes on), `linked`, `partition`, `crate` and `unit`, each configured in its own table. `from` limits a rule to the files an evidence fact lists, and `fallback_paths` says which files it decides when that fact is unknown. Without `fallback_paths`, every file the rule's paths match claims its lanes when that fact is unknown and goes on to the next rule. `unavailable = "next"` hands a file to the next rule when a lane cannot be named, where the default widens.
 - **Lane refs.** A target, a family member (`"svc:api"`, which must exist), a family wildcard (`"svc:*"`), a path segment (`"svc:{1}"`, whose lane must exist too) or a domain (`"domain:back"`).
 - **`[lanes.domains]`.** Named lane sets. Kinds: `lanes` (with `exclude`), `widen`, `universe`, `crate-closure`, `trees`, `languages` (one domain per rule file, from the languages it declares) and `narrow` (drops each `narrowable` lane the evidence did not reach; evidence that names a lane outside the universe narrows nothing and counts as missing).
 - **`[lanes.crates]`.** Claimed crates are seeds. The `affected` fact names what they reach; a missing answer, or one that omits a seed, claims every crate.
-- **`[lanes.units]`.** A unit file is backend, frontend or neither. A backend change claims the unit's own lane and the lanes of every unit that imports it, directly or through other units, from the graph fact, unless the unit is isolated and the file is outside its watched set and contract declarations.
+- **`[lanes.units]`.** How a unit's files claim lanes. The units themselves come from `[units] glob`, and a file belongs to the unit whose directory holds it; a file no unit holds widens the change. `backend_lane` and `frontend_lane` must each be a family over the units followed by `{unit}`. A unit file is backend, frontend or neither. A backend change claims the unit's own lane and the lanes of every unit that imports it, directly or through other units, from the graph fact, unless the unit is isolated and the file is outside its watched set and contract declarations.
   The whole chain counts because a change can alter what an importer does without the importer naming a changed symbol, and that reaches the importer's own importers. Lanes serve only the merge queue, so the wider claim costs queue parallelism and runs no test on the pull request.
 
 When the change widens, `lanes.json` claims the universe. When the universe cannot be enumerated (an inventory fact is unknown), `status` is `unknown` and `targets` is null, which is a different statement from "every lane".
-A missing or unreadable file list, a path in it that is no relative path inside the repo or holds a control character, a policy without a valid `[lanes]` table, or a unit fact that is missing, writes no file and exits 2.
+`lanes` lists the units as `pick` does, from the directories `[units] glob` matches under `--root` that hold a file git tracks. Unlike `pick`, it never falls back to the directories on disk: when git lists no tracked file under `--root`, the units are unknown, and it writes no file and exits 2, so the caller claims every lane.
+A missing or unreadable file list, a path in it that is no relative path inside the repo or holds a control character, a policy without a valid `[lanes]` table or `[units] glob`, or units that cannot be listed, writes no file and exits 2.
 With `--require-stamps`, a missing `--base` or `--head`, a revision `git rev-parse` cannot resolve, or a `--root` that has not checked out `--head` also writes no file and exits 2.
 `postmono check` reads the `[lanes]` table too, so a table `lanes` would refuse fails its own pull request.
 
 `lanes.json` also carries:
 
+- `policy_digest`: the digest of every value `lanes` reads from the policy, the `[lanes]` table and `[units] glob`, so an edit to either changes it. A built model gives the same digest as the policy file it was built from.
 - `evidence_read` and `evidence_missing`: the evidence the change's answer and the universe consulted, and the part of it that was unknown. A caller that can produce a missing fact runs the producer and `lanes` again.
 - `tripwires`: each file a tripwire claims, with the refs it claims. A `languages` domain shows as the ref the file maps to, or `widen`.
 - `postmono_version`: the version of the postmono package that wrote the file, or null when its package metadata cannot be read. It is there for audits, such as telling which version claimed a change's lanes; no decision reads it.
@@ -508,7 +511,7 @@ Every other **lane fact** shares one envelope, and a missing file, another `form
 }
 ```
 
-`data` per kind: `units` `{"units": [...]}`; `names` `{"names": [...]}`; `crates` as above; `lane_map` `{"files": {path: [lanes]}, "packages": {name: [lanes]}}`; `linked` `{"dirs": {dir: [packages]}}`; `globs` `{"units": {unit: {"include": [...], "exclude": [...]}}}`; `languages` `{"files": {path: [languages]}}`; `files` `{"files": [...]}`; `reached` `{"lanes": [...]}`; `crates_affected` `{"crates": [...]}`.
+`data` per kind: `names` `{"names": [...]}`; `crates` as above; `lane_map` `{"files": {path: [lanes]}, "packages": {name: [lanes]}}`; `linked` `{"dirs": {dir: [packages]}}`; `globs` `{"units": {unit: {"include": [...], "exclude": [...]}}}`; `languages` `{"files": {path: [languages]}}`; `files` `{"files": [...]}`; `reached` `{"lanes": [...]}`; `crates_affected` `{"crates": [...]}`.
 
 A fact without a `head` or `base` stamp is read without that comparison, unless `--require-stamps` is given.
 With `--require-stamps`, `lanes` resolves `--head` and `--base` to full SHAs as `pick` does, and a fact without a `head` stamp reads as unknown.

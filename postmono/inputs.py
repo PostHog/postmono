@@ -289,13 +289,18 @@ class Inventory:
     @classmethod
     def scan(cls, root: Path, config: Config) -> "Inventory":
         """Lists the directories `[units] glob` matches under `root`, and the files git tracks there."""
-        directories = [
+        suite_ids = frozenset(suite.id for suite in config.suites)
+        return cls.discover(cls.directories(root, config.unit_globs), TrackedFiles().under(root), suite_ids)
+
+    @staticmethod
+    def directories(root: Path, unit_globs: tuple[str, ...]) -> list[str]:
+        """The directories under `root` that the unit globs match, each glob in turn, relative to `root`."""
+        return [
             directory.relative_to(root).as_posix()
-            for pattern in config.unit_globs
+            for pattern in unit_globs
             for directory in sorted(root.glob(pattern))
             if directory.is_dir()
         ]
-        return cls.discover(directories, TrackedFiles().under(root), frozenset(suite.id for suite in config.suites))
 
     @classmethod
     def discover(cls, directories: list[str], tracked: list[str] | None, suite_ids: frozenset[str]) -> "Inventory":

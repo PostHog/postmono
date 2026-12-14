@@ -2,6 +2,19 @@
 
 ## 0.4.0
 
+**One units inventory for `pick` and `lanes`, named by the families.** `lanes` used to take its units from a `units`
+lane fact and a `[lanes.units] root`, apart from the `[units] glob` that `pick` reads, so the two lists could disagree.
+`lanes` now lists the units from `[units] glob` as `pick` does, from the matching directories that hold a file git
+tracks, and gives a unit file to the unit whose directory holds it. Each `[lanes.families]` entry is now a table that
+names where its members come from: `{ inventory = "units" }` for one lane per unit, `{ evidence = "<fact>" }` for the
+names of a lane fact. A policy must change to adopt it: drop `units_evidence`, the `units` lane fact and `[lanes.units]
+root`, and rewrite each family as a table. A bare family name, the `units` fact kind and the removed keys are refused.
+When git lists no tracked file under `--root`, `lanes` writes nothing and exits 2, as it did without the units fact,
+where `pick` falls back to the directories on disk. `policy_digest` now covers `[units] glob` as well as `[lanes]`, so
+an edit to the units changes it, and a built model still gives the policy file's digest. `explain` names the unit of
+a path by the same inventory. No lane answer changes for the same units; `evidence_read` no longer lists the `units`
+fact. See [Lanes](REFERENCE.md#lanes).
+
 **A `watched` answer without `covers` reads as unknown.** `pick` used to take an absent `covers` to mean every Python
 file. Hoglint has written `covers` since 0.3.5, so the guess is gone: an answer without it is malformed, and the plan
 widens as for any unreadable graph. The lanes read the group graph and the watched sets, not `covers`, so a missing

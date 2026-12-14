@@ -24,7 +24,6 @@ LANES_KEYS = (
     "aliases",
     "families",
     "evidence",
-    "units_evidence",
     "tripwires",
     "paths",
     "domains",
@@ -34,6 +33,9 @@ LANES_KEYS = (
     "units",
 )
 CONDITIONAL_TARGET_KEYS = ("name", "requires_unit")
+FAMILY_KEYS = ("inventory", "evidence")
+# The inventories a family can take its members from. `units` is the `[units]` table, which `pick` reads too.
+INVENTORIES = ("units",)
 EVIDENCE_KEYS = ("file", "kind")
 RULE_KEYS = ("id", "kind", "paths", "lanes", "unavailable", "from", "fallback_paths", "if_target")
 DOMAIN_KEYS = ("kind", "lanes", "exclude", "narrowable", "evidence", "mapping")
@@ -43,7 +45,6 @@ PARTITION_KEYS = ("lanes", "root", "owners", "unmapped", "evidence")
 OWNER_KEYS = ("paths", "lane")
 CRATES_KEYS = ("root", "family", "evidence", "affected", "binding_lanes")
 UNITS_KEYS = (
-    "root",
     "backend",
     "frontend",
     "markdown",
@@ -58,7 +59,6 @@ UNITS_KEYS = (
     "detached",
 )
 EVIDENCE_KINDS = (
-    "units",
     "names",
     "crates",
     "lane_map",
@@ -77,6 +77,15 @@ EVIDENCE_KINDS = (
 class ConditionalTarget:
     name: str
     requires_unit: str
+
+
+@dataclass(frozen=True)
+class Family:
+    """A lane prefix and where its members come from: the units that `[units]` finds, or the names of a lane fact."""
+
+    prefix: str
+    # None for a family over the units.
+    evidence: str | None
 
 
 @dataclass(frozen=True)
@@ -151,7 +160,6 @@ class Crates:
 
 @dataclass(frozen=True)
 class Units:
-    root: str
     backend: GlobSet
     frontend: GlobSet
     markdown: GlobSet
@@ -173,9 +181,10 @@ class LaneModel:
     conditional_targets: tuple[ConditionalTarget, ...]
     only_inert: str
     aliases: dict[str, str]
-    families: dict[str, str]
+    families: dict[str, Family]
     evidence: dict[str, LaneEvidence]
-    units_evidence: str
+    # `[units] glob`, the one inventory of units that both `pick` and `lanes` list.
+    unit_globs: tuple[str, ...]
     tripwires: tuple[LaneRule, ...]
     rules: tuple[LaneRule, ...]
     domains: dict[str, Domain]
@@ -253,10 +262,11 @@ class LaneModelReader(TableReader):
         return self._from(self._load(model=False))
 
     def read_declared(self, model: bool) -> LaneModel | None:
-        """Reads the [lanes] table, or returns None when the file has none. An unreadable file raises.
+        """Reads the [lanes] table and `[units] glob`, or returns None when the file has no [lanes] table. An
+        unreadable file raises.
 
-        A built model carries the table over from the policy file. The digest is the same either way, since both are
-        the normalized table."""
+        A built model carries both over from the policy file. The digest is the same either way, since it hashes the
+        normalized values."""
         data = self._load(model)
         if "lanes" not in data:
             return None
@@ -266,8 +276,10 @@ class LaneModelReader(TableReader):
         lanes = data.get("lanes")
         if not isinstance(lanes, dict):
             raise ConfigError(f"{self.path} has no [lanes] table")
-        normalized = json.dumps(lanes, sort_keys=True).encode()
-        model = self._build(lanes, "sha256:" + hashlib.sha256(normalized).hexdigest())
+        unit_globs = self._unit_globs(self._table(data, "units", "[units]"))
+        # Every value lanes reads, so a change to any of them changes the digest.
+        normalized = json.dumps({"lanes": lanes, "units": {"glob": list(unit_globs)}}, sort_keys=True).encode()
+        model = self._build(lanes, unit_globs, "sha256:" + hashlib.sha256(normalized).hexdigest())
         LaneModelChecker(model).check()
         return model
 
@@ -309,7 +321,30 @@ class LaneModelReader(TableReader):
                     raise ConfigError(f"[lanes.aliases] names {path!r}, which is no directory prefix inside the repo")
         return aliases
 
-    def _build(self, data: dict[str, Any], digest: str) -> LaneModel:
+    def _families(self, data: dict[str, Any]) -> dict[str, Family]:
+        families = {}
+        for prefix, table in self._table(data, "families", "[lanes.families]").items():
+            where = f"family {prefix!r}"
+            if not isinstance(table, dict):
+                raise ConfigError(
+                    f"{where} must be a table that names where its members come from: "
+                    '{ inventory = "units" } or { evidence = "<lane fact>" }'
+                )
+            self._keys(table, FAMILY_KEYS, where)
+            if len(table) != 1:
+                raise ConfigError(f"{where} needs exactly one of inventory and evidence")
+            if "inventory" in table:
+                inventory = self._string(table, "inventory", where)
+                if inventory not in INVENTORIES:
+                    raise ConfigError(
+                        f"{where} names inventory {inventory!r}; the inventories are {', '.join(INVENTORIES)}"
+                    )
+                families[prefix] = Family(prefix=prefix, evidence=None)
+            else:
+                families[prefix] = Family(prefix=prefix, evidence=self._string(table, "evidence", where))
+        return families
+
+    def _build(self, data: dict[str, Any], unit_globs: tuple[str, ...], digest: str) -> LaneModel:
         self._keys(data, LANES_KEYS, "[lanes]")
         conditional = []
         for entry in self._rows(data, "conditional_targets", "[[lanes.conditional_targets]]"):
@@ -332,9 +367,9 @@ class LaneModelReader(TableReader):
             conditional_targets=tuple(conditional),
             only_inert=self._string(data, "only_inert", "[lanes]"),
             aliases=self._aliases(data),
-            families=self._string_map(data, "families", "[lanes.families]"),
+            families=self._families(data),
             evidence=evidence,
-            units_evidence=self._string(data, "units_evidence", "[lanes]"),
+            unit_globs=unit_globs,
             tripwires=tuple(
                 self._rule(entry, f"tripwires[{index}]")
                 for index, entry in enumerate(self._rows(data, "tripwires", "[[lanes.tripwires]]"))
@@ -437,7 +472,6 @@ class LaneModelReader(TableReader):
         self._keys(table, UNITS_KEYS, where)
         extra = self._table(table, "extra_backend", f"{where} extra_backend")
         return Units(
-            root=self._root(table, where),
             backend=GlobSet(self._globs(table, "backend", where)),
             frontend=GlobSet(self._globs(table, "frontend", where)),
             markdown=GlobSet(self._globs(table, "markdown", where)),
@@ -461,8 +495,8 @@ class LaneModelChecker:
 
     def check(self) -> None:
         self._check_evidence()
-        for family, evidence in self.model.families.items():
-            self._check_evidence_name(evidence, f"family {family!r}")
+        for family in self.model.families.values():
+            self._check_evidence_name(family.evidence, f"family {family.prefix!r}")
         for rule in self.model.tripwires:
             if rule.kind not in TRIPWIRE_KINDS:
                 raise ConfigError(f"tripwire {rule.id!r} has kind {rule.kind!r}; a tripwire claims or passes")
@@ -477,7 +511,7 @@ class LaneModelChecker:
         for name in (self.model.crates.evidence, self.model.crates.affected, self.model.partition.evidence):
             self._check_evidence_name(name, "[lanes.crates] or [lanes.partition]")
         units = self.model.units
-        for name in (units.workspace_evidence, units.graph, units.detached, self.model.units_evidence):
+        for name in (units.workspace_evidence, units.graph, units.detached):
             self._check_evidence_name(name, "[lanes.units]")
         if self.model.evidence[units.graph].kind != "watched":
             raise ConfigError(f"[lanes.units] graph reads {units.graph!r}, which is not of kind 'watched'")
@@ -488,7 +522,8 @@ class LaneModelChecker:
         self._check_unit_lane(units.frontend_lane, "[lanes.units] frontend_lane")
         self._check_partition()
         crates = self.model.crates
-        if self.model.families.get(crates.family) != crates.evidence:
+        family = self.model.families.get(crates.family)
+        if family is None or family.evidence != crates.evidence:
             raise ConfigError(
                 f"[lanes.crates] family {crates.family!r} is no family in [lanes.families] that reads {crates.evidence!r}"
             )
@@ -554,11 +589,12 @@ class LaneModelChecker:
     def _check_unit_lane(self, lane: str, where: str) -> None:
         """A unit's lane must be a member of a family over the units. Any other lane is one the universe leaves out,
         so a change that claims every lane would not overlap it."""
-        family = lane.removesuffix(UNIT_TEMPLATE)
-        if family == lane or UNIT_TEMPLATE in family or self.model.families.get(family) != self.model.units_evidence:
+        prefix = lane.removesuffix(UNIT_TEMPLATE)
+        family = self.model.families.get(prefix)
+        if prefix == lane or UNIT_TEMPLATE in prefix or family is None or family.evidence is not None:
             raise ConfigError(
-                f"{where} {lane!r} is not a family prefix followed by {UNIT_TEMPLATE}, for a family that reads "
-                f"{self.model.units_evidence!r}"
+                f"{where} {lane!r} is not a family prefix followed by {UNIT_TEMPLATE}, for a family whose inventory is "
+                "units"
             )
 
     def _check_partition(self) -> None:

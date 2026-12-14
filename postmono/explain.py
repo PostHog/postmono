@@ -75,25 +75,31 @@ class LaneRefs:
         conditional = self.model.conditional(lane)
         if conditional is not None:
             self._note(
-                f"{name(lane)} is a lane only while the {name(self.model.units_evidence)} fact names the unit "
-                f"{name(conditional.requires_unit)}"
+                f"{name(lane)} is a lane only while {name('[units]')} finds the unit {name(conditional.requires_unit)}"
             )
             return
         if lane in self.model.targets:
             return
         wildcard = self.model.wildcard_family(lane)
         if wildcard is not None:
-            fact = self.model.families[wildcard]
+            fact = self.model.families[wildcard].evidence
+            # The units are always listed, so only a family's fact can leave a wildcard unnamed.
+            if fact is None:
+                self._note(f"{name(lane)} is one lane per unit that {name('[units]')} finds")
+                return
             self._note(f"{name(lane)} is one lane per name in the {name(fact)} fact")
-            # The units fact is required, so only another family's fact can leave a wildcard unnamed.
-            self.needs_facts = self.needs_facts or fact != self.model.units_evidence
+            self.needs_facts = True
             return
         family = self.model.family_of(lane)
         if family is None:
             return
-        fact = self.model.families[family]
+        fact = self.model.families[family].evidence
+        member = name(lane[len(family) :])
         self.needs_facts = True
-        self._note(f"{name(lane)} is a lane only while the {name(fact)} fact names {name(lane[len(family) :])}")
+        if fact is None:
+            self._note(f"{name(lane)} is a lane only while {name('[units]')} finds the unit {member}")
+            return
+        self._note(f"{name(lane)} is a lane only while the {name(fact)} fact names {member}")
 
     def _closure_note(self, domain: str) -> str:
         name, names = self.style.name, self.style.names
@@ -146,9 +152,10 @@ class LaneRefs:
             return False
         family = self.model.wildcard_family(covering[0]) or ""
         style = self.style
+        fact = self.model.families[family].evidence
+        source = f"{style.name('[units]')} finds" if fact is None else f"the {style.name(fact)} fact names"
         self._note(
-            f"{style.name(name)} leaves out {style.name(lane)} only while the {style.name(self.model.families[family])} "
-            f"fact names {style.name(lane[len(family) :])}"
+            f"{style.name(name)} leaves out {style.name(lane)} only while {source} {style.name(lane[len(family) :])}"
         )
         return True
 
@@ -236,9 +243,11 @@ class LaneExplainer:
     what happens while it is unknown. The walk stops at the first rule that decides for every set of facts.
     """
 
-    def __init__(self, model: LaneModel, style: NameStyle) -> None:
+    def __init__(self, model: LaneModel, style: NameStyle, inventory: Inventory) -> None:
         self.model = model
         self.style = style
+        self.inventory = inventory
+        self.unit_directories = {unit.id: unit.directory for unit in inventory.units}
 
     def _step(self, where: str, rule: LaneRule, pattern: str | None) -> dict[str, Any]:
         return {
@@ -315,30 +324,28 @@ class LaneExplainer:
             f"the next rule; an unknown {name(crates.evidence)} fact widens the change"
         )
 
-    def _unit_lanes(self, path: str) -> list[str]:
-        segments = path.split("/")
+    def _unit_lanes(self, unit: str) -> list[str]:
         units = self.model.units
-        if len(segments) < 2:
-            return [units.backend_lane, units.frontend_lane]
-        return [lane.replace(UNIT_TEMPLATE, segments[1]) for lane in (units.backend_lane, units.frontend_lane)]
+        return [lane.replace(UNIT_TEMPLATE, unit) for lane in (units.backend_lane, units.frontend_lane)]
 
-    def _unit_notes(self, path: str, refs: LaneRefs) -> list[str]:
+    def _unit_notes(self, unit: str | None, refs: LaneRefs) -> list[str]:
         name, names = self.style.name, self.style.names
+        if unit is None:
+            return [f"no unit that {name('[units]')} finds holds the path, so it widens the change"]
         units = self.model.units
-        segments = path.split("/")
-        unit = segments[1] if len(segments) > 1 else "?"
+        directory = self.unit_directories[unit]
         all_backend = names(refs.expand((units.all_backend,)))
-        backend_lane, frontend_lane = self._unit_lanes(path)
+        backend_lane, frontend_lane = self._unit_lanes(unit)
         contract = names(units.contract) or "contract"
         notes = [
-            f"path segment 1 names the unit, {name(unit)}; a unit the {name(self.model.units_evidence)} fact does not "
-            "name widens the change",
+            f"the unit is {name(unit)}, whose directory {name(directory)} {name('[units]')} finds; a path no unit "
+            "holds widens the change",
             f"a backend file claims {name(backend_lane)} and the backend lane of every unit that imports the unit, "
             f"directly or through others, by the {name(units.graph)} fact; a file of an isolated unit outside its "
             f"watched files and {contract} adds no importer; a deleted file, a unit the graph leaves out and that is "
             f"not detached, or an unknown graph claims {all_backend} instead",
             f"a unit the {name(units.graph)} fact leaves out, and that no unit there imports, is detached while the "
-            f"{name(units.detached)} fact lists {name(units.root + '/' + unit)}: its backend file claims "
+            f"{name(units.detached)} fact lists {name(directory)}: its backend file claims "
             f"{name(backend_lane)} alone",
             f"a frontend file claims {name(frontend_lane)}; a file that is neither claims both, less the frontend "
             f"lane for markdown and the backend lane for a file of the unit's {name(units.workspace_evidence)} "
@@ -383,8 +390,9 @@ class LaneExplainer:
             step["lanes"] = [self.model.crates.family + "*"]
             notes.append(self._crate_note(refs))
         elif rule.kind == "unit":
-            step["lanes"] = self._unit_lanes(path)
-            notes += self._unit_notes(path, refs)
+            unit = self.inventory.owner_of(path)
+            step["lanes"] = [] if unit is None else self._unit_lanes(unit)
+            notes += self._unit_notes(unit, refs)
         else:
             step["lanes"] = refs.expand(rule.lanes)
             if refs.needs_facts:

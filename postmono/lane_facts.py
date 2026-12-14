@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from postmono.inputs import EvidenceFields, InputError, MalformedEvidence, Revisions, WatchedAnswerReader
+from postmono.inputs import EvidenceFields, MalformedEvidence, Revisions, WatchedAnswerReader
 from postmono.lanes_model import LaneModel
 
 FORMAT = 1
@@ -135,14 +135,6 @@ class LaneFacts:
         """Counts a fact that read fine but that the engine found wrong against the model as missing."""
         self.problems[name] = problem
         self.missing.add(name)
-
-    def units(self) -> tuple[str, ...]:
-        """The units are required: without them no rule can tell a unit file from a stray one."""
-        name = self.model.units_evidence
-        units = self._get(name, lambda data: tuple(data.strings("units")))
-        if units is None:
-            raise InputError(f"unit evidence {name!r} is unusable: {self.problems[name]}")
-        return units
 
     def names(self, name: str) -> tuple[str, ...] | None:
         return self._get(name, lambda data: tuple(data.strings("names")))
