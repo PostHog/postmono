@@ -642,3 +642,15 @@ They refuse such a policy file without `--model` and name the builder, because i
 
 The builder is the adapter.
 PostHog's adapter, [`tools/postmono-posthog`](https://github.com/PostHog/posthog/tree/master/tools/postmono-posthog), is one example; it also fills `[units] testless`.
+
+### Helpers for an adapter
+
+An adapter often needs a check that PostMono already makes, such as whether a builder's glob can cancel another, or which units a lib change reaches.
+`postmono.adapters` exports those checks, so the adapter calls them and its answers cannot drift from the core's.
+A minor release keeps these names and what they answer; any other module of the package may change in any release.
+PostMono has no dependencies, so a script that otherwise runs on the standard library alone can depend on it.
+
+- **`is_repo_path(path)`.** Whether `path` is spelled as git spells a repo path: relative, with no empty, `.` or `..` segment. The policy refuses any other path, because it would match nothing.
+- **`GlobOverlap(left, right).exists()`.** Whether one path can match both globs. `**` spans directories and a `[...]` class counts as any one character, so it can answer yes when no path fits both, never no when one does.
+- **`ImportGraph(imports).importers(units)`.** Each unit that imports one of `units`, directly or through other units, with its shortest hop count. `imports` maps each unit to the units it imports. The `units` themselves are left out, even on a cycle.
+- **`WatchedGraphReader(head, base).read(file, data)`.** The parsed `watched` answer (format 2) as a `WatchedGraph`: `imports`, each group's imported groups, and `isolated`, the groups that pass the level. It requires what `pick` requires of the whole answer except `covers` (see [Graph evidence](#graph-evidence)): clean, complete, a closure for every group. It also requires the `head` stamp, and a `base` stamp only when the answer carries one. Anything less raises `WatchedGraphError`, which the adapter reads as unknown.

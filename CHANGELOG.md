@@ -25,6 +25,13 @@ installed postmono package, or null when its package metadata cannot be read. It
 which version claimed a change's lanes after an upgrade; no decision reads it, so no lane answer changes. See
 [Lanes](REFERENCE.md#lanes).
 
+**`postmono.adapters` exports the checks an adapter needs.** An adapter kept its own copies of the repo path check,
+the glob overlap check, the importer closure and the `watched` answer validation, and copies drift: one glob copy read
+`[ab]` and `a` as disjoint. The module exports `is_repo_path`, `GlobOverlap`, `ImportGraph` and `WatchedGraphReader`,
+and a minor release keeps these names and what they answer. `WatchedGraphReader` requires what `pick` requires of a
+whole `watched` answer, a closure for every group included, plus the head stamp. No plan or lane answer changes. See
+[Helpers for an adapter](REFERENCE.md#helpers-for-an-adapter).
+
 ## 0.3.1
 
 **`postmono explain` matches the lane engine in six more cases.** A domain `exclude` with a family wildcard, such as
