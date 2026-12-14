@@ -594,7 +594,7 @@ class WatchedAnswerReader:
 
     def _covers_problem(self) -> str:
         if "covers" not in self.data:
-            return ""
+            return f"malformed: {self.file} has no covers"
         try:
             covers = EvidenceFields(self.data, self.file).strings("covers")
         except MalformedEvidence as error:
@@ -662,10 +662,10 @@ class WatchedAnswerReader:
         problem = halves.problem or self._covers_problem()
         if problem or halves.imports is None or halves.sets is None:
             return GraphEvidence(False, False, problem, GlobSet([]), frozenset(), {}, {})
-        # `covers` names the scanned sources. An answer without it is taken to scan every Python source. Closure files
-        # are read too, so a change to one is always a change the graph accounts for.
+        # `covers` names the scanned sources. Closure files are read too, so a change to one is always a change the
+        # graph accounts for.
         closure_files = {file for files in halves.sets.closures.values() for file in files}
-        covers = GlobSet(self.data.get("covers", ["**/*.py"]), literal_paths=closure_files)
+        covers = GlobSet(self.data["covers"], literal_paths=closure_files)
         # Exclusions bound what the answer accounts for, not what code can import. Without one the two sets are equal,
         # and can_be_imported falls back to covers.
         importable = GlobSet(covers.include, literal_paths=closure_files) if covers.ordered else None

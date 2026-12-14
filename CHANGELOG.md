@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**A `watched` answer without `covers` reads as unknown.** `pick` used to take an absent `covers` to mean every Python
+file. Hoglint has written `covers` since 0.3.5, so the guess is gone: an answer without it is malformed, and the plan
+widens as for any unreadable graph. The lanes read the group graph and the watched sets, not `covers`, so a missing
+`covers` changes no lane answer. See [Watched answer](REFERENCE.md#graph-evidence).
+
 ## 0.4.0
 
 **`lanes.json` names the postmono version that wrote it.** A new `postmono_version` field holds the version of the

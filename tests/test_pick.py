@@ -946,6 +946,7 @@ def watched_answer(graph: dict[str, Any]) -> dict[str, Any]:
         "inputs": "1" * 64,
         "complete": True,
         "problems": [],
+        "covers": graph["covers"],
         "groups": groups,
         "graph": graph["imports"],
     }
@@ -1023,6 +1024,16 @@ def test_watched_answer_that_cannot_describe_the_tree_reads_as_unknown(change: d
     case = {"stage": "review", "diff": ["M\tapps/gamma/internal.py"], "evidence": {"graph.json": answer}}
     plan, _ = CaseRun(case, tmp_path / "run").plan()
     assert plan["evidence"]["imports"]["present"] is False
+    assert all(entry["verdict"] == "run" for unit, entry in plan["targets"].items() if unit != "fast")
+
+
+def test_watched_answer_without_covers_reads_as_unknown(tmp_path: Path) -> None:
+    answer = watched_answer(DEFAULT_EVIDENCE["graph.json"])
+    del answer["covers"]
+    case = {"stage": "review", "diff": ["M\tapps/gamma/internal.py"], "evidence": {"graph.json": answer}}
+    plan, _ = CaseRun(case, tmp_path / "run").plan()
+    assert plan["evidence"]["imports"]["present"] is False
+    assert plan["evidence"]["imports"]["reason"].endswith("has no covers")
     assert all(entry["verdict"] == "run" for unit, entry in plan["targets"].items() if unit != "fast")
 
 
