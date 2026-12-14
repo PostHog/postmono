@@ -155,7 +155,17 @@ class Crates:
     family: str
     evidence: str
     affected: str
+    # Every binding lane: the list, or every lane of the table, in order.
     binding_lanes: tuple[str, ...]
+    # The lanes of each binding kind, when `binding_lanes` is a table, or empty when it is a list.
+    binding_kinds: dict[str, tuple[str, ...]]
+
+    def binding_refs(self, kinds: tuple[str, ...]) -> tuple[str, ...]:
+        """The lanes a binding crate claims: those of the kinds it binds, or every binding lane when it names no kind
+        or a kind the policy does not name."""
+        if not kinds or any(kind not in self.binding_kinds for kind in kinds):
+            return self.binding_lanes
+        return tuple(dict.fromkeys(ref for kind in kinds for ref in self.binding_kinds[kind]))
 
 
 @dataclass(frozen=True)
@@ -459,12 +469,20 @@ class LaneModelReader(TableReader):
     def _crates(self, table: dict[str, Any]) -> Crates:
         where = "[lanes.crates]"
         self._keys(table, CRATES_KEYS, where)
+        kinds: dict[str, tuple[str, ...]] = {}
+        if isinstance(table.get("binding_lanes"), dict):
+            by_kind = table["binding_lanes"]
+            kinds = {kind: self._strings(by_kind, kind, f"{where} binding_lanes") for kind in by_kind}
+            lanes = tuple(dict.fromkeys(ref for refs in kinds.values() for ref in refs))
+        else:
+            lanes = self._strings(table, "binding_lanes", where)
         return Crates(
             root=self._root(table, where),
             family=self._string(table, "family", where),
             evidence=self._string(table, "evidence", where),
             affected=self._string(table, "affected", where),
-            binding_lanes=self._strings(table, "binding_lanes", where),
+            binding_lanes=lanes,
+            binding_kinds=kinds,
         )
 
     def _units(self, table: dict[str, Any]) -> Units:

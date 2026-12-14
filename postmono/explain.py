@@ -101,15 +101,27 @@ class LaneRefs:
             return
         self._note(f"{name(lane)} is a lane only while the {name(fact)} fact names {member}")
 
-    def _closure_note(self, domain: str) -> str:
+    def binding_note(self) -> str:
+        """What the binding crates among a crate closure add to it."""
         name, names = self.style.name, self.style.names
         crates = self.model.crates
-        binding = names(self.expand(crates.binding_lanes))
+        every = names(self.expand(crates.binding_lanes))
+        if not crates.binding_kinds:
+            return f"plus {every} when a binding crate is among them"
+        kinds = "; ".join(f"{name(kind)}: {names(self.expand(refs))}" for kind, refs in crates.binding_kinds.items())
+        return (
+            f"plus, for each binding crate among them, the lanes of each kind it binds ({kinds}), or {every} when it "
+            "names no kind or a kind not listed"
+        )
+
+    def _closure_note(self, domain: str) -> str:
+        name = self.style.name
+        crates = self.model.crates
         return (
             f"{name(domain)} is the crate closure: every crate the {name(crates.affected)} fact names, or every "
             f"{name(crates.family + '*')} lane while that fact is unknown, empty, names a crate the "
-            f"{name(crates.evidence)} fact lacks, or leaves out a claimed crate, plus {binding} when a binding crate is "
-            f"among them; while the {name(crates.evidence)} fact is unknown it cannot be named"
+            f"{name(crates.evidence)} fact lacks, or leaves out a claimed crate, {self.binding_note()}; while the "
+            f"{name(crates.evidence)} fact is unknown it cannot be named"
         )
 
     def _trees_note(self, domain: str) -> str:
@@ -315,13 +327,12 @@ class LaneExplainer:
     def _crate_note(self, refs: LaneRefs) -> str:
         name = self.style.name
         crates = self.model.crates
-        binding = self.style.names(refs.expand(crates.binding_lanes))
         return (
             f"a file in a crate directory under {name(crates.root + '/')} claims {name(crates.family + '<crate>')} of "
             f"the deepest one, and the crate closure: every crate the {name(crates.affected)} fact names, or every "
             f"crate while that fact is unknown, empty, names a crate the {name(crates.evidence)} fact lacks, or leaves "
-            f"out a claimed crate, plus {binding} when a binding crate is among them; a file in no crate goes on to "
-            f"the next rule; an unknown {name(crates.evidence)} fact widens the change"
+            f"out a claimed crate, {refs.binding_note()}; a file in no crate goes on to the next rule; an unknown "
+            f"{name(crates.evidence)} fact widens the change"
         )
 
     def _unit_lanes(self, unit: str) -> list[str]:

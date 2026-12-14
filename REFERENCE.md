@@ -52,7 +52,7 @@ Start with the [README](README.md) to learn what PostMono does and why a change 
 | domain         | A named lane set in `[lanes.domains]`. Its `kind` says how the set is built: `lanes` (less `exclude`), `widen`, `universe`, `crate-closure`, `trees`, `languages` or `narrow`. See [Lanes](#lanes).                                                    |
 | domain ref     | In a lane list, `domain:<name>` stands for the lanes of that domain. Any other ref names lanes itself: a target (`core`), a family member (`svc:api`), a family wildcard (`svc:*`) or a path segment (`svc:{1}`).                                      |
 | partition      | `[lanes.partition]`: a tree under its `root` whose files claim the lanes a `lane_map` fact gives them, or their owner lane when the map leaves them out. A file the map cannot place, or an unknown map, claims every partition lane.                  |
-| crate          | An entry of the crate inventory fact: a name, a directory under `[lanes.crates] root` and a binding flag. A file in a crate claims the crate's family lane and the crates the closure answer says it reaches.                                          |
+| crate          | An entry of the crate inventory fact: a name, a directory under `[lanes.crates] root`, a binding flag and the binding kinds. A file in a crate claims the crate's family lane and the crates the closure answer says it reaches.                       |
 | adapter        | The repo's own code that builds or checks the policy from its sources and writes the evidence. It is the `[model] builder` when the policy is built from the repo. See [Writing an adapter](#writing-an-adapter).                                      |
 | model monorepo | The invented repo in `tests/model_monorepo/` that the tests and the examples plan against. Its unit, suite and stage names differ from any real repo's on purpose.                                                                                     |
 | `chooser`      | The model monorepo's selector evidence source. Its units and its `core` suite take their subsets from it.                                                                                                                                              |
@@ -477,6 +477,7 @@ A file no rule claims, a lane a rule cannot name in full, and unknown evidence a
 - **Lane refs.** A target, a family member (`"svc:api"`, which must exist), a family wildcard (`"svc:*"`), a path segment (`"svc:{1}"`, whose lane must exist too) or a domain (`"domain:back"`).
 - **`[lanes.domains]`.** Named lane sets. Kinds: `lanes` (with `exclude`), `widen`, `universe`, `crate-closure`, `trees`, `languages` (one domain per rule file, from the languages it declares) and `narrow` (drops each `narrowable` lane the evidence did not reach; evidence that names a lane outside the universe narrows nothing and counts as missing).
 - **`[lanes.crates]`.** Claimed crates are seeds. The `affected` fact names what they reach; a missing answer, or one that omits a seed, claims every crate.
+  A binding crate in that closure, one that builds a package for another language, also claims `binding_lanes`. As a list, every binding crate claims all of it. As a table of lane refs per binding kind, such as `{ node = ["domain:node"], python = ["domain:python"] }`, a crate claims the lanes of the kinds its `binds` names; a crate that names no kind, or a kind the table does not list, claims every lane of the table.
 - **`[lanes.units]`.** How a unit's files claim lanes. The units themselves come from `[units] glob`, and a file belongs to the unit whose directory holds it; a file no unit holds widens the change. `backend_lane` and `frontend_lane` must each be a family over the units followed by `{unit}`. A unit file is backend, frontend or neither. A backend change claims the unit's own lane and the lanes of every unit that imports it, directly or through other units, from the graph fact, unless the unit is isolated and the file is outside its watched set and contract declarations.
   The whole chain counts because a change can alter what an importer does without the importer naming a changed symbol, and that reaches the importer's own importers. Lanes serve only the merge queue, so the wider claim costs queue parallelism and runs no test on the pull request.
 
@@ -507,11 +508,11 @@ Every other **lane fact** shares one envelope, and a missing file, another `form
   "base": null,
   "complete": true,
   "problems": [],
-  "data": { "crates": [{ "name": "core-lib", "dir": "core", "binding": true }] }
+  "data": { "crates": [{ "name": "core-lib", "dir": "core", "binding": true, "binds": ["node"] }] }
 }
 ```
 
-`data` per kind: `names` `{"names": [...]}`; `crates` as above; `lane_map` `{"files": {path: [lanes]}, "packages": {name: [lanes]}}`; `linked` `{"dirs": {dir: [packages]}}`; `globs` `{"units": {unit: {"include": [...], "exclude": [...]}}}`, where a glob with more than two wildcards (`*`, `**` or `?`) makes the fact unknown, since each one multiplies the matching work; `languages` `{"files": {path: [languages]}}`; `files` `{"files": [...]}`; `reached` `{"lanes": [...]}`; `crates_affected` `{"crates": [...]}`.
+`data` per kind: `names` `{"names": [...]}`; `crates` as above, where each crate may also carry `binds`, the binding kinds it builds, and a crate that names one without `binding` true makes the fact unknown; `lane_map` `{"files": {path: [lanes]}, "packages": {name: [lanes]}}`; `linked` `{"dirs": {dir: [packages]}}`; `globs` `{"units": {unit: {"include": [...], "exclude": [...]}}}`, where a glob with more than two wildcards (`*`, `**` or `?`) makes the fact unknown, since each one multiplies the matching work; `languages` `{"files": {path: [languages]}}`; `files` `{"files": [...]}`; `reached` `{"lanes": [...]}`; `crates_affected` `{"crates": [...]}`.
 
 A fact without a `head` or `base` stamp is read without that comparison, unless `--require-stamps` is given.
 With `--require-stamps`, `lanes` resolves `--head` and `--base` to full SHAs as `pick` does, and a fact without a `head` stamp reads as unknown.

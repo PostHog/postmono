@@ -38,6 +38,14 @@ with more than two now makes the whole fact unknown, and a unit file outside the
 backend lane again, as it does without the fact. A producer that already refuses to write such a glob sees no lane
 answer change. See [Lanes](REFERENCE.md#lanes).
 
+**A binding crate claims the lanes of the kinds it binds.** A binding crate in a change's crate closure claimed every
+`binding_lanes` lane, so a crate that builds only one runtime's package also claimed the other runtime's lanes. A crate
+in the `crates` fact may now name its binding kinds in `binds`, and `[lanes.crates] binding_lanes` may be a table of
+lane refs per kind; the crate then claims only the lanes of the kinds it names. A crate that names no kind, or a kind
+the table does not list, claims every binding lane, and a list keeps meaning every binding lane for every binding
+crate, so a policy and a fact written before this change claim what they did. A crate that names `binds` without
+`binding` true makes the fact unknown. See [Lanes](REFERENCE.md#lanes).
+
 ## 0.3.1
 
 **`postmono explain` matches the lane engine in six more cases.** A domain `exclude` with a family wildcard, such as

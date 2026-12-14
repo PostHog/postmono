@@ -249,6 +249,16 @@ def test_a_crate_rule_that_widens_without_the_crate_inventory_shows_by_default(
     assert "an unknown `crates` fact widens the change" in lanes
 
 
+def test_a_crate_rule_names_the_binding_lanes_of_each_kind(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    edits = [('binding_lanes = ["domain:queue"]', 'binding_lanes = { node = ["q:a"], python = ["domain:queue"] }')]
+    code, out = explain(tmp_path, capsys, ["crates/core/src/a.rs"], ["--steps"], edits)
+    assert code == 0
+    assert (
+        "plus, for each binding crate among them, the lanes of each kind it binds (`node`: `q:a`; `python`: `q:a`, "
+        "`q:b`), or `q:a`, `q:b` when it names no kind or a kind not listed;"
+    ) in out
+
+
 def test_a_run_all_path_runs_every_target(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     tests = explained(tmp_path, capsys, "build.lock")["tests"]
     assert tests["matched_rules"] == ["run_all"]

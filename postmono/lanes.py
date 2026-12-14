@@ -391,9 +391,11 @@ class LaneEngine:
         answer = self._affected(names)
         affected = list(answer) if answer and all(seed in answer for seed in seeds) else names
         run.targets.update(family + name for name in affected)
-        bindings = {crate.name for crate in crates if crate.binding}
-        if bindings & set(affected):
-            lanes = self._resolve_all(self.model.crates.binding_lanes, "")
+        reached = set(affected)
+        bindings = [crate for crate in crates if crate.binding and crate.name in reached]
+        refs = tuple(dict.fromkeys(ref for crate in bindings for ref in self.model.crates.binding_refs(crate.binds)))
+        if refs:
+            lanes = self._resolve_all(refs, "")
             if lanes is None:
                 return Outcome.WIDEN
             # The closure is already claimed above, so a binding lane that names it adds no lane.

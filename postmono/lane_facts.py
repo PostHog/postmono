@@ -23,6 +23,8 @@ class Crate:
     name: str
     dir: str
     binding: bool
+    # The kinds of binding the crate builds, such as a package for one runtime. Empty reads as every kind.
+    binds: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,10 @@ class FactData(EvidenceFields):
     def strings(self, key: str) -> list[str]:
         self.require(key)
         return super().strings(key)
+
+    def optional_strings(self, key: str) -> tuple[str, ...]:
+        """A list the fact may leave out, for a field added after the fact's format. Left out, it reads as empty."""
+        return tuple(super().strings(key))
 
     def table(self, key: str) -> dict[str, Any]:
         self.require(key)
@@ -158,7 +164,10 @@ class LaneFacts:
                     and isinstance(entry.get("binding"), bool)
                 ):
                     raise BadFact(f"{data.where} has a crate without a name, a dir and a binding flag")
-                crates.append(Crate(name=entry["name"], dir=entry["dir"], binding=entry["binding"]))
+                binds = FactData(entry, f"{data.where} crate {entry['name']}").optional_strings("binds")
+                if binds and not entry["binding"]:
+                    raise BadFact(f"{data.where} crate {entry['name']} names binds but is no binding")
+                crates.append(Crate(name=entry["name"], dir=entry["dir"], binding=entry["binding"], binds=binds))
             # An inventory that found no crate cannot place a crate path either.
             if not crates:
                 raise BadFact(f"{data.where} names no crate")

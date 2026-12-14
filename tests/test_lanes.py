@@ -128,8 +128,8 @@ def unit_root(root: Path, overrides: dict[str, Any]) -> None:
     git(root, "commit", "--quiet", "-m", "units")
 
 
-def answer(tmp_path: Path, files: list[str], deleted: list[str], overrides: dict[str, Any]) -> Any:
-    model = lane_model(tmp_path / "policy")
+def answer(tmp_path: Path, files: list[str], deleted: list[str], overrides: dict[str, Any], text: str = POLICY) -> Any:
+    model = lane_model(tmp_path / "policy", text)
     write_facts(tmp_path, overrides)
     engine = LaneEngine(model, LaneFacts(model, tmp_path, None, None), inventory(overrides))
     result = engine.answer(files, frozenset(deleted))
@@ -384,6 +384,36 @@ def test_lanes_claim(
     tmp_path: Path, files: list[str], deleted: list[str], overrides: dict[str, Any], expected: Any
 ) -> None:
     assert answer(tmp_path, files, deleted, overrides) == expected
+
+
+BINDING_KINDS_POLICY = POLICY.replace(
+    'binding_lanes = ["domain:queue"]', 'binding_lanes = { node = ["q:a"], python = ["q:b"] }', 1
+)
+
+
+def core_lib(**change: Any) -> dict[str, Any]:
+    """The default crate inventory, with `change` applied to the binding crate core-lib."""
+    crates = DEFAULT_FACTS["crates.json"][1]["crates"]
+    changed = [{**crate, **change} if crate["name"] == "core-lib" else crate for crate in crates]
+    return {"crates.json": ("crates", {"crates": changed})}
+
+
+@pytest.mark.parametrize(
+    ("text", "overrides", "expected"),
+    [
+        (BINDING_KINDS_POLICY, core_lib(binds=["node"]), CRATES | {"q:a"}),
+        (BINDING_KINDS_POLICY, core_lib(binds=["python", "node"]), CRATES | QUEUE),
+        (BINDING_KINDS_POLICY, core_lib(binds=["node", "wasm"]), CRATES | QUEUE),
+        (BINDING_KINDS_POLICY, core_lib(), CRATES | QUEUE),
+        (POLICY, core_lib(binds=["node"]), CRATES | QUEUE),
+        (BINDING_KINDS_POLICY, core_lib(binding=False, binds=["node"]), UNKNOWN),
+    ],
+    ids=["one-kind", "both-kinds", "kind-not-listed", "no-kinds", "binding-lanes-list", "binds-without-binding"],
+)
+def test_a_binding_crate_claims_the_lanes_of_the_kinds_it_binds(
+    tmp_path: Path, text: str, overrides: dict[str, Any], expected: Any
+) -> None:
+    assert answer(tmp_path, ["crates/core/lib.rs"], [], overrides, text) == expected
 
 
 def lanes_cli(tmp_path: Path, files: list[str], extra: list[str] | None = None) -> tuple[int, Path]:
