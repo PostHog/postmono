@@ -138,6 +138,7 @@ class ObligationBuilder:
         self.changes = changes
         self.evidence = evidence
         self.suite_ids = [suite.id for suite in config.suites]
+        self.unit_ids = frozenset(inventory.ids)
         self.obligations = Obligations([*inventory.ids, *self.suite_ids])
         self.diagnostics = Diagnostics()
         self.admitted: list[str] = []
@@ -240,8 +241,9 @@ class ObligationBuilder:
         """
         if not self.started:
             return
+        admitted = set(self.admitted)
         for file in self.changes.files:
-            if file in self.admitted:
+            if file in admitted:
                 continue
             if self.config.joins.match(file):
                 self.placed_by[file] = "joins"
@@ -289,7 +291,7 @@ class ObligationBuilder:
                 continue
             claimed = True
             for unit in rule.units:
-                if unit not in self.inventory.ids:
+                if unit not in self.unit_ids:
                     raise ConfigError(f"[[inputs]] names {unit!r}, which is no unit directory")
                 self.obligations.add(unit, "input", [file])
         for source in self.config.evidence_of_kind("reach"):
@@ -773,8 +775,10 @@ class Planner:
             stage = self.config.stage(self.facts.stage)
         except ConfigError as error:
             raise InputError(f"facts name stage {self.facts.stage!r}, which the config does not define") from error
+        unit_ids = set(self.inventory.ids)
+        suite_ids = {suite.id for suite in self.config.suites}
         for target in self.facts.skips:
-            if target not in self.inventory.ids and target not in [suite.id for suite in self.config.suites]:
+            if target not in unit_ids and target not in suite_ids:
                 raise InputError(f"facts skip {target!r}, which is no unit or suite")
         builder = ObligationBuilder(self.config, self.inventory, self.changes, self.evidence)
         obligations = builder.build()
@@ -811,7 +815,7 @@ class Planner:
             "files": file_report.listed(),
             "reached": reached,
             # A name with no unit directory drops out: it can take no job away.
-            "testless": [unit for unit in self.config.testless if unit in self.inventory.ids],
+            "testless": [unit for unit in self.config.testless if unit in unit_ids],
             "targets": targets,
             "decisions": applier.decisions(),
         }
