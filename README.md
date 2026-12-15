@@ -22,6 +22,7 @@ PostMono holds each fact once. It comes from the code where the code has it, and
 | Which changes can the merge queue test side by side?       | [`postmono lanes`](#merge-queue-lanes)                              |
 | Do the path filters in CI still match the code they gate?  | [`postmono gates`](#ci-path-gates)                                  |
 | Which rules decide what happens to this file?              | [`postmono explain`](#your-tests-ran-differently-than-you-expected) |
+| Does a new PostMono version still plan the same?           | [`postmono compare`](REFERENCE.md#comparing-engines)                |
 
 ## Quick start
 
@@ -36,22 +37,13 @@ on:
       - "src/billing/**"
 ```
 
-Write the smallest `postmono.toml`: what counts as code, what the units are, one stage, and an empty `[gates]` table.
+To check these filters, `postmono.toml` needs one empty table:
 
 ```toml
-[admit]
-paths = ["crates/**"]
-
-[units]
-glob = "crates/*"
-
-[[stages]]
-name = "ci"
-
 [gates]
 ```
 
-Then check the workflow against the repo:
+Run the check:
 
 ```console
 $ uvx --from 'postmono[gates]' postmono gates --root .
@@ -62,7 +54,20 @@ postmono gates: 2 findings (dead_globs 1, crate_closure 1)
 
 Both are real gaps: `src/billing` moved, and a change to `util` does not start the tests of `app`.
 
-The same policy plans tests. `pick` reads a diff and writes `plan.json`:
+To pick tests too, add what counts as code, what the units are, and one stage:
+
+```toml
+[admit]
+paths = ["crates/**"]
+
+[units]
+glob = "crates/*"
+
+[[stages]]
+name = "ci"
+```
+
+`pick` reads a diff and writes the plan:
 
 ```console
 $ printf 'M\tcrates/util/src/lib.rs\n' > /tmp/diff.txt
@@ -108,7 +113,7 @@ The facts must still be true: evidence that is complete and wrong, or a policy r
 
 PostMono is generic, and this repository names no repo that uses it. A fact reaches it in one of four ways:
 
-1. **PostMono reads it.** Formats that many repos share have a reader here: GitHub Actions workflows and composite actions, paths-filter steps (`dorny/paths-filter` and copies of it), Cargo manifests, and TOML, JSON or YAML files of globs.
+1. **PostMono reads it.** Formats that many repos share have a reader here: GitHub Actions workflows and composite actions, paths-filter steps (`dorny/paths-filter` and copies of it), Cargo manifests, the local packages a uv project installs, and TOML, JSON or YAML files of globs.
 2. **The policy states it.** `postmono.toml` holds the decisions, such as what may wait for the merge queue, and where this repo keeps its files.
 3. **Another tool writes it, as evidence.** PostMono does not parse application code. An import graph or a test selector's answer is a file that your own tool writes in a [documented format](REFERENCE.md#evidence).
 4. **An adapter reads it.** Where a source is one repo's own, that repo keeps a small reader for it, beside the wiring that calls PostMono in CI. [Writing an adapter](REFERENCE.md#writing-an-adapter) says what goes there.
@@ -124,11 +129,10 @@ A fact the code already states should not be a policy entry too, because the cop
 
 ## What is still to come
 
-`pick`, `lanes`, `gates` and `explain` work as this page describes them. These parts are not there yet:
+The commands work as this page describes them. These parts are not there yet:
 
 - **Generated path filters.** You still write the filters in your CI files. `gates` checks them against the code and says which to fix. The plan is to generate them from the same facts, so there is nothing left to check.
-- **Dependencies beyond Cargo.** `gates` follows the dependencies between local Rust crates. JavaScript and Python workspaces are next. Until then, a gate that misses a local package of theirs is not reported.
-- **`gates` without a test policy.** It still needs `[units]` and one stage in `postmono.toml`, as in the quick start, even if you only want your filters checked.
+- **Gates that follow more than Cargo.** `gates` follows the dependencies between local Rust crates only, so it does not report a gate that misses a local Python or JavaScript package. An adapter can already read a uv project's local packages with [`UvSources`](REFERENCE.md#helpers-for-an-adapter), for example to build its policy. JavaScript workspaces have no reader yet.
 - **A stable policy format.** It can change in a minor release before 1.0. [CHANGELOG.md](CHANGELOG.md) says what to change.
 
 [REFERENCE.md](REFERENCE.md) has every format, rule and edge case, and a glossary.
@@ -277,7 +281,9 @@ A path gate is a path list that decides whether a CI job starts: the `paths` of 
 - `filter_coverage`: a paths-filter output misses a file that the policy says it has to start for.
 
 The policy's `[gates]` table says which files to read, which actions are copies of paths-filter and how each combines its entries, and which checks run.
-The command exits 1 on a finding. `--warn-only` prints the same and exits 0, so a repo can clear its findings before the check blocks.
+A repo that wants only these checks needs no other table.
+
+The command exits 1 on a finding. If `[gates] blocking` names some checks, only their findings do so and the others warn. `--warn-only` exits 0 for all of them. So a repo can clear its findings before a check blocks.
 [Path gates](REFERENCE.md#path-gates) in the reference has the checks and the table.
 
 ## Changing PostMono
@@ -322,8 +328,9 @@ The code, in `postmono/`:
 - `planner.py`: the plan itself: obligations, trust in evidence, stage rows and diagnostics.
 - `explain.py`: `postmono explain`, which rules decide a path.
 - `lanes.py`, `lanes_model.py`, `lane_facts.py`: `postmono lanes`, with the lane engine, the `[lanes]` table and the lane facts.
+- `compare.py`: `postmono compare`, which plans recent commits with two engines and reports the plans that differ.
 - `globs.py`, `paths.py`: glob matching and repo path checks.
-- `adapters.py`: the checks an adapter calls, so its answers match the core's.
+- `adapters.py`: the checks and readers an adapter calls, so its answers match the core's.
 - `pathgates/`: `postmono gates`, with the `[gates]` table (`settings.py`), the CI file readers, the checks (`checks.py`) and the command shell (`command.py`).
 
 The tests, in `tests/`:
@@ -333,6 +340,7 @@ The tests, in `tests/`:
 - `test_properties.py`: the safety rule, over every case.
 - `test_lanes.py`: `postmono lanes`, with its reviewed `CASES` table.
 - `test_explain.py`: `postmono explain`.
+- `test_compare.py`: `postmono compare`.
 - `test_pathgates.py`: the glob dialects, the gate readers and each check alone.
 - `test_gates.py`: the `[gates]` table, the checks together, and `postmono gates` on a small repo on disk.
 

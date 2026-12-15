@@ -9,6 +9,7 @@ This file only says where to read, where a change belongs and which rules bind i
 
 - Why a change ran or skipped tests: the README's [Your tests ran differently than you expected](README.md#your-tests-ran-differently-than-you-expected) and [A worked example](README.md#a-worked-example), then the reference's [How a plan is made](REFERENCE.md#how-a-plan-is-made).
 - A `postmono gates` finding or the `[gates]` table: the reference's [Path gates](REFERENCE.md#path-gates).
+- Whether a PostMono upgrade moves a repo's plans: the reference's [Comparing engines](REFERENCE.md#comparing-engines).
 - A term: the reference's [Glossary](REFERENCE.md#glossary).
 - A policy, evidence, facts or plan format: the reference section of that name.
 - A change to PostMono itself: [Changing PostMono](README.md#changing-postmono).

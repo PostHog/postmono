@@ -10,6 +10,7 @@ All commands read one [policy file](#the-policy-file). Find the rest by what you
 - **CI path filters** (`gates`): [Path gates](#path-gates).
 - **One path** (`explain`): [Explaining a path](#explaining-a-path).
 - **The policy** (`check`): [Checking the policy](#checking-the-policy).
+- **Upgrading PostMono** (`compare`): [Comparing engines](#comparing-engines).
 - **Adopting PostMono in a repo**: [Writing an adapter](#writing-an-adapter).
 
 ## Glossary
@@ -718,17 +719,19 @@ A rule that widens is safe by the trust rule and only costs runs. A rule that na
 PostMono owns the planning rules and the readers for formats that many repos share.
 Everything that knows a particular repo lives in that repo:
 
-| Concern                                                                                          | PostMono (this package) | The repo (its `postmono.toml`, adapter, producers and CI) |
-| ------------------------------------------------------------------------------------------------ | ----------------------- | --------------------------------------------------------- |
-| Obligation kinds, the trust rule, stage deferral, the plan format                                | yes                     | no                                                        |
-| The config check (every deferral lands in a stage that runs it)                                  | yes                     | no                                                        |
-| Unit globs, paths, stage names, suite and variant names                                          | no                      | yes, as data in `postmono.toml`                           |
-| Which stage the current run is (events, labels, kill switch, history)                            | no                      | yes: the job that holds the tokens writes `facts.json`    |
-| Reading formats many repos share (GitHub Actions workflows, paths-filter steps, Cargo manifests) | yes                     | no                                                        |
-| Which CI files to read, and how the repo's paths-filter copies combine entries                   | no                      | yes, as data in the `[gates]` table                       |
-| Reading a source only this repo has (its test config, its CI job matrix)                         | no                      | yes: a reader in the adapter                              |
-| Evidence production (import graph, test selector, reach scans)                                   | no                      | yes: each producer writes its documented format           |
-| Scheduling, sharding, running, outcome scoring                                                   | no                      | yes                                                       |
+| Concern                                                                                                      | PostMono (this package) | The repo (its `postmono.toml`, adapter, producers and CI)     |
+| ------------------------------------------------------------------------------------------------------------ | ----------------------- | ------------------------------------------------------------- |
+| Obligation kinds, the trust rule, stage deferral, the plan format                                            | yes                     | no                                                            |
+| The config check (every deferral lands in a stage that runs it)                                              | yes                     | no                                                            |
+| Unit globs, paths, stage names, suite and variant names                                                      | no                      | yes, as data in `postmono.toml`                               |
+| Which stage the current run is (events, labels, kill switch, history)                                        | no                      | yes: the job that holds the tokens writes `facts.json`        |
+| Reading formats many repos share (GitHub Actions workflows, paths-filter steps, Cargo manifests, uv sources) | yes                     | no                                                            |
+| Which CI files to read, and how the repo's paths-filter copies combine entries                               | no                      | yes, as data in the `[gates]` table                           |
+| Which uv project's local packages count as code                                                              | no                      | yes: the adapter calls `UvSources` and admits what it returns |
+| Reading a source only this repo has (its test config, its CI job matrix)                                     | no                      | yes: a reader in the adapter                                  |
+| Evidence production (import graph, test selector, reach scans)                                               | no                      | yes: each producer writes its documented format               |
+| Scheduling, sharding, running, outcome scoring                                                               | no                      | yes                                                           |
+| Comparing two engines before an upgrade                                                                      | yes: `postmono compare` | yes: which two engines, and each side's policy                |
 
 A repo that adopts PostMono:
 
@@ -737,7 +740,7 @@ A repo that adopts PostMono:
 3. Writes `facts.json` from the job that knows the stage.
 4. Runs `pick`, and runs everything when `pick` exits nonzero or writes no plan. PostHog's adapter README shows one such job in [How it runs in CI](https://github.com/PostHog/posthog/blob/master/tools/postmono-posthog/README.md#how-it-runs-in-ci).
 5. Schedules the plan's work, and makes sure that each `later` stage really runs.
-6. Adds a `[gates]` table and runs `postmono gates` in CI, with `--warn-only` until its findings are cleared. This step needs only the policy, so a repo can take it before steps 2 to 5.
+6. Adds a `[gates]` table and runs `postmono gates` in CI, with `blocking` set to the checks whose findings are cleared. This step needs none of the others, so a repo can start with it, in a policy file that holds only `[gates]`.
 
 ### Policies built from the repo
 
