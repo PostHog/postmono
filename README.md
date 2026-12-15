@@ -169,12 +169,21 @@ Two changes run side by side only when their lane sets do not overlap.
 The rules sit in the policy's `[lanes]` table, and the same safety rule holds: a file no rule claims, or evidence it cannot read, claims every lane.
 [Lanes](REFERENCE.md#lanes) in the reference has the table, the lane facts and `lanes.json`.
 
+## CI path gates
+
+`postmono gates` checks that a repo's CI path gates still point at the code they gate: the trigger `paths` of its GitHub Actions workflows and the outputs of their paths-filter steps.
+Nothing updates a gate when code moves, so a gate that names an old path stops starting its job with no error.
+It finds globs that anchor on no tracked path, in the CI files, the policy itself and other files of globs; gates that name a Cargo crate but miss a local crate it depends on; and paths-filter outputs that miss a file the policy admits.
+The policy's `[gates]` table says which files to read, which actions are paths-filter copies and how they combine entries, and which checks run.
+It exits 1 on a finding, or 0 with `--warn-only`, and reads YAML through PyYAML, so install `postmono[gates]` to run it.
+[Path gates](REFERENCE.md#path-gates) in the reference has the checks and the table.
+
 ## Changing PostMono
 
 These rules hold for every change to the core:
 
-- **The core names no repo, CI system, merge queue or stage.** `tests/test_pick.py::test_core_names_no_repo_and_no_stage` checks the Python sources. A repo specific belongs in the repo's `postmono.toml` or in a producer. `postmono/pathgates/` reads CI files for an adapter, so it may name the CI syntax it reads, never a repo, and the planner does not import it.
-- **The core uses the standard library only.** A repo installs it next to its own pinned tools, so a dependency could clash with the repo's pins and would slow every CI job that installs PostMono.
+- **The core names no repo, CI system, merge queue or stage.** `tests/test_pick.py::test_core_names_no_repo_and_no_stage` checks the Python sources. A repo specific belongs in the repo's `postmono.toml` or in a producer. `postmono/pathgates/` reads CI files for `postmono gates`, so it may name the CI syntax it reads, never a repo, and the planner does not import it.
+- **The core uses the standard library only.** A repo installs it next to its own pinned tools, so a dependency could clash with the repo's pins and would slow every CI job that installs PostMono. The one exception is PyYAML for `postmono gates`, which reads YAML CI files: it is the optional `gates` extra, loaded only when that command runs, so no other command needs it.
 - **Code that decides is a functional core, and I/O stays in a thin shell.** The core decides: it plans, selects lanes, and parses the policy, evidence, facts and diffs. It takes values and returns values, with no git, disk, subprocess, network or environment access. The shell reads, calls the core, and writes. Tests call the core directly over many cases, such as property tests or differential runs against an oracle, and give the shell a few wiring tests. A core that plans in memory keeps the suite fast enough to check far more cases than a run that sets up a repo on disk. Apply it pragmatically:
   - It is for logic that decides something and needs checking against many cases. Thin glue, one-shot scripts and code that only moves bytes stay as they are.
   - A function that takes data and returns data is enough. Add no abstraction layer only to make code pure, and keep the shell boring.
@@ -208,7 +217,7 @@ The code, in `postmono/`:
 - `lanes.py`, `lanes_model.py`, `lane_facts.py`: `postmono lanes`, with the lane engine, the `[lanes]` table and the lane facts.
 - `globs.py`, `paths.py`: glob matching and repo path checks.
 - `adapters.py`: the checks an adapter calls, so its answers match the core's.
-- `pathgates/`: CI path gates and the checks over them, for an adapter. The planner does not import it.
+- `pathgates/`: `postmono gates`, with the `[gates]` table (`settings.py`), the CI file readers, the checks (`checks.py`) and the command shell (`command.py`). The planner does not import it.
 
 The tests, in `tests/`:
 
@@ -217,6 +226,8 @@ The tests, in `tests/`:
 - `test_properties.py`: the safety rule, over every case.
 - `test_lanes.py`: `postmono lanes`, with its reviewed `CASES` table.
 - `test_explain.py`: `postmono explain`.
+- `test_pathgates.py`: the glob dialects, the gate readers and each check alone.
+- `test_gates.py`: the `[gates]` table, the checks together, and `postmono gates` on a small repo on disk.
 
 ### A case in tests/cases.json
 

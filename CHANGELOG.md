@@ -8,17 +8,29 @@ PostHog's adapter kept its own copy of this check. `GlobContainment(outer, inner
 does and answers yes only when it can show it. No plan or lane answer changes. See
 [Helpers for an adapter](REFERENCE.md#helpers-for-an-adapter).
 
-**`postmono.pathgates` checks CI path gates against the repo.** Workflow trigger paths and paths-filter outputs decide
-which CI jobs start, and nothing updates them when code moves, so a gate that names an old path stops starting its job
-with no error. PostHog's workflow lint and its adapter checked this with three glob matchers of their own; they can
-call this package instead and keep only their wiring. It reads globs in the picomatch, GitHub trigger and Rust `globset`
-dialects, builds gates from a parsed workflow or composite action, and finds dead globs, policy globs a filter output
-misses, and Cargo dependencies a gate that names a crate misses.
-PostMono has no YAML parser, so a caller passes the parsed workflow and a loader for `filters: |` text. A filter output takes the quantifier its action combines entries by:
-dorny's `some` or `every`, or `veto` for a copy whose `!` entries veto, as PostHog's does. The picomatch dialect
-matches picomatch 4 where those copies did not: a class negates with `^` only, a bare `(a|b)` is a group, a
-backslash escapes, a trailing `/**` also matches its directory, a `**` inside a segment stays in one directory, and `!(...)` follows picomatch's rules for what comes after
-it. The planner does not use the package, so no plan or lane answer changes. See [Path gates](REFERENCE.md#path-gates).
+**`postmono gates` checks CI path gates against the repo, from a `[gates]` table.** Workflow trigger paths and
+paths-filter outputs decide which CI jobs start, and nothing updates them when code moves, so a gate that names an old
+path stops starting its job with no error. PostHog's workflow lint and its adapter checked this with lint rules and
+glob matchers of their own; the new command does it from config, so a repo keeps a `[gates]` table and one CI call. It
+reads the repo's GitHub Actions workflows and composite actions and runs three checks: `dead_globs` (a glob of the CI
+files, of the filters files their steps name, of the policy itself or of a `[[gates.globs]]` file anchors on no tracked
+path), `crate_closure` (a gate that names a Cargo crate misses a local crate it depends on) and `filter_coverage` (the
+paths-filter outputs a `[[gates.coverage]]` rule names miss a file the policy admits). `[[gates.filters]]` names the
+copies of the paths-filter action, each with its quantifier (`some`, `every`, or `veto` for a copy whose `!` entries
+veto) and the inputs that name extra filters files; `dorny/paths-filter` is always known. `step_lists` names step keys
+that hold a list of steps. It prints one line per finding, or `--json`, exits 1 on a finding and 0 with `--warn-only`.
+CI files are YAML, so the command reads them with PyYAML from the new `postmono[gates]` extra, loaded only when it
+runs; the planner and every other command stay on the standard library. `postmono check` refuses a `[gates]` table
+the command would refuse. Each glob reads in the dialect CI runs it in: GitHub's for triggers, and picomatch 4 for
+paths-filter outputs, where the earlier copies did not match it (a class negates with `^` only, a bare `(a|b)` is a
+group, a backslash escapes, a trailing `/**` also matches its directory, a `**` inside a segment stays in one
+directory). `postmono.pathgates` keeps the dialects, the readers and each check public for an adapter. The planner
+does not read `[gates]`, so no plan or lane answer changes. See [Path gates](REFERENCE.md#path-gates).
+
+**The parsed policy lists its path globs.** `Config.path_globs` and `LaneModel.path_globs` hold every list of repo
+path globs the policy readers read, labeled by table and key, such as `[admit] paths` or `[lanes.crates] root`. A
+check over the policy's paths reads them instead of a list of keys kept by hand, which drifts: such a copy in an
+adapter already missed keys. `postmono gates` checks them for dead globs. No plan or lane answer changes.
 
 ## 0.4.0
 

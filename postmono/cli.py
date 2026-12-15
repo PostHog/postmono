@@ -21,6 +21,7 @@ from postmono.inputs import (
 from postmono.lane_facts import LaneFacts
 from postmono.lanes import LaneEngine
 from postmono.lanes_model import LaneModel, LaneModelReader
+from postmono.pathgates.command import GatesCommand, PolicyFile
 from postmono.paths import is_repo_path
 from postmono.planner import Planner
 
@@ -324,6 +325,11 @@ class Cli:
         check = commands.add_parser("check", help="check the policy file")
         check.add_argument("--root", type=Path, help="repository root; also checks every [[inputs]] unit exists")
         self._policy_arguments(check)
+        gates = commands.add_parser("gates", help="check the CI path gates that [gates] names against the repo")
+        gates.add_argument("--root", type=Path, default=Path("."), help="repository root (default: .)")
+        self._policy_arguments(gates)
+        gates.add_argument("--json", action="store_true", help="print JSON instead of text")
+        gates.add_argument("--warn-only", action="store_true", help="print the findings but exit 0")
         return parser
 
     def _policy_arguments(self, command: argparse.ArgumentParser) -> None:
@@ -331,16 +337,17 @@ class Cli:
         policy.add_argument("--config", type=Path, help="policy file (default: <root>/postmono.toml)")
         policy.add_argument("--model", type=Path, help="a model built from the policy file, as JSON")
 
+    def _policy_path(self, args: argparse.Namespace) -> Path:
+        return args.model or args.config or (args.root or Path(".")) / "postmono.toml"
+
     def _config(self, args: argparse.Namespace) -> Config:
         if args.model is not None:
             return ConfigReader(args.model).read_model()
-        return ConfigReader(args.config or (args.root or Path(".")) / "postmono.toml").read()
+        return ConfigReader(self._policy_path(args)).read()
 
     def _lane_model(self, args: argparse.Namespace) -> LaneModel | None:
         """The [lanes] table, or None when the policy has none."""
-        if args.model is not None:
-            return LaneModelReader(args.model).read_declared(model=True)
-        return LaneModelReader(args.config or (args.root or Path(".")) / "postmono.toml").read_declared(model=False)
+        return LaneModelReader(self._policy_path(args)).read_declared(model=args.model is not None)
 
     def _version(self) -> str | None:
         """The installed postmono version, or None when the package metadata is not there to read."""
@@ -359,12 +366,15 @@ class Cli:
         config = self._config(args)
         # A broken [lanes] table makes `lanes` exit 2 and the merge queue claim every lane, so check refuses it here.
         self._lane_model(args)
+        # A broken [gates] table makes `gates` exit 2, so check refuses it too.
+        policy = PolicyFile(self._policy_path(args), model=args.model is not None)
+        policy.settings([label for label, _ in policy.path_globs(config)])
         if args.root is not None:
             checker = ConfigChecker(config)
             checker.check_units(Inventory.scan(args.root, config).ids)
             for warning in self._glob_warnings(checker, args.root):
                 sys.stderr.write(f"postmono: warning: {warning}\n")
-        sys.stdout.write(f"{args.model or args.config or (args.root or Path('.')) / 'postmono.toml'}: ok\n")
+        sys.stdout.write(f"{self._policy_path(args)}: ok\n")
         return 0
 
     def run(self, argv: list[str]) -> int:
@@ -376,6 +386,10 @@ class Cli:
                 return self._lanes(args)
             if args.command == "explain":
                 return self._explain(args)
+            if args.command == "gates":
+                return GatesCommand(args.root, self._policy_path(args), args.model is not None).run(
+                    sys.stdout, args.json, args.warn_only
+                )
             return self._pick(args)
         except (ConfigError, InputError) as error:
             sys.stderr.write(f"postmono: {error}\n")

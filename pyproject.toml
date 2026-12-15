@@ -22,6 +22,10 @@ classifiers = [
 # The core runs on the standard library alone, so a repo installs it next to its own pins without a conflict.
 dependencies = []
 
+[project.optional-dependencies]
+# `postmono gates` reads CI files, which are YAML. It loads PyYAML only when it runs, so no other command needs it.
+gates = ["pyyaml>=6"]
+
 [project.scripts]
 postmono = "postmono.cli:main"
 
@@ -29,7 +33,7 @@ postmono = "postmono.cli:main"
 Repository = "https://github.com/PostHog/postmono"
 
 [dependency-groups]
-test = ["pytest==9.1.1"]
+test = ["pytest==9.1.1", "pyyaml==6.0.3"]
 dev = [
     { include-group = "test" },
     "ruff==0.15.20",

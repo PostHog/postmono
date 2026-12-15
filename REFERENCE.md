@@ -76,9 +76,12 @@ postmono lanes --root . --files changed.txt --evidence-dir <dir> --out lanes.jso
 
 # Which rules decide a path, and what each stage does with a change to it alone. See Explaining a path.
 postmono explain --root . [--evidence-dir <dir>] [--steps] [--json] <path> [<path> ...]
+
+# Whether the CI path gates still point at the code they gate. See Path gates.
+postmono gates --root . [--json] [--warn-only]
 ```
 
-`pick`, `lanes`, `explain` and `check` read the policy from `<root>/postmono.toml` (`--root` defaults to `.`), or from the file that `--config` names.
+`pick`, `lanes`, `explain`, `check` and `gates` read the policy from `<root>/postmono.toml` (`--root` defaults to `.`), or from the file that `--config` names.
 `--model <file>` takes the policy as JSON instead, a model built from the policy file: the same tables, read through the same checks.
 See [Policies built from the repo](#policies-built-from-the-repo).
 `--explain` prints the written plan: its ignored files, one line per diagnostic, then one line per target that is not `unaffected`, then its obligations with their witnesses, then the stage rows that deferred any of them.
@@ -87,8 +90,9 @@ Without `--evidence-dir`, every evidence source reads as missing, so the plan wi
 
 **Exit codes.**
 
-- `0`: `pick` wrote the plan, `explain` printed its answer, or `check` found the policy valid.
-- `2`: no plan was written. The policy, the facts or the diff could not be read, the facts name another head than `--head`, the facts carry no `head` under `--require-stamps`, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything. `explain` exits 2 for the same policy errors, and for a path that is no relative repo path or holds a control character.
+- `0`: `pick` wrote the plan, `explain` printed its answer, `check` found the policy valid, or `gates` found nothing, or ran with `--warn-only`.
+- `1`: `gates` found something.
+- `2`: no plan was written. The policy, the facts or the diff could not be read, the facts name another head than `--head`, the facts carry no `head` under `--require-stamps`, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything. `explain` exits 2 for the same policy errors, and for a path that is no relative repo path or holds a control character. `gates` exits 2 for a policy without a `[gates]` table, a file it cannot read, or a run without PyYAML.
 
 A diff line must have the status `A`, `M`, `D` or `T` and one path, relative and with no empty, `.` or `..` segment.
 So a rename line from a diff without `--no-renames` is refused, with exit 2.
@@ -124,6 +128,7 @@ The policy file has these tables:
 | `[evidence]`    | One entry per evidence source: its `kind` (`graph`, `selector`, `reach` or `links`), its `file` name, and `triggers` for a reach.                                                             |
 | `[model]`       | `builder`: the command that builds the full policy from this file and the repo. See [Policies built from the repo](#policies-built-from-the-repo).                                            |
 | `[[stages]]`    | One entry per stage: its `name`, `everything = true` for a stage that runs everything, and its `defer` and `after_full_pass` rows.                                                            |
+| `[gates]`       | Which CI files `postmono gates` reads, how they spell their path gates, and which checks run. See [Path gates](#path-gates).                                                                  |
 
 `[units] glob` matches directories under `--root`. A directory that holds no file git tracks there, such as a cache that a tool or an ignore rule leaves beside the units, is no unit.
 When git lists no tracked file under `--root`, as outside a repository, every matching directory is a unit for `pick`; `lanes` then writes nothing (see [Lanes](#lanes)).
@@ -523,6 +528,66 @@ The file list names no revision, so `--require-stamps` needs both `--head` and `
 A file that the `lane_map` leaves out claims only its owner lane, so the engine trusts the map to be right in full.
 The map reads as unknown, so every file the partition places and every file in a linked package claims every partition lane, when one of its lane sets is empty or names a lane outside `[lanes.partition] lanes`, or when a file whose owner names a lane leaves out that lane.
 
+## Path gates
+
+A CI path gate is a path list that decides whether a CI job starts: a workflow trigger's `paths` and `paths-ignore`, or one output of a paths-filter step.
+Nothing updates a gate when code moves, so a gate that names an old path stops starting its job with no error.
+`postmono gates` checks the gates of a repo's GitHub Actions workflows and composite actions against the files git tracks under `--root`, from the policy's `[gates]` table.
+It prints one line per finding, `<file>: <place>: <message>`, then a count, and exits 1 when it found anything.
+`--json` prints `{"checks": [...], "findings": [...], "warn_only": ...}` instead, each finding with `check`, `source`, `location` and `message`.
+`--warn-only` prints the same and exits 0, so a repo can roll the checks out before they block.
+
+CI files are YAML, which the standard library cannot read, so `gates` reads them with PyYAML from the `gates` extra (`postmono[gates]`).
+It loads PyYAML only when it runs, so every other command stays on the standard library.
+A tracked file it cannot read or parse exits 2.
+
+The checks:
+
+- **`dead_globs`.** Every glob of the workflow triggers, the paths-filter outputs, the filters files the steps name, the policy, and the `[[gates.globs]]` files must anchor on a tracked path. The anchor is the fixed path in front of the first segment with a wildcard; a glob whose first segment is already one, such as `**/tox.ini`, is never dead, and a negation or a `${{ }}` expression is not checked. A trigger glob with braces or an extglob group is a finding too, since GitHub reads those characters literally. The policy's globs come from the parsed policy, every list that the readers read, `[lanes]` included, so a key added later is checked without a list to update.
+- **`crate_closure`.** A gate that names a Cargo crate must start for the local crates it depends on. A glob names a crate when it anchors on a directory whose `Cargo.toml` has `[package]` and matches that file. The dependencies are the `path` and workspace `path` dependencies, dev, build and target tables included, at any depth. A dependency counts as covered when the gate starts for one of its tracked files for every change type that starts it for the crate's `Cargo.toml`.
+- **`filter_coverage`.** For each `[[gates.coverage]]` rule, the named outputs of a workflow job's paths-filter steps must, together, start every tracked file that the rule's policy globs admit, for every change type. An output that contains a policy glob passes without reading files, so a file added under the glob later is covered too. A rule that names a workflow, job or output that is not there is a finding.
+
+The `[gates]` table:
+
+```toml
+[gates]
+# The checks to run. Default: all three.
+checks = ["dead_globs", "crate_closure", "filter_coverage"]
+# Tracked files to read as workflows and as composite actions, as policy globs. These are the defaults.
+workflows = [".github/workflows/*.yml", ".github/workflows/*.yaml"]
+actions = [".github/actions/**/action.yml", ".github/actions/**/action.yaml"]
+# Step keys whose value is a list of steps, such as a group a runner starts side by side. Default: none.
+step_lists = ["parallel"]
+
+# A copy of the paths-filter action. dorny/paths-filter is always known, read by its predicate-quantifier input.
+[[gates.filters]]
+uses = "./.github/actions/paths-filter"
+quantifier = "veto"
+# The input `shared-filters` names a YAML file whose `filters` key holds more filters for the step.
+filter_files = { shared-filters = "filters" }
+
+# Another tool's file of path globs: each key is a dotted path, and a list on the way applies the rest to each item.
+[[gates.globs]]
+file = "tools/rules.toml"
+keys = ["rule.globs"]
+base = "tools"
+
+[[gates.coverage]]
+workflow = ".github/workflows/ci.yml"
+job = "changes"
+outputs = ["backend", "migrations"]
+covers = ["[admit] paths", "[admit] runtime"]
+paths = ["pytest.ini"]
+```
+
+- **`[[gates.filters]]`.** `uses` is the action as a step names it, with or without `@<version>`; a step whose `uses` no entry names is no paths-filter step. `quantifier` is how an output's entries combine: `some`, as dorny does by default, where one entry that holds is enough and a `!` entry holds for every path it does not match; `every`, dorny's `predicate-quantifier: every`, where each entry must hold; or `veto`, for a copy where one include must match and any matching `!` entry vetoes. Without it, the step's `predicate-quantifier` input decides, as in dorny. `filter_files` maps an input that names a YAML file of more filters to the key that holds them there, `""` for the whole file; the file's outputs join the step's own, which win over a file's of the same name. As in dorny, a one-line `filters` input without a colon names a filters file too. A filters file is read once, however many steps name it, and its findings are reported at the file. A file the repo does not track gives no outputs, and `dead_globs` reports its path.
+- **`[[gates.globs]]`.** `file` is a tracked TOML, JSON or YAML file, read by its suffix, `keys` the dotted paths to its globs, and `base` the directory they start from, the repo root by default. A file the repo does not track, or a key that holds no glob, is a `dead_globs` finding.
+- **`[[gates.coverage]]`.** `workflow`, `job` and `outputs` name the outputs, any of which may start a file; they are the outputs of every paths-filter step of the job, a later step's over an earlier one's. `covers` names policy glob lists by their label, the table and key, such as `[admit] paths` or `evidence 'schema' triggers`. `paths` lists more globs, read as the policy reads them. A rule needs one of the two.
+
+A built model carries `[gates]` over from the policy file like any other table, so `postmono gates --model <file>` checks the built policy's globs.
+Like the rest of the policy, a key that `[gates]` does not know is refused.
+The planner does not read `[gates]`, so it changes no plan and no `policy_digest` beyond the bytes of the policy file.
+
 ## Checking the policy
 
 `postmono check` refuses a policy that the planner could not honor:
@@ -532,7 +597,8 @@ The map reads as unknown, so every file the partition places and every file in a
 - a `[run_all]` path, an `[[inputs]]` path or a reach trigger that `[admit]` never admits, since rules only see admitted files. A path without wildcards must be admitted itself; a glob must overlap an `[admit] paths` or `runtime` glob, and excludes and `start_only` are not checked for it;
 - a second graph or links evidence source, since `pick` reads only one of each;
 - a key it does not know in any table or row, since a misspelled rule or row condition would read as absent, and a value of the wrong type;
-- a glob that, less a leading `!`, is not a relative path spelled as git spells one: no leading `/`, and no empty, `.` or `..` segment. `[units] glob` takes no `!` pattern.
+- a glob that, less a leading `!`, is not a relative path spelled as git spells one: no leading `/`, and no empty, `.` or `..` segment. `[units] glob` takes no `!` pattern;
+- a `[lanes]` or `[gates]` table that `lanes` or `gates` would refuse.
 
 With `--root`, it also refuses an `[[inputs]]` row that names a unit with no directory.
 It also warns, on standard error and with exit code 0, about each glob of `[admit]`, `[units] tests`, `models`, `data` and `tests_beside`, `[shared]`, `[run_all]`, `[[inputs]]`, the suites' `empty_ok` lists and the evidence triggers that matches no file git tracks under `--root`.
@@ -657,15 +723,13 @@ PostMono has no dependencies, so a script that otherwise runs on the standard li
 - **`ImportGraph(imports).importers(units)`.** Each unit that imports one of `units`, directly or through other units, with its shortest hop count. `imports` maps each unit to the units it imports. The `units` themselves are left out, even on a cycle.
 - **`WatchedGraphReader(head, base).read(file, data)`.** The parsed `watched` answer (format 2) as a `WatchedGraph`: `imports`, each group's imported groups, and `isolated`, the groups that pass the level. It requires what `pick` requires of the whole answer except `covers` (see [Graph evidence](#graph-evidence)): clean, complete, a closure for every group. It also requires the `head` stamp, and a `base` stamp only when the answer carries one. Anything less raises `WatchedGraphError`, which the adapter reads as unknown.
 
-### Path gates
+### Path gate helpers
 
-A CI path gate is a path list that decides whether a CI job starts: a workflow trigger's `paths` and `paths-ignore`, or one output of a paths-filter step.
-Nothing updates a gate when code moves, so a gate that names an old path stops starting its job with no error.
-`postmono.pathgates` reads gates in the glob dialects CI runs them in, and checks them against the repo, so an adapter keeps only its wiring: which files to read, which gate guards what, and how to report.
+`postmono.pathgates` is what [`postmono gates`](#path-gates) runs on, for an adapter that needs one check alone or reads its CI files its own way.
 The planner does not use it, and it is the one module that may name a CI system; no module names a repo.
 Its `__all__` is public on the same terms as `postmono.adapters`.
 
-Every check is a function of values: the tracked files, the parsed workflows and the manifest texts that the adapter reads.
+Every check is a function of values: the tracked files, the parsed workflows and the manifest texts that the caller reads.
 The readers take each workflow as a YAML parser gives it, and a `GateSyntax` that says how the repo's CI files spell the gates.
 
 Globs, in `postmono.pathgates.dialects`:
@@ -691,6 +755,7 @@ Gates and readers:
 
 Checks:
 
+- **`GateChecks(inputs).findings()`.** What `postmono gates` prints, as `Finding`s with `check`, `source`, `location` and `message`, for the checks `inputs.settings` turns on. `GateInputs` holds the values: the `GateSettings` that `GateSettingsReader(labels).read(policy)` reads from `[gates]`, the `TrackedPaths`, the `GateSources`, the policy's glob lists and their file, the parsed `[[gates.globs]]` files and the `Cargo.toml` texts.
 - **`DeadGlobs(tracked).findings(path_globs)`.** A `DeadGlob` for each glob whose anchor is no tracked file or directory, one per brace option that no combination keeps alive, and an `UnreadableGlob` for a trigger glob with braces or an extglob group. A glob with no anchor, a negation and a `${{ }}` expression are not checked. `PathGlob.base` is the directory a relative glob starts from.
 - **`FilterCoverage(tracked).check(globs, outputs)`.** The files that the policy globs `globs` admit, read as `GlobSet` reads them, and that none of `outputs` starts for some change type, as `MissedFile`s in a `Coverage`. A glob that an output contains passes without reading files: an include without change types contains it, and, under `VETO`, each exclude that could veto one of its paths lies inside a `!` glob that follows it. An `EVERY` output is always checked file by file. Otherwise every tracked file the glob admits is checked, or the glob itself when it has no wildcard.
 - **`CrateClosure(graph, tracked).gaps(gate)`.** For each crate the gate names, a `ClosureGap` for each local crate it depends on, directly or not, that the gate starts for on no tracked file, per change type, and whether a negation is why. A dependency that several named crates share is reported once per set of missing change types. A glob names a crate when it anchors on the crate's directory and matches its `Cargo.toml`.

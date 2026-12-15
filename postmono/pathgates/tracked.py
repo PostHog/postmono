@@ -22,6 +22,11 @@ class TrackedPaths:
     def __contains__(self, path: str) -> bool:
         return path in self.paths
 
+    def is_file(self, path: str) -> bool:
+        """Whether git tracks a file at `path`, not only files below it."""
+        index = bisect.bisect_left(self.files, path)
+        return index < len(self.files) and self.files[index] == path
+
     def files_under(self, directory: str) -> list[str]:
         """The tracked files below `directory`, in order, without the directories that hold them."""
         start = bisect.bisect_left(self.files, f"{directory}/")

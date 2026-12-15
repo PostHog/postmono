@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 import json
 import shutil
 import hashlib
@@ -946,8 +947,13 @@ def test_core_names_no_repo_and_no_stage() -> None:
 
 
 def test_planner_never_imports_the_path_gates() -> None:
+    # The command line runs `postmono gates` too, so it is the one module outside the package that names it.
     for source in sorted(CORE.glob("*.py")):
-        assert "pathgates" not in source.read_text(), f"{source.name} imports the path gates"
+        if source.name != "cli.py":
+            assert "pathgates" not in source.read_text(), f"{source.name} imports the path gates"
+    code = "import sys, postmono.planner, postmono.lanes, postmono.explain; print(any('pathgates' in m for m in sys.modules))"
+    loaded = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, cwd=CORE.parent)
+    assert loaded.stdout.strip() == "False"
 
 
 def watched_answer(graph: dict[str, Any]) -> dict[str, Any]:
