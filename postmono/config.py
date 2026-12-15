@@ -37,7 +37,7 @@ MODEL_KEYS = ("builder",)
 # strictly by `postmono gates`. `postmono check` checks both.
 TOP_LEVEL_KEYS = ("admit", "units", "suites", "shared", "run_all", "inputs", "evidence", "stages", "lanes", "gates")
 ADMIT_KEYS = ("paths", "start_only", "runtime", "joins")
-UNITS_KEYS = ("glob", "tests", "models", "data", "tests_beside", "subset_from", "testless")
+UNITS_KEYS = ("glob", "ids", "tests", "models", "data", "tests_beside", "subset_from", "testless")
 SUITE_KEYS = ("variants", "subset_from", "empty_ok", "empty_ok_beside", "subset_needs")
 PATHS_KEYS = ("paths",)
 INPUT_KEYS = ("path", "units")
@@ -158,6 +158,8 @@ class Config:
     runtime: GlobSet
     joins: GlobSet
     unit_globs: tuple[str, ...]
+    # The id of each unit directory named here, in place of the directory's own name.
+    unit_ids: dict[str, str]
     tests: GlobSet
     models: GlobSet
     data: GlobSet
@@ -293,6 +295,23 @@ class TableReader:
             raise ConfigError(f"[units] glob cannot exclude, but names {', '.join(excludes)}")
         return tuple(patterns)
 
+    def _unit_ids(self, units: dict[str, Any], unit_globs: tuple[str, ...]) -> dict[str, str]:
+        """`[units] ids`: the id of each unit directory it names, which pick and lanes both use in place of the
+        directory's own name. A directory no unit glob matches is refused, since its entry would name no unit."""
+        ids = units.get("ids", {})
+        if not isinstance(ids, dict) or not all(isinstance(unit_id, str) for unit_id in ids.values()):
+            raise ConfigError("[units] ids must map unit directories to ids")
+        globs = GlobSet(unit_globs)
+        for directory, unit_id in ids.items():
+            if not is_repo_path(directory):
+                raise ConfigError(f"[units] ids names {directory!r}, which is no relative path inside the repo")
+            if not globs.match(directory):
+                raise ConfigError(f"[units] ids names {directory!r}, which no [units] glob matches")
+            # An id is a target name in the plan and part of a lane name, so it must be one name.
+            if not is_plain_name(unit_id):
+                raise ConfigError(f"[units] ids gives {directory!r} the id {unit_id!r}, which is no plain name")
+        return dict(ids)
+
 
 class ConfigReader(TableReader):
     """Reads the policy, postmono.toml or a model built from it, and refuses any policy the planner could not honor.
@@ -358,13 +377,15 @@ class ConfigReader(TableReader):
         self._keys(run_all, PATHS_KEYS, "[run_all]")
         suites = self._table(data, "suites", "[suites]")
         evidence = self._table(data, "evidence", "[evidence]")
+        unit_globs = self._unit_globs(units)
         config = Config(
             digest=digest,
             admit=GlobSet(self._globs(admit, "paths", "[admit]")),
             start_only=GlobSet(self._globs(admit, "start_only", "[admit]")),
             runtime=GlobSet(self._globs(admit, "runtime", "[admit]")),
             joins=GlobSet(self._globs(admit, "joins", "[admit]")),
-            unit_globs=self._unit_globs(units),
+            unit_globs=unit_globs,
+            unit_ids=self._unit_ids(units, unit_globs),
             tests=GlobSet(self._globs(units, "tests", "[units]")),
             models=GlobSet(self._globs(units, "models", "[units]")),
             data=GlobSet(self._globs(units, "data", "[units]")),
@@ -525,6 +546,13 @@ class ConfigChecker:
             missing = sorted(set(rule.units) - set(unit_ids))
             if missing:
                 raise ConfigError(f"[[inputs]] {rule.path!r} names {', '.join(missing)}, which is no unit directory")
+
+    def check_unit_ids(self, unit_directories: list[str]) -> None:
+        """Refuses a `[units] ids` entry whose directory is no unit, such as one a move left behind. Needs the repo, so
+        `check --root` runs it."""
+        stale = sorted(set(self.config.unit_ids) - set(unit_directories))
+        if stale:
+            raise ConfigError(f"[units] ids names {', '.join(stale)}, which is no unit directory")
 
     def unmatched_globs(self, tracked: list[str]) -> list[str]:
         """Each policy glob that matches no tracked file, as a warning. Needs the repo, so `check --root` runs it.

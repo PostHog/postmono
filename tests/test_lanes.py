@@ -124,7 +124,7 @@ def test_the_lanes_table_records_its_repo_paths_and_not_the_paths_inside_a_unit(
 
 def inventory(overrides: dict[str, Any]) -> Inventory:
     units = overrides.get(UNITS_KEY, UNITS)
-    return Inventory.discover([f"apps/{unit}" for unit in units], None, frozenset())
+    return Inventory.discover([f"apps/{unit}" for unit in units], None, frozenset(), {})
 
 
 def unit_root(root: Path, overrides: dict[str, Any]) -> None:
@@ -733,8 +733,9 @@ def test_model_refuses_names_it_cannot_resolve(tmp_path: Path, old: str, new: st
     [
         ('glob = ["apps/*", "libs/*"]', 'glob = ["apps/*"]'),
         ('backend = ["apps/*/server/**"', 'backend = ["apps/*/api/**"'),
+        ('glob = ["apps/*", "libs/*"]', 'glob = ["apps/*", "libs/*"]\nids = { "apps/zeta" = "zeta-app" }'),
     ],
-    ids=["units-glob", "lanes-table"],
+    ids=["units-glob", "lanes-table", "unit-ids"],
 )
 def test_policy_digest_covers_every_table_lanes_read(tmp_path: Path, old: str, new: str) -> None:
     digest = lane_model(tmp_path / "policy").digest
@@ -743,6 +744,25 @@ def test_policy_digest_covers_every_table_lanes_read(tmp_path: Path, old: str, n
     model = tmp_path / "model.json"
     model.write_text(json.dumps(tomllib.loads(POLICY)))
     assert LaneModelReader(model).read_declared(model=True).digest == digest
+
+
+def test_a_unit_takes_its_lanes_from_the_id_the_ids_table_gives_it(tmp_path: Path) -> None:
+    text = POLICY.replace(
+        'glob = ["apps/*", "libs/*"]', 'glob = ["apps/*", "libs/*"]\nids = { "apps/zeta" = "zeta-app" }', 1
+    )
+    config = policy_file(tmp_path / "policy", text)
+    write_facts(tmp_path / "facts", {})
+    unit_root(tmp_path, {})
+    changed = tmp_path / "changed.txt"
+    changed.write_text("apps/zeta/server/a.py\nweb/a.js\n")
+    out = tmp_path / "lanes.json"
+    argv = ["lanes", "--root", str(tmp_path), "--config", str(config), "--files", str(changed)]
+    argv += ["--evidence-dir", str(tmp_path / "facts"), "--out", str(out)]
+    assert Cli().run(argv) == 0
+    targets = json.loads(out.read_text())["targets"]
+    assert "back:zeta-app" in targets
+    assert "front:zeta-app" in targets
+    assert not [target for target in targets if target.endswith(":zeta")]
 
 
 def test_binding_lanes_that_name_the_crate_closure_claim_no_mark(tmp_path: Path) -> None:

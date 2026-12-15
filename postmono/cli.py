@@ -406,7 +406,9 @@ class Cli:
         policy.settings([label for label, _ in policy.path_globs(config)])
         if args.root is not None:
             checker = ConfigChecker(config)
-            checker.check_units(Inventory.scan(args.root, config).ids)
+            inventory = Inventory.scan(args.root, config)
+            checker.check_units(inventory.ids)
+            checker.check_unit_ids([unit.directory for unit in inventory.units])
             for warning in self._glob_warnings(checker, args.root):
                 sys.stderr.write(f"postmono: warning: {warning}\n")
         sys.stdout.write(f"{self._policy_path(args)}: ok\n")
@@ -464,7 +466,7 @@ class Cli:
         tracked = TrackedFiles().under(root)
         if not tracked:
             raise InputError(f"git lists no tracked file under {root}, so the units of [units] cannot be listed")
-        return Inventory.discover(Inventory.directories(root, model.unit_globs), tracked, frozenset())
+        return Inventory.discover(Inventory.directories(root, model.unit_globs), tracked, frozenset(), model.unit_ids)
 
     def _lanes(self, args: argparse.Namespace) -> int:
         root: Path = args.root

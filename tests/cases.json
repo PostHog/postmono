@@ -1104,6 +1104,45 @@
         "stage": "review",
         "diff": ["M\tapps/loose.py"]
     },
+    "unit_ids_delta_contract_review": {
+        "stage": "review",
+        "diff": ["M\tlibs/delta/api.py"],
+        "policy_edits": [
+            [
+                "glob = [\"apps/*\", \"libs/*\"]",
+                "glob = [\"apps/*\", \"libs/*\"]\nids = { \"libs/delta\" = \"delta-lib\" }"
+            ]
+        ],
+        "evidence": {
+            "graph.json": {
+                "format": 1,
+                "complete": true,
+                "covers": ["**/*.py"],
+                "units": {
+                    "alpha": {
+                        "isolated": false,
+                        "watched": []
+                    },
+                    "beta": {
+                        "isolated": false,
+                        "watched": []
+                    },
+                    "gamma": {
+                        "isolated": true,
+                        "watched": ["apps/gamma/api.py"]
+                    },
+                    "delta-lib": {
+                        "isolated": true,
+                        "watched": ["libs/delta/api.py"]
+                    }
+                },
+                "imports": {
+                    "alpha": ["delta-lib"],
+                    "beta": ["alpha", "gamma"]
+                }
+            }
+        }
+    },
     "watched_link_into_isolated_unit_review": {
         "stage": "review",
         "diff": ["M\tlibs/delta/impl.py"],

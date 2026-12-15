@@ -65,6 +65,10 @@ DEFAULT_EVIDENCE: dict[str, Any] = {
 }
 
 
+# The model policy's unit globs, for a case that adds `[units] ids` after them.
+GLOB_WITH = 'glob = ["apps/*", "libs/*"]\n'
+
+
 def edited_policy(config: Path, edits: list[list[str]], workdir: Path) -> Path:
     """A copy of the policy with each `[old, new]` edit applied once. A case that needs a policy key the model policy
     lacks edits a copy, since any change to the model policy itself moves the config digest of every reviewed plan."""
@@ -78,15 +82,17 @@ def edited_policy(config: Path, edits: list[list[str]], workdir: Path) -> Path:
 
 
 @functools.cache
-def model_inventory(unit_globs: tuple[str, ...], suite_ids: frozenset[str]) -> Inventory:
-    """The model monorepo's units, listed once per unit globs and suites: no case changes its tree."""
+def model_inventory(
+    unit_globs: tuple[str, ...], suite_ids: frozenset[str], ids: tuple[tuple[str, str], ...]
+) -> Inventory:
+    """The model monorepo's units, listed once per unit globs, suites and ids: no case changes its tree."""
     directories = [
         directory.relative_to(MODEL_REPO).as_posix()
         for pattern in unit_globs
         for directory in sorted(MODEL_REPO.glob(pattern))
         if directory.is_dir()
     ]
-    return Inventory.discover(directories, MODEL_TRACKED, suite_ids)
+    return Inventory.discover(directories, MODEL_TRACKED, suite_ids, dict(ids))
 
 
 class CaseRun:
@@ -145,7 +151,8 @@ class CaseRun:
         files = {name: EvidenceFile(text.encode()) for name, text in self.evidence.items()}
         changes = ChangeReader().from_text(self.diff)
         evidence = EvidenceReader(files, revisions, require_stamps).read(config, changes)
-        inventory = model_inventory(config.unit_globs, frozenset(suite.id for suite in config.suites))
+        suite_ids = frozenset(suite.id for suite in config.suites)
+        inventory = model_inventory(config.unit_globs, suite_ids, tuple(sorted(config.unit_ids.items())))
         plan = Planner(config, inventory, changes, evidence, facts).plan()
         return plan, Planner.text(plan)
 
@@ -475,6 +482,22 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
             'id = "same"\ngroups = ["units", "core"]\nkinds = ["transitive_dependent", "outside_selector", "test_cascade", "unit_cascade", "model_cascade", "selector_full"]\nlater = "gate"\n\n[[stages.defer]]\nid = "same"\ngroups = ["units"]\nkinds = ["*"]\n',
             "more than one row with the id 'local.same'",
         ),
+        ('glob = ["apps/*", "libs/*"]', GLOB_WITH + 'ids = ["libs/delta"]', "ids must map unit directories to ids"),
+        (
+            'glob = ["apps/*", "libs/*"]',
+            GLOB_WITH + 'ids = { "vendor/delta" = "delta-lib" }',
+            r"'vendor/delta', which no \[units\] glob matches",
+        ),
+        (
+            'glob = ["apps/*", "libs/*"]',
+            GLOB_WITH + 'ids = { "libs/../delta" = "delta-lib" }',
+            "no relative path inside the repo",
+        ),
+        (
+            'glob = ["apps/*", "libs/*"]',
+            GLOB_WITH + 'ids = { "libs/delta" = "delta/lib" }',
+            "'delta/lib', which is no plain name",
+        ),
     ],
     ids=[
         "unknown-kind",
@@ -519,6 +542,10 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
         "row-id-spells-a-generated-id",
         "row-id-not-a-string",
         "row-id-twice-in-a-stage",
+        "unit-ids-not-a-table",
+        "unit-ids-directory-no-glob-matches",
+        "unit-ids-directory-leaves-root",
+        "unit-id-not-a-plain-name",
     ],
 )
 def test_config_check_refuses_unsound_policy(old: str, new: str, message: str, tmp_path: Path) -> None:
@@ -899,10 +926,23 @@ def test_pick_compares_the_facts_head_with_the_resolved_head(tmp_path: Path) -> 
     assert json.loads(out.read_text())["inputs"]["facts_head"] == head
 
 
-def test_check_with_root_refuses_an_inputs_unit_with_no_directory(tmp_path: Path) -> None:
-    config = edited_policy(MODEL_REPO / "postmono.toml", [['units = ["gamma"]', 'units = ["omega"]']], tmp_path)
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ('units = ["gamma"]', 'units = ["omega"]'),
+        ('glob = ["apps/*", "libs/*"]', 'glob = ["apps/*", "libs/*"]\nids = { "libs/omega" = "omega-lib" }'),
+    ],
+    ids=["inputs-unit", "unit-ids-directory"],
+)
+def test_check_with_root_refuses_a_unit_with_no_directory(old: str, new: str, tmp_path: Path) -> None:
+    config = edited_policy(MODEL_REPO / "postmono.toml", [[old, new]], tmp_path)
     assert Cli().run(["check", "--root", str(MODEL_REPO)]) == 0
     assert Cli().run(["check", "--root", str(MODEL_REPO), "--config", str(config)]) == EXIT_NO_PLAN
+
+
+def test_an_id_from_the_ids_table_cannot_take_another_directorys_name() -> None:
+    with pytest.raises(ConfigError, match="two unit directories share the id 'beta'"):
+        Inventory.discover(["apps/alpha", "apps/beta"], None, frozenset(), {"apps/alpha": "beta"})
 
 
 def test_check_with_root_warns_about_a_glob_that_matches_no_tracked_file(

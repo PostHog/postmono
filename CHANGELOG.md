@@ -8,6 +8,14 @@ from the checkout has to read `[tool.uv.sources]` and the uv workspace, and Post
 `path` relative to its pyproject.toml, through local packages of local packages too, and raises `UvSourcesError` for
 an entry it cannot place. No plan or lane answer changes. See [Helpers for an adapter](REFERENCE.md#helpers-for-an-adapter).
 
+**`[units] ids` names a unit other than its directory.** A unit's id was always its directory's name, so two unit
+directories with one name, such as `a/core` and `b/core`, made `pick` and `lanes` refuse the policy, and evidence from
+a tool that knows a unit by its package name could not name it. `ids` maps a unit directory to an id, as in
+`ids = { "libs/parser" = "parser-core" }`, for `pick`, `lanes` and `explain` alike. A directory that no `[units] glob`
+matches, or an id that is not one plain name, is refused; `check --root` also refuses an entry whose directory is no
+unit. `policy_digest` covers `ids` once a policy sets it. A policy without the key plans and claims what it did, with
+the same digest. See [The policy file](REFERENCE.md#the-policy-file).
+
 **`postmono.adapters` exports `GlobContainment`.** An adapter that checks a CI path filter against the policy needs to
 show that a filter glob starts every path a policy glob admits, so a file added under the glob later stays covered.
 PostHog's adapter kept its own copy of this check. `GlobContainment(outer, inner).holds()` reads `**` as `GlobSet`

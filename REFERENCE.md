@@ -18,7 +18,7 @@ Every command but `compare` reads one [policy file](#the-policy-file); `compare`
 | Term           | Meaning                                                                                                                                                                                                                                                |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | policy         | The repo's rules, in `postmono.toml`. It lists what counts as a code change, the units, the suites, the evidence sources and the stages.                                                                                                               |
-| unit           | A directory whose tests run as one job, for example one product or package. `[units] glob` finds them, for `pick` and `lanes` alike. A `unit` path rule gives a file to the unit whose directory holds it.                                             |
+| unit           | A directory whose tests run as one job, for example one package. `[units] glob` finds them for `pick` and `lanes` alike, and `[units] ids` can give one another id. A `unit` path rule gives a file to the unit whose directory holds it.              |
 | suite          | A shared test suite that belongs to no unit, for example the tests of the core application. It has one or more variants.                                                                                                                               |
 | variant        | One run of a suite, such as a separate CI leg with its own settings. A plan runs each variant in full, as a subset, or not at all.                                                                                                                     |
 | target         | A unit or a suite. Every target gets a verdict in the plan. In `[lanes]`, `targets` lists the fixed lanes, and the `targets` of `lanes.json` are the lanes a change claims.                                                                            |
@@ -147,7 +147,7 @@ The policy file has these tables:
 | Table           | What it holds                                                                                                                                                                                 |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `[admit]`       | Which changed files start a plan and which are admitted. See [Admission](#1-admission).                                                                                                       |
-| `[units]`       | `glob` finds the units. `tests`, `models`, `data` and `tests_beside` sort the files inside them. `subset_from` names a selector. `testless` lists units whose directory holds no test module. |
+| `[units]`       | `glob` finds the units, `ids` can rename them, and `tests`, `models`, `data` and `tests_beside` sort their files. `subset_from` names a selector. `testless` lists units with no test module. |
 | `[suites.<id>]` | One suite: its `variants`, its selector (`subset_from`), and `empty_ok`, `empty_ok_beside` and `subset_needs` for empty subsets.                                                              |
 | `[shared]`      | `paths`: code outside the units that any unit can import, so a change to it walks the graph and asks the selector.                                                                            |
 | `[run_all]`     | `paths`: files whose change runs every target, such as lock files or the policy itself.                                                                                                       |
@@ -160,6 +160,12 @@ The policy file has these tables:
 `[units] glob` matches directories under `--root`. A directory that holds no file git tracks there, such as a cache that a tool or an ignore rule leaves beside the units, is no unit.
 When git lists no tracked file under `--root`, as outside a repository, every matching directory is a unit for `pick`; `lanes` then writes nothing (see [Lanes](#lanes)).
 `[units] glob` is the one inventory of units: `lanes` reads it too, so the test plan and the merge-queue lanes always name the same units.
+
+A unit's id is the name of its directory, unless `[units] ids` maps the directory, as a repo path, to another id: `ids = { "libs/parser" = "parser-core" }`.
+Use it when two unit directories share a name, or when the tools that write evidence know a unit by another name, such as a package name that differs from its directory.
+The id is the unit's name everywhere: in the plan, in the evidence, in `[[inputs]]`, `testless` and the facts' skips, and in the lanes of a family over the units.
+A directory that no `[units] glob` matches, or an id that is not one plain name, is refused.
+`postmono check --root` also refuses an entry whose directory is no unit, such as one that a move left behind.
 
 Every path list is a list of globs.
 `**` spans directories, and the last pattern that matches a path decides.
@@ -521,7 +527,7 @@ With `--require-stamps`, a missing `--base` or `--head`, a revision `git rev-par
 
 `lanes.json` also carries:
 
-- `policy_digest`: the digest of every value `lanes` reads from the policy, the `[lanes]` table and `[units] glob`, so an edit to either changes it. A built model gives the same digest as the policy file it was built from.
+- `policy_digest`: the digest of every value `lanes` reads from the policy, the `[lanes]` table and `[units] glob` and `ids`, so an edit to any of them changes it. A built model gives the same digest as the policy file it was built from.
 - `evidence_read` and `evidence_missing`: the evidence the change's answer and the universe consulted, and the part of it that was unknown. A caller that can produce a missing fact runs the producer and `lanes` again.
 - `tripwires`: each file a tripwire claims, with the refs it claims. A `languages` domain shows as the ref the file maps to, or `widen`.
 - `postmono_version`: the version of the postmono package that wrote the file, or null when its package metadata cannot be read. It is there for audits, such as telling which version claimed a change's lanes; no decision reads it.
@@ -643,7 +649,7 @@ The planner does not read `[gates]`, so it changes no plan and no `policy_digest
 - a glob that, less a leading `!`, is not a relative path spelled as git spells one: no leading `/`, and no empty, `.` or `..` segment. `[units] glob` takes no `!` pattern;
 - a `[lanes]` or `[gates]` table that `lanes` or `gates` would refuse.
 
-With `--root`, it also refuses an `[[inputs]]` row that names a unit with no directory.
+With `--root`, it also refuses an `[[inputs]]` row that names a unit with no directory, and a `[units] ids` entry whose directory is no unit.
 It also warns, on standard error and with exit code 0, about each glob of `[admit]`, `[units] tests`, `models`, `data` and `tests_beside`, `[shared]`, `[run_all]`, `[[inputs]]`, the suites' `empty_ok` lists and the evidence triggers that matches no file git tracks under `--root`.
 Such a glob is often a path that a rename or a deletion left behind, and an admitting or claiming glob that drifted from its files stops seeing them.
 It is a warning, not a refusal, because a glob can name a path that does not exist yet.

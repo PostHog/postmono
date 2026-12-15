@@ -193,8 +193,9 @@ class LaneModel:
     aliases: dict[str, str]
     families: dict[str, Family]
     evidence: dict[str, LaneEvidence]
-    # `[units] glob`, the one inventory of units that both `pick` and `lanes` list.
+    # `[units] glob` and `ids`, the one inventory of units that both `pick` and `lanes` list.
     unit_globs: tuple[str, ...]
+    unit_ids: dict[str, str]
     tripwires: tuple[LaneRule, ...]
     rules: tuple[LaneRule, ...]
     domains: dict[str, Domain]
@@ -295,10 +296,16 @@ class LaneModelReader(TableReader):
         if not isinstance(lanes, dict):
             raise ConfigError(f"{self.path} has no [lanes] table")
         self.read_globs = []
-        unit_globs = self._unit_globs(self._table(data, "units", "[units]"))
-        # Every value lanes reads, so a change to any of them changes the digest.
-        normalized = json.dumps({"lanes": lanes, "units": {"glob": list(unit_globs)}}, sort_keys=True).encode()
-        model = self._build(lanes, unit_globs, "sha256:" + hashlib.sha256(normalized).hexdigest())
+        units_table = self._table(data, "units", "[units]")
+        unit_globs = self._unit_globs(units_table)
+        unit_ids = self._unit_ids(units_table, unit_globs)
+        # Every value lanes reads, so a change to any of them changes the digest. `ids` is left out while it is empty,
+        # so a policy without it keeps the digest it had before the key existed.
+        units: dict[str, Any] = {"glob": list(unit_globs)}
+        if unit_ids:
+            units["ids"] = unit_ids
+        normalized = json.dumps({"lanes": lanes, "units": units}, sort_keys=True).encode()
+        model = self._build(lanes, unit_globs, unit_ids, "sha256:" + hashlib.sha256(normalized).hexdigest())
         model = replace(model, path_globs=tuple(self.read_globs))
         LaneModelChecker(model).check()
         return model
@@ -366,7 +373,9 @@ class LaneModelReader(TableReader):
                 families[prefix] = Family(prefix=prefix, evidence=self._string(table, "evidence", where))
         return families
 
-    def _build(self, data: dict[str, Any], unit_globs: tuple[str, ...], digest: str) -> LaneModel:
+    def _build(
+        self, data: dict[str, Any], unit_globs: tuple[str, ...], unit_ids: dict[str, str], digest: str
+    ) -> LaneModel:
         self._keys(data, LANES_KEYS, "[lanes]")
         conditional = []
         for entry in self._rows(data, "conditional_targets", "[[lanes.conditional_targets]]"):
@@ -392,6 +401,7 @@ class LaneModelReader(TableReader):
             families=self._families(data),
             evidence=evidence,
             unit_globs=unit_globs,
+            unit_ids=unit_ids,
             tripwires=tuple(
                 self._rule(entry, f"tripwires[{index}]")
                 for index, entry in enumerate(self._rows(data, "tripwires", "[[lanes.tripwires]]"))
