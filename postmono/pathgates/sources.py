@@ -1,0 +1,55 @@
+"""Every path gate of a repo's CI files: the workflows, the composite actions, and the filters files their
+paths-filter steps name.
+
+A filters file that several steps name is read once, so a finding in it is reported once, at the file.
+"""
+
+from collections.abc import Mapping
+
+from postmono.pathgates.gates import FilterOutput, LocatedGate, PathGlob
+from postmono.pathgates.workflows import ActionReader, FilterFile, FilterStep, GateSyntax, WorkflowReader
+
+
+class GateSources:
+    """The parsed workflows and composite actions of a repo, by repo path, read with the repo's `GateSyntax`."""
+
+    def __init__(self, workflows: Mapping[str, object], actions: Mapping[str, object], syntax: GateSyntax) -> None:
+        self.workflows = {path: WorkflowReader(path, data, syntax) for path, data in workflows.items()}
+        self.actions = {path: ActionReader(path, data, syntax) for path, data in actions.items()}
+
+    def filter_steps(self) -> list[FilterStep]:
+        steps = [step for reader in self.workflows.values() for step in reader.filter_steps()]
+        return steps + [step for reader in self.actions.values() for step in reader.filter_steps()]
+
+    def filter_files(self) -> dict[FilterFile, dict[str, FilterOutput]]:
+        """The outputs of each filters file that a step names, read with the quantifier of the first step that names
+        it."""
+        files: dict[FilterFile, dict[str, FilterOutput]] = {}
+        for step in self.filter_steps():
+            for file, filters in step.files:
+                key = FilterFile(file.path, "", file.key)
+                if key not in files:
+                    files[key] = {
+                        str(name): FilterOutput(entries, step.quantifier) for name, entries in filters.items()
+                    }
+        return files
+
+    def gates(self) -> list[LocatedGate]:
+        """Every trigger `paths` list and paths-filter output, each where it is written."""
+        gates = [gate for reader in self.workflows.values() for gate in reader.gates()]
+        gates += [gate for reader in self.actions.values() for gate in reader.gates()]
+        for file, outputs in self.filter_files().items():
+            gates += [LocatedGate(file.path, file.location(name), output) for name, output in outputs.items()]
+        return gates
+
+    def path_globs(self) -> list[PathGlob]:
+        """Every glob of the triggers and paths-filter outputs, and the path of every filters file a step names."""
+        globs = [glob for reader in self.workflows.values() for glob in reader.path_globs()]
+        globs += [glob for reader in self.actions.values() for glob in reader.path_globs()]
+        for file, outputs in self.filter_files().items():
+            globs += [
+                PathGlob(file.path, file.location(name), ("!" if rule.negated else "") + rule.glob)
+                for name, output in outputs.items()
+                for rule in output.rules
+            ]
+        return globs

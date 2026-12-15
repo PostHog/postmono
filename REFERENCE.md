@@ -666,7 +666,7 @@ The planner does not use it, and it is the one module that may name a CI system;
 Its `__all__` is public on the same terms as `postmono.adapters`.
 
 Every check is a function of values: the tracked files, the parsed workflows and the manifest texts that the adapter reads.
-PostMono has no YAML parser, so the adapter parses each workflow and passes a loader for the YAML text of a `filters: |` block. A loader that cannot read the text returns None, and the step then has no outputs.
+The readers take each workflow as a YAML parser gives it, and a `GateSyntax` that says how the repo's CI files spell the gates.
 
 Globs, in `postmono.pathgates.dialects`:
 
@@ -681,9 +681,12 @@ Globs, in `postmono.pathgates.dialects`:
 Gates and readers:
 
 - **`TriggerPaths(paths, paths_ignore)`** and **`FilterOutput(entries)`.** The two gate kinds. Each answers `fires(path, change_type)`, `excluded(path, change_type)` (the includes select the path but a negation removes it), `positive_globs()`, `alternatives(glob)` and `glob_matches(glob, path)` in its own dialect; `PathGate` names that protocol. Trigger globs apply in order and ignore the change type. An entry such as `{"added|modified": "src/**"}` matches only those change types, and `CHANGE_TYPES` lists the three types. A filter output's entries combine by its quantifier, one of `QUANTIFIERS`: `SOME`, the default of `dorny/paths-filter`, where one entry that holds is enough and a `!` entry holds for every path its glob does not match; `EVERY`, its `predicate-quantifier: every`, where each entry must hold; and `VETO`, for a copy of the action where one include must match and any matching `!` entry vetoes.
-- **`WorkflowReader(source, workflow, load_yaml, copy_quantifier=SOME)`.** One parsed workflow: `events()`, `jobs()`, `filter_steps()`, `job_filters(job)`, `gates()` (each trigger's `paths` and each filter output, as `LocatedGate`) and `path_globs()` (every trigger and filter glob, as `PathGlob`). A step with a `parallel` list counts as the steps in it. A `dorny/paths-filter` step's outputs take its `predicate-quantifier` input; any other paths-filter action is a copy, whose outputs take `copy_quantifier`, since only the adapter knows what its copy changed.
-- **`ActionReader(source, action, load_yaml, copy_quantifier=SOME)`.** The same for the steps of a composite action.
-- **`FilterStep`.** One paths-filter step: `location`, `job`, `with_` for inputs a copy of the action adds, `filters`, `quantifier`, `outputs()`, `gates()` and `path_globs()`. `is_paths_filter(uses, with_)` says whether a step runs one.
+- **`GateSyntax(load_yaml, load_file, actions=(DORNY,), step_lists=())`.** How a repo's CI files spell the gates. `load_yaml` parses the YAML text of a `filters: |` block, and returns None for text it cannot read, so the step has no outputs of its own. `load_file` parses a filters file a step names, and returns None for a file it cannot find. `actions` are the paths-filter actions, as `FilterAction`s; the first that runs a step wins. `step_lists` are step keys whose value is a list of steps, such as a group a runner starts side by side; a step with one counts as the steps in it.
+- **`FilterAction(uses, quantifier=None, filter_files=())`.** A paths-filter action as a step's `uses` names it, with or without `@<version>`. Its outputs combine their entries by `quantifier`; None reads the step's `predicate-quantifier` input as `dorny/paths-filter` does (`DORNY`), `some` without it. `filter_files` pairs an input that names a YAML file of more filters with the key that holds them there, `""` for the whole file. As in dorny, a one-line `filters` input without a colon names a filters file too.
+- **`WorkflowReader(source, workflow, syntax)`.** One parsed workflow: `events()`, `jobs()`, `filter_steps()`, `job_filters(job)` (every output of the job's paths-filter steps, files included, a later step's over an earlier one), `gates()` (each trigger's `paths` and each output of a step's own filters, as `LocatedGate`) and `path_globs()` (every trigger and filter glob, and each filters file a step names, as `PathGlob`).
+- **`ActionReader(source, action, syntax)`.** The same for the steps of a composite action.
+- **`FilterStep`.** One paths-filter step: `location`, `job`, `with_`, `filters`, `quantifier`, `files` (each `FilterFile` it names, with its filters), `own_outputs()`, `outputs()` (a file's outputs, then its own, which win), `gates()` and `path_globs()`.
+- **`GateSources(workflows, actions, syntax)`.** Every gate of a repo's parsed workflows and composite actions, by repo path: `filter_steps()`, `filter_files()`, `gates()` and `path_globs()`. A filters file that several steps name is read once, with the quantifier of the first, and its gates and globs are located at the file.
 - **`TrackedPaths(files)`.** The tracked files and every directory that holds one: `in`, `files_under(directory)` and `files_named(name)`.
 
 Checks:

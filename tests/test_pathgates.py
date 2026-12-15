@@ -4,16 +4,21 @@ from typing import Any
 import pytest
 
 from postmono.pathgates import (
+    DORNY,
     EVERY,
     SOME,
     VETO,
+    ActionReader,
     Braces,
     CargoManifests,
     CrateClosure,
     DeadGlob,
     DeadGlobs,
+    FilterAction,
     FilterCoverage,
     FilterOutput,
+    GateSources,
+    GateSyntax,
     GithubGlob,
     PathGlob,
     PicomatchGlob,
@@ -31,15 +36,15 @@ OVER_BUDGET_NESTED_GLOB = "{{x,y}," + ",".join(f"c{i}" for i in range(300)) + "}
 OVER_BUDGET_DUPLICATE_GLOB = "{a,a}" * 20
 
 
-def workflow(
-    on: object, jobs: dict[str, Any] | None = None, source: str = ".github/workflows/ci.yml"
-) -> WorkflowReader:
-    # A filters block string is YAML; these tests write it as JSON, which is YAML too.
-    return WorkflowReader(source, {"on": on, "jobs": jobs or {}}, json.loads)
-
-
-def filter_job(filters: object, step_id: str = "filter") -> dict[str, Any]:
-    return {"steps": [{"uses": "dorny/paths-filter@v3", "id": step_id, "with": {"filters": filters}}]}
+# A filters block string is YAML; these tests write it as JSON, which is YAML too.
+SYNTAX = GateSyntax(json.loads)
+# A copy of the action that vetoes, run side by side in `parallel` groups, with a filters file input of its own.
+COPY = FilterAction("./.github/actions/paths-filter", VETO, (("shared-filters", "filters"),))
+FILTER_FILES = {
+    "ci/filters.json": {"filters": {"shared": ["lib/**"]}},
+    "ci/dorny.json": {"from_file": ["docs/**"]},
+}
+COPY_SYNTAX = GateSyntax(json.loads, FILTER_FILES.get, (COPY, DORNY), ("parallel",))
 
 
 @pytest.mark.parametrize(
@@ -207,10 +212,10 @@ def test_filter_output_fires(entries: list[Any], path: str, change_type: str, ex
     ids=["yaml-1.1-true-key", "event-name", "event-list", "event-table", "no-trigger"],
 )
 def test_workflow_reader_reads_every_spelling_of_the_triggers(data: dict[Any, Any], expected: list[str]) -> None:
-    assert list(WorkflowReader("ci.yml", data, json.loads).events()) == expected
+    assert list(WorkflowReader("ci.yml", data, SYNTAX).events()) == expected
 
 
-def test_workflow_reader_reads_filter_steps_in_parallel_groups_and_block_strings() -> None:
+def test_workflow_reader_reads_filter_steps_in_step_lists_and_block_strings() -> None:
     jobs = {
         "changes": {
             "steps": [
@@ -224,20 +229,18 @@ def test_workflow_reader_reads_filter_steps_in_parallel_groups_and_block_strings
                     ]
                 },
                 {"uses": "dorny/paths-filter@v3", "with": {"filters": {"b": ["b/**"], "a": ["c/**"]}}},
-                {"uses": "dorny/paths-filter@v3", "with": {"filters": ".github/filters.yml"}},
+                {"uses": "dorny/paths-filter@v3", "with": {"filters": "${{ inputs.filters }}"}},
                 {
                     "uses": "dorny/paths-filter@v3",
                     "with": {"filters": {"e": ["e/**"]}, "predicate-quantifier": "every"},
                 },
                 {"uses": "actions/checkout@v4", "with": {"filters": {"x": ["x/**"]}}},
+                {"uses": "./.github/actions/paths-filter-v2", "with": {"filters": {"y": ["y/**"]}}},
             ]
         }
     }
     reader = WorkflowReader(
-        ".github/workflows/ci.yml",
-        {"on": {"pull_request": {"paths": ["a/**", "!a/x/**"]}}, "jobs": jobs},
-        json.loads,
-        VETO,
+        ".github/workflows/ci.yml", {"on": {"pull_request": {"paths": ["a/**", "!a/x/**"]}}, "jobs": jobs}, COPY_SYNTAX
     )
     assert [step.quantifier for step in reader.filter_steps()] == [VETO, SOME, EVERY]
     assert [(gate.location, gate.gate.positive_globs()) for gate in reader.gates()] == [
@@ -253,6 +256,36 @@ def test_workflow_reader_reads_filter_steps_in_parallel_groups_and_block_strings
         ("on.pull_request.paths", "a/**", True),
         ("on.pull_request.paths", "!a/x/**", True),
     ]
+
+
+def test_without_step_lists_a_parallel_group_is_one_step_of_no_action() -> None:
+    steps = [{"parallel": [{"uses": "dorny/paths-filter@v3", "with": {"filters": {"a": ["a/**"]}}}]}]
+    action = {"runs": {"steps": steps}}
+    assert ActionReader("a/action.yml", action, SYNTAX).gates() == []
+    assert len(ActionReader("a/action.yml", action, COPY_SYNTAX).gates()) == 1
+
+
+def test_gate_sources_read_each_filters_file_once_at_the_file() -> None:
+    copy_step = {
+        "uses": "./.github/actions/paths-filter",
+        "with": {"shared-filters": "./ci/filters.json", "filters": '{"own": ["src/**"], "shared": ["own/**"]}'},
+    }
+    dorny_step = {"uses": "dorny/paths-filter@v3", "with": {"filters": "ci/dorny.json"}}
+    gone_step = {"uses": "dorny/paths-filter@v3", "with": {"filters": "ci/gone.json"}}
+    workflows = {
+        f".github/workflows/{name}.yml": {"on": "pull_request", "jobs": {"changes": {"steps": [copy_step, dorny_step]}}}
+        for name in ("one", "two")
+    }
+    action = {"runs": {"steps": [copy_step, gone_step]}}
+    sources = GateSources(workflows, {".github/actions/x/action.yml": action}, COPY_SYNTAX)
+    located = [(gate.source, gate.location) for gate in sources.gates() if gate.source.startswith("ci/")]
+    assert located == [("ci/filters.json", "filters 'shared'"), ("ci/dorny.json", "filter 'from_file'")]
+    outputs = sources.workflows[".github/workflows/one.yml"].job_filters("changes")
+    assert outputs is not None
+    assert outputs["shared"].positive_globs() == ["own/**"] and outputs["from_file"].quantifier == SOME
+    file_globs = {(glob.source, glob.location, glob.glob) for glob in sources.path_globs()}
+    assert (".github/actions/x/action.yml", "step[1] input 'filters'", "ci/gone.json") in file_globs
+    assert ("ci/filters.json", "filters 'shared'", "lib/**") in file_globs
 
 
 @pytest.mark.parametrize(

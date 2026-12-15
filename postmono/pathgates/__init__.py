@@ -25,11 +25,21 @@ from postmono.pathgates.gates import (
     PathGlob,
     TriggerPaths,
 )
+from postmono.pathgates.sources import GateSources
 from postmono.pathgates.tracked import TrackedPaths
-from postmono.pathgates.workflows import ActionReader, FilterStep, WorkflowReader, is_paths_filter
+from postmono.pathgates.workflows import (
+    DORNY,
+    ActionReader,
+    FilterAction,
+    FilterFile,
+    FilterStep,
+    GateSyntax,
+    WorkflowReader,
+)
 
 __all__ = [
     "CHANGE_TYPES",
+    "DORNY",
     "EVERY",
     "QUANTIFIERS",
     "SOME",
@@ -43,10 +53,14 @@ __all__ = [
     "CrateGraph",
     "DeadGlob",
     "DeadGlobs",
+    "FilterAction",
     "FilterCoverage",
+    "FilterFile",
     "FilterOutput",
     "FilterRule",
     "FilterStep",
+    "GateSources",
+    "GateSyntax",
     "GithubGlob",
     "LocatedGate",
     "MissedFile",
@@ -60,6 +74,5 @@ __all__ = [
     "WorkflowReader",
     "anchor",
     "is_negated",
-    "is_paths_filter",
     "rebase",
 ]

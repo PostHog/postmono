@@ -1,20 +1,25 @@
 """Reads the path gates of a GitHub Actions workflow or composite action.
 
-PostMono has no YAML parser, so the caller parses the file and passes the mapping it got, with a loader for the YAML
-text of a `filters: |` block. A loader that cannot read the text returns None, and the step then has no outputs. A
-YAML 1.1 parser reads the key `on` as true, so both spellings name the triggers.
+The caller parses the file and passes the mapping it got, with a `GateSyntax` that says how the repo's CI files spell
+what the readers look for: which actions run a paths filter, which step keys hold a list of steps, and how to load YAML
+text and repo files. A YAML 1.1 parser reads the key `on` as true, so both spellings name the triggers.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
-from postmono.pathgates.gates import EVERY, SOME, FilterOutput, LocatedGate, PathGlob, TriggerPaths
+from postmono.pathgates.gates import EVERY, QUANTIFIERS, SOME, FilterOutput, LocatedGate, PathGlob, TriggerPaths
 
-DORNY = "dorny/paths-filter@"
+DORNY_USES = "dorny/paths-filter"
+QUANTIFIER_INPUT = "predicate-quantifier"
+FILTERS_INPUT = "filters"
 TRIGGER_PATH_KEYS = ("paths", "paths-ignore")
 
+# Parses YAML text. Returns None for text it cannot read.
 YamlLoader = Callable[[str], object]
+# Parses the repo file at a path. Returns None for a file it cannot find.
+FileLoader = Callable[[str], object]
 
 
 def _strings(node: object) -> list[str]:
@@ -26,14 +31,81 @@ def _strings(node: object) -> list[str]:
     return []
 
 
-def is_paths_filter(uses: object, with_: object) -> bool:
-    """Whether a step runs a paths-filter action, `dorny/paths-filter` or a copy of it, with inputs."""
-    return isinstance(uses, str) and "paths-filter" in uses and isinstance(with_, dict)
+def _no_file(path: str) -> object:
+    return None
+
+
+@dataclass(frozen=True)
+class FilterAction:
+    """An action that runs a paths filter, as a step's `uses` names it, without the `@<version>`.
+
+    `quantifier` says how the entries of an output combine. None reads the step's `predicate-quantifier` input, as
+    `dorny/paths-filter` does, and takes `some` without it. A copy of the action that combines entries its own way
+    names its quantifier, such as `veto`.
+
+    `filter_files` maps an input whose value names a YAML file of more filters to the key that holds them in that file,
+    or `""` when the whole file is the filters. The file's outputs join the step's own.
+    """
+
+    uses: str
+    quantifier: str | None = None
+    filter_files: tuple[tuple[str, str], ...] = ()
+
+    def runs(self, uses: object) -> bool:
+        return isinstance(uses, str) and (uses == self.uses or uses.startswith(f"{self.uses}@"))
+
+    def quantifier_of(self, with_: dict[str, Any]) -> str:
+        if self.quantifier is not None:
+            return self.quantifier
+        quantifier = str(with_.get(QUANTIFIER_INPUT, SOME)).strip().lower()
+        return quantifier if quantifier in (SOME, EVERY) else SOME
+
+
+DORNY = FilterAction(DORNY_USES)
+
+
+@dataclass(frozen=True)
+class GateSyntax:
+    """How a repo's CI files spell the gates.
+
+    - `load_yaml` parses the YAML text of a `filters: |` block. A step whose text it cannot read has no inline outputs.
+    - `load_file` parses a filters file that a step names. A step whose file it cannot find gets no outputs from it.
+    - `actions` are the paths-filter actions, the first that runs a step wins.
+    - `step_lists` are step keys whose value is a list of steps, such as a group of steps a runner starts side by side.
+      A step with one of them counts as the steps in it.
+    """
+
+    load_yaml: YamlLoader
+    load_file: FileLoader = field(default=_no_file)
+    actions: tuple[FilterAction, ...] = (DORNY,)
+    step_lists: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        for action in self.actions:
+            if action.quantifier is not None and action.quantifier not in QUANTIFIERS:
+                raise ValueError(f"unknown quantifier {action.quantifier!r} for {action.uses}")
+
+    def action(self, uses: object) -> FilterAction | None:
+        return next((action for action in self.actions if action.runs(uses)), None)
+
+
+@dataclass(frozen=True)
+class FilterFile:
+    """A file of filters that a step names: its repo path, the input that names it, and the key that holds the filters
+    in it, `""` for the whole file."""
+
+    path: str
+    input: str
+    key: str
+
+    def location(self, name: str) -> str:
+        return f"{self.key} '{name}'" if self.key else f"filter '{name}'"
 
 
 @dataclass(frozen=True)
 class FilterStep:
-    """One paths-filter step: where it is, its inputs, its filters by output name, and how their entries combine."""
+    """One paths-filter step: where it is, its inputs, its own filters by output name, the filters files it names with
+    their filters, and how the entries of each output combine."""
 
     source: str
     location: str
@@ -41,86 +113,120 @@ class FilterStep:
     with_: dict[str, Any]
     filters: dict[str, object]
     quantifier: str
+    files: tuple[tuple[FilterFile, dict[str, object]], ...] = ()
 
-    def outputs(self) -> dict[str, FilterOutput]:
+    def own_outputs(self) -> dict[str, FilterOutput]:
         return {str(name): FilterOutput(entries, self.quantifier) for name, entries in self.filters.items()}
 
+    def outputs(self) -> dict[str, FilterOutput]:
+        """Every output of the step: those of its files, then its own, which win over a file's of the same name."""
+        merged: dict[str, FilterOutput] = {}
+        for _, filters in self.files:
+            merged.update({str(name): FilterOutput(entries, self.quantifier) for name, entries in filters.items()})
+        merged.update(self.own_outputs())
+        return merged
+
     def gates(self) -> list[LocatedGate]:
+        """The step's own outputs. A file's outputs are gates of the file, read once however many steps name it."""
         return [
             LocatedGate(self.source, f"{self.location} filter '{name}'", output)
-            for name, output in self.outputs().items()
+            for name, output in self.own_outputs().items()
         ]
 
     def path_globs(self) -> list[PathGlob]:
-        return [
+        """The globs of the step's own outputs, and the path of each file it names, which must exist too."""
+        globs = [
             PathGlob(self.source, f"{self.location} filter '{name}'", ("!" if rule.negated else "") + rule.glob)
-            for name, output in self.outputs().items()
+            for name, output in self.own_outputs().items()
             for rule in output.rules
+        ]
+        return globs + [
+            PathGlob(self.source, f"{self.location} input '{file.input}'", file.path) for file, _ in self.files
         ]
 
 
 class FilterStepReader:
-    """Finds the paths-filter steps in a list of steps, and reads their filters.
+    """Finds the paths-filter steps in a list of steps, and reads their filters."""
 
-    A `dorny/paths-filter` step combines its entries by its `predicate-quantifier` input, `some` by default. Any other
-    paths-filter action is a copy, and its entries combine by `copy_quantifier`, since only the caller knows what the
-    copy changed.
-    """
-
-    def __init__(self, source: str, load_yaml: YamlLoader, copy_quantifier: str = SOME) -> None:
+    def __init__(self, source: str, syntax: GateSyntax) -> None:
         self.source = source
-        self.load_yaml = load_yaml
-        self.copy_quantifier = copy_quantifier
+        self.syntax = syntax
 
-    def _quantifier(self, uses: str, with_: dict[str, Any]) -> str:
-        if not uses.startswith(DORNY):
-            return self.copy_quantifier
-        quantifier = str(with_.get("predicate-quantifier", SOME)).strip().lower()
-        return quantifier if quantifier in (SOME, EVERY) else SOME
+    @staticmethod
+    def _file_path(value: object) -> str | None:
+        """The repo path an input names, or None for no path or an expression only the run can resolve."""
+        if not isinstance(value, str) or not value.strip() or "${{" in value:
+            return None
+        return value.strip().removeprefix("./")
 
-    def _filters(self, with_: dict[str, Any]) -> dict[str, object] | None:
-        raw = with_.get("filters")
+    def _inline(self, with_: dict[str, Any]) -> tuple[dict[str, object], FilterFile | None]:
+        """The step's own filters, or the filters file its `filters` input names instead."""
+        raw = with_.get(FILTERS_INPUT)
         if isinstance(raw, dict):
-            return raw
+            return raw, None
         if not isinstance(raw, str):
-            return None
-        # One line without a colon names a filters file, which the action reads and this reader does not.
+            return {}, None
+        # As in dorny/paths-filter, one line without a colon names a filters file.
         if "\n" not in raw and ":" not in raw:
-            return None
-        parsed = self.load_yaml(raw)
-        return parsed if isinstance(parsed, dict) else None
+            path = self._file_path(raw)
+            return {}, None if path is None else FilterFile(path, FILTERS_INPUT, "")
+        parsed = self.syntax.load_yaml(raw)
+        return (parsed if isinstance(parsed, dict) else {}), None
 
-    def read(self, steps: object, job: str | None) -> list[FilterStep]:
-        """The paths-filter steps among `steps`. A step with a `parallel` list counts as the steps in it."""
-        if not isinstance(steps, list):
-            return []
+    def _file_filters(self, file: FilterFile) -> dict[str, object]:
+        data = self.syntax.load_file(file.path)
+        if file.key:
+            data = data.get(file.key) if isinstance(data, dict) else None
+        return data if isinstance(data, dict) else {}
+
+    def _files(self, action: FilterAction, with_: dict[str, Any], named: FilterFile | None) -> list[FilterFile]:
+        files = [named] if named is not None else []
+        for input_name, key in action.filter_files:
+            path = self._file_path(with_.get(input_name))
+            if path is not None:
+                files.append(FilterFile(path, input_name, key))
+        return files
+
+    def _flatten(self, steps: list[object]) -> list[object]:
         flat: list[object] = []
         for step in steps:
-            if isinstance(step, dict) and isinstance(step.get("parallel"), list):
-                flat.extend(step["parallel"])
+            nested = [step.get(key) for key in self.syntax.step_lists] if isinstance(step, dict) else []
+            lists = [value for value in nested if isinstance(value, list)]
+            if lists:
+                flat.extend(self._flatten([item for value in lists for item in value]))
             else:
                 flat.append(step)
+        return flat
+
+    def read(self, steps: object, job: str | None) -> list[FilterStep]:
+        """The paths-filter steps among `steps`, with each step list spelled out in place."""
+        if not isinstance(steps, list):
+            return []
         found: list[FilterStep] = []
-        for index, step in enumerate(flat):
-            if not isinstance(step, dict) or not is_paths_filter(step.get("uses"), step.get("with")):
+        for index, step in enumerate(self._flatten(steps)):
+            if not isinstance(step, dict) or not isinstance(step.get("with"), dict):
                 continue
-            filters = self._filters(step["with"])
-            if filters is None:
+            action = self.syntax.action(step.get("uses"))
+            if action is None:
+                continue
+            with_ = step["with"]
+            filters, named = self._inline(with_)
+            files = tuple((file, self._file_filters(file)) for file in self._files(action, with_, named))
+            if not filters and not files:
                 continue
             reference = f"step id '{step['id']}'" if isinstance(step.get("id"), str) else f"step[{index}]"
             location = f"job '{job}' {reference}" if job is not None else reference
-            quantifier = self._quantifier(step["uses"], step["with"])
-            found.append(FilterStep(self.source, location, job, step["with"], filters, quantifier))
+            found.append(FilterStep(self.source, location, job, with_, filters, action.quantifier_of(with_), files))
         return found
 
 
 class WorkflowReader:
     """The triggers and paths-filter steps of one parsed workflow. `source` is its repo path, for messages."""
 
-    def __init__(self, source: str, workflow: object, load_yaml: YamlLoader, copy_quantifier: str = SOME) -> None:
+    def __init__(self, source: str, workflow: object, syntax: GateSyntax) -> None:
         self.source = source
         self.workflow = workflow if isinstance(workflow, dict) else {}
-        self.steps = FilterStepReader(source, load_yaml, copy_quantifier)
+        self.steps = FilterStepReader(source, syntax)
 
     def events(self) -> dict[str, object]:
         """Each event the workflow runs on, with its settings. A string or a list of events gives each one None."""
@@ -154,7 +260,7 @@ class WorkflowReader:
         return merged
 
     def gates(self) -> list[LocatedGate]:
-        """Each trigger's `paths` list, and each output of each paths-filter step."""
+        """Each trigger's `paths` list, and each own output of each paths-filter step."""
         gates: list[LocatedGate] = []
         for event, settings in self.events().items():
             if isinstance(settings, dict) and "paths" in settings:
@@ -163,7 +269,8 @@ class WorkflowReader:
         return gates + [gate for step in self.filter_steps() for gate in step.gates()]
 
     def path_globs(self) -> list[PathGlob]:
-        """Every glob of the triggers' path lists and of the paths-filter steps' outputs."""
+        """Every glob of the triggers' path lists and of the paths-filter steps' own outputs, and each filters file
+        a step names."""
         globs: list[PathGlob] = []
         for event, settings in self.events().items():
             if not isinstance(settings, dict):
@@ -179,11 +286,11 @@ class WorkflowReader:
 class ActionReader:
     """The paths-filter steps of one parsed composite action. `source` is its repo path, for messages."""
 
-    def __init__(self, source: str, action: object, load_yaml: YamlLoader, copy_quantifier: str = SOME) -> None:
+    def __init__(self, source: str, action: object, syntax: GateSyntax) -> None:
         self.source = source
         runs = action.get("runs") if isinstance(action, dict) else None
         self.raw_steps = runs.get("steps") if isinstance(runs, dict) else None
-        self.steps = FilterStepReader(source, load_yaml, copy_quantifier)
+        self.steps = FilterStepReader(source, syntax)
 
     def filter_steps(self) -> list[FilterStep]:
         return self.steps.read(self.raw_steps, None)
