@@ -1,3 +1,4 @@
+import tomllib
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -7,6 +8,8 @@ from postmono.adapters import (
     GlobContainment,
     GlobOverlap,
     ImportGraph,
+    UvSources,
+    UvSourcesError,
     WatchedGraphError,
     WatchedGraphReader,
     is_repo_path,
@@ -121,3 +124,69 @@ def test_watched_graph_reader_refuses_an_answer_that_cannot_describe_the_revisio
 ) -> None:
     with pytest.raises(WatchedGraphError, match=problem):
         WatchedGraphReader(HEAD, BASE).read("graph.json", watched(**change))
+
+
+ROOT_PYPROJECT = """
+[project]
+name = "app"
+
+[tool.uv.workspace]
+members = ["packages/*", "tools/owners"]
+exclude = ["packages/scratch"]
+
+[tool.uv.sources]
+vm = { path = "rust/vm/python/" }
+owners_yaml = { workspace = true }
+orm = { git = "https://example.com/orm", rev = "abc" }
+torch = [{ index = "cpu", group = "ml" }, { path = "vendor/torch", marker = "sys_platform == 'linux'" }]
+"""
+UV_FILES = {
+    "pyproject.toml": ROOT_PYPROJECT,
+    "tools/owners/pyproject.toml": '[project]\nname = "Owners.YAML"\n',
+    "packages/core/pyproject.toml": '[project]\nname = "core"\n[tool.uv.sources]\nshared = { path = "../../libs/shared" }\n',
+    "packages/scratch/pyproject.toml": "[project]\n",
+    "libs/shared/pyproject.toml": '[project]\nname = "shared"\n[tool.uv.sources]\ncore = { workspace = true }\n',
+}
+
+
+def uv_sources(files: dict[str, str]) -> UvSources:
+    def load(path: str) -> dict[str, Any] | None:
+        return tomllib.loads(files[path]) if path in files else None
+
+    return UvSources(load, [path for path in files if path.endswith("pyproject.toml")])
+
+
+def test_uv_sources_name_each_local_package_a_project_installs() -> None:
+    assert uv_sources(UV_FILES).directories() == ["rust/vm/python", "tools/owners", "vendor/torch"]
+    # A member's own sources count, relative to it, and so do those of the local packages it installs, though
+    # libs/shared naming packages/core back adds nothing.
+    assert uv_sources(UV_FILES).directories("packages/core") == [
+        "rust/vm/python",
+        "tools/owners",
+        "vendor/torch",
+        "libs/shared",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "refusal"),
+    [
+        ("owners_yaml = { workspace = true }", "other = { workspace = true }", "names no workspace member"),
+        ('{ path = "rust/vm/python/" }', '{ path = "../vm" }', "no path inside the repo"),
+        ('{ path = "rust/vm/python/" }', '{ path = "/opt/vm" }', "no path inside the repo"),
+        ('{ path = "rust/vm/python/" }', "{ editable = true }", "has no path"),
+        ('"tools/owners"]', '"tools/missing"]', "tools/missing/pyproject.toml names no project"),
+        ('vm = { path = "rust/vm/python/" }', 'vm = "rust/vm"', "is not a table"),
+    ],
+    ids=["unknown-member", "path-outside-repo", "absolute-path", "no-path", "member-without-project", "not-a-table"],
+)
+def test_uv_sources_refuse_a_source_they_cannot_place(old: str, new: str, refusal: str) -> None:
+    assert old in ROOT_PYPROJECT
+    files = {**UV_FILES, "pyproject.toml": ROOT_PYPROJECT.replace(old, new)}
+    with pytest.raises(UvSourcesError, match=refusal):
+        uv_sources(files).directories()
+
+
+def test_uv_sources_need_the_pyproject_list_for_a_member_glob() -> None:
+    with pytest.raises(UvSourcesError, match="is a glob"):
+        UvSources(lambda path: tomllib.loads(UV_FILES[path]) if path in UV_FILES else None).directories()
