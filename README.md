@@ -1,10 +1,9 @@
 # PostMono
 
-PostMono works out what a change to a monorepo affects, so CI runs the tests the change needs and can leave the rest.
+PostMono is the one place in a monorepo that knows which code affects which CI job.
 
-It works from one policy file, `postmono.toml`, and from facts read from the code, such as which module imports which.
-From these it picks tests, gives a merge queue the lanes a change claims, and checks the path filters that start CI jobs.
-It is for repos where running everything on every change is too slow, and where hand-kept path lists go stale.
+It reads that from the code, adds the few decisions only you can make, and answers every part of CI from the same facts: which tests a change runs, which merge-queue lanes it claims, and which paths start a job.
+It replaces the path lists and selection scripts that people keep by hand, one per job, and that go stale when code moves.
 
 ## The problem
 
@@ -13,7 +12,7 @@ People write these lists by hand, and nothing updates them when code moves.
 A filter that names an old path stops starting its job, with no error.
 
 Most of these facts are already in the code: in its imports, its `Cargo.toml` files, its workspace and package files.
-PostMono's aim is to hold each fact once. It comes from the code where the code has it, and from the policy where it is a decision.
+PostMono holds each fact once. It comes from the code where the code has it, and from one policy file, `postmono.toml`, where it is a decision.
 
 ## What it answers
 
@@ -23,9 +22,6 @@ PostMono's aim is to hold each fact once. It comes from the code where the code 
 | Which changes can the merge queue test side by side?       | [`postmono lanes`](#merge-queue-lanes)                              |
 | Do the path filters in CI still match the code they gate?  | [`postmono gates`](#ci-path-gates)                                  |
 | Which rules decide what happens to this file?              | [`postmono explain`](#your-tests-ran-differently-than-you-expected) |
-
-Path filters stay hand-written today: `gates` checks them and says which to fix.
-Generating them from the same facts is planned and not built.
 
 ## Quick start
 
@@ -124,10 +120,16 @@ A fact the code already states should not be a policy entry too, because the cop
 - **Your whole test suite is quick.** A policy is something to maintain. Running everything is simpler.
 - **You have no import graph or test selector, and want fewer tests.** Without evidence, most changes run everything. `gates` is still useful.
 - **Your CI is not GitHub Actions, and you want `gates`.** It reads that workflow syntax only. `pick` and `lanes` work with any CI.
-- **You want the dependencies of a gate checked for another language.** `gates` follows Cargo dependencies only.
 - **You want something that runs tests.** PostMono writes a plan. Your CI schedules and runs it.
 
-The policy format can still change in a minor release before 1.0. [CHANGELOG.md](CHANGELOG.md) says what to change.
+## What is still to come
+
+`pick`, `lanes`, `gates` and `explain` work as this page describes them. These parts are not there yet:
+
+- **Generated path filters.** You still write the filters in your CI files. `gates` checks them against the code and says which to fix. The plan is to generate them from the same facts, so there is nothing left to check.
+- **Dependencies beyond Cargo.** `gates` follows the dependencies between local Rust crates. JavaScript and Python workspaces are next. Until then, a gate that misses a local package of theirs is not reported.
+- **`gates` without a test policy.** It still needs `[units]` and one stage in `postmono.toml`, as in the quick start, even if you only want your filters checked.
+- **A stable policy format.** It can change in a minor release before 1.0. [CHANGELOG.md](CHANGELOG.md) says what to change.
 
 [REFERENCE.md](REFERENCE.md) has every format, rule and edge case, and a glossary.
 
