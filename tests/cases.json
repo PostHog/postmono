@@ -422,6 +422,22 @@
             }
         }
     },
+    "contract_input_link_beside_shared_review": {
+        "stage": "review",
+        "diff": ["M\tdocs/data.json", "M\tshared/core.py"],
+        "policy_edits": [
+            [
+                "units = [\"gamma\"]\n",
+                "units = [\"gamma\"]\n\n[[inputs]]\npath = \"apps/gamma/web/x.py\"\nunits = [\"alpha\"]\ncontract = true\n"
+            ]
+        ],
+        "evidence": {
+            "links.json": {
+                "format": 1,
+                "links": [{"link": "apps/gamma/web/x.py", "target": "docs/data.json"}]
+            }
+        }
+    },
     "contract_input_review": {
         "stage": "review",
         "diff": ["M\tapps/alpha/catalog/items.py"],
@@ -941,6 +957,44 @@
                 "imports": {
                     "alpha": ["delta"],
                     "beta": ["alpha", "gamma"]
+                }
+            }
+        }
+    },
+    "nested_unit_owns_its_files_review": {
+        "stage": "review",
+        "diff": ["M\tlibs/delta/plugin/api.py"],
+        "policy_edits": [["glob = [\"apps/*\", \"libs/*\"]", "glob = [\"apps/*\", \"libs/*\", \"libs/delta/*\"]"]],
+        "evidence": {
+            "graph.json": {
+                "format": 1,
+                "complete": true,
+                "covers": ["**/*.py"],
+                "units": {
+                    "alpha": {
+                        "isolated": false,
+                        "watched": []
+                    },
+                    "beta": {
+                        "isolated": false,
+                        "watched": []
+                    },
+                    "gamma": {
+                        "isolated": true,
+                        "watched": ["apps/gamma/api.py"]
+                    },
+                    "delta": {
+                        "isolated": true,
+                        "watched": ["libs/delta/api.py"]
+                    },
+                    "plugin": {
+                        "isolated": true,
+                        "watched": ["libs/delta/plugin/api.py"]
+                    }
+                },
+                "imports": {
+                    "alpha": ["delta"],
+                    "beta": ["alpha", "gamma", "plugin"]
                 }
             }
         }

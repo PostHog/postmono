@@ -26,6 +26,7 @@ non-isolated reader cascades as for a change to its own code. It only adds oblig
 what it did. A link's path inside an isolated unit, outside its watched files, now meets the `[run_all]`,
 `[[inputs]]` and reach rules too, where it used to skip them. A graph built from package manifests needs no new key to make every file of a unit a contract change:
 its `covers` lists only the manifests, so every other file is outside it, and a deleted source file widens nothing.
+Files that `[units] tests` or `data` match keep their own rules, so such a policy leaves those keys off the units.
 The reference now says so. See [Obligations](REFERENCE.md#2-obligations) and [Graph evidence](REFERENCE.md#graph-evidence).
 
 **`[[imports]]` adds import edges the graph cannot see.** Some units depend on others in ways the graph producer does

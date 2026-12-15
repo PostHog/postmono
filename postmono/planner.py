@@ -278,6 +278,8 @@ class ObligationBuilder:
                 # that set run the unit and no more. A watched link is a contract change, which the placement below
                 # gives it. The policy's own rules still claim the link's path, so a reader that a row names, such as
                 # one that builds the path in, is not left out.
+                # A rule can place the path as a reader's file, so the test cascade judges it by the paths it stands for.
+                self.link_sources.setdefault(change.path, set()).add(change.changed)
                 self._claim_by_rules(change.path)
                 self.obligations.add(owner, "changed", [change.path])
                 continue

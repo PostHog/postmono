@@ -320,7 +320,9 @@ A changed file under a unit the `units` table leaves out, when `covers` matches 
 
 A graph built from package manifests, such as one a build tool writes from its dependency table, reads no source file.
 Its `covers` then lists only the manifests, and each isolated unit's `watched` list holds its own manifest.
-Every other file of the unit is then outside `covers`, so a change to any of its files, deleted ones included, is a contract change and reaches its importers.
+Every other file of the unit is then outside `covers`, so a change to it is a contract change and reaches its importers, and so is any deletion.
+Two kinds of file stay out of that: a file `[units] tests` matches is a contract change only when deleted or watched, and a file `[units] data` matches starts no cascade.
+A policy that wants every file of a unit to reach its importers leaves both keys empty, or keeps them off the units' files.
 A deleted source file widens nothing, since `covers` leaves it out and no import edge can name it ([Deleted files](#deleted-files)); a deleted manifest still makes every unit `uncertain`.
 
 The graph file may instead be a `watched` answer in format 2.

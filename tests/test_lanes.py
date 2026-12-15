@@ -414,6 +414,19 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
         },
         {"back:alpha", "back:beta", "back:delta-app"},
     ),
+    (
+        "nested-unit-claims-its-own-lanes",
+        ["apps/delta/plugin/server/a.py"],
+        [],
+        {
+            UNITS_KEY: [*UNITS, "delta/plugin"],
+            "graph.json": watched_fact(
+                {"alpha": ["delta"], "beta": ["alpha", "gamma", "plugin"], "gamma": [], "delta": [], "plugin": []},
+                {"gamma": ["apps/gamma/server/api.py"]},
+            ),
+        },
+        {"back:beta", "back:plugin"},
+    ),
 ]
 
 
