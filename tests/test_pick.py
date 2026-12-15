@@ -921,12 +921,22 @@ def test_check_with_root_warns_about_a_glob_that_matches_no_tracked_file(
 
 
 def test_core_names_no_repo_and_no_stage() -> None:
-    forbidden = re.compile(r"posthog|django|products|snob|trunk|github|GITHUB_", re.IGNORECASE)
+    forbidden = re.compile(r"posthog|django|products|snob|trunk", re.IGNORECASE)
+    ci_system = re.compile(r"github", re.IGNORECASE)
     stage_literal = re.compile(r"[\"'](draft|ready|queue|recovery|unnarrowed|master|forced)[\"']")
-    for source in sorted(CORE.glob("*.py")):
+    for source in sorted(CORE.rglob("*.py")):
+        name = source.relative_to(CORE).as_posix()
         text = source.read_text()
-        assert not forbidden.search(text), f"{source.name} names a repo or CI system"
-        assert not stage_literal.search(text), f"{source.name} names a stage"
+        assert not forbidden.search(text), f"{name} names a repo or CI system"
+        # The path gates check CI files, so they name the CI syntax they read, and the planner never imports them.
+        if not name.startswith("pathgates/"):
+            assert not ci_system.search(text), f"{name} names a CI system"
+        assert not stage_literal.search(text), f"{name} names a stage"
+
+
+def test_planner_never_imports_the_path_gates() -> None:
+    for source in sorted(CORE.glob("*.py")):
+        assert "pathgates" not in source.read_text(), f"{source.name} imports the path gates"
 
 
 def watched_answer(graph: dict[str, Any]) -> dict[str, Any]:
