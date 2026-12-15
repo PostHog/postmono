@@ -48,6 +48,7 @@ COVERAGE_ROW = {"workflow": "ci.yml", "job": "changes", "outputs": ["backend"], 
     [
         ({"check": ["dead_globs"]}, "[gates] has unknown keys check"),
         ({"checks": ["contracts"]}, "[gates] checks names contracts"),
+        ({"checks": ["dead_globs"], "blocking": ["filter_coverage"]}, "blocking names filter_coverage, which"),
         ({"workflows": ["../ci/*.yml"]}, "no relative path inside the repo"),
         ({"step_lists": "parallel"}, "step_lists must be a list"),
         ({"filters": [{"quantifier": "veto"}]}, "needs uses"),
@@ -63,6 +64,7 @@ COVERAGE_ROW = {"workflow": "ci.yml", "job": "changes", "outputs": ["backend"], 
     ids=[
         "misspelled-key",
         "unknown-check",
+        "blocking-check-that-does-not-run",
         "workflow-glob-leaves-the-repo",
         "step-lists-not-a-list",
         "filter-without-uses",
@@ -370,6 +372,41 @@ def test_gates_writes_json_and_a_warn_only_run_passes(tmp_path: Path, capsys: py
         "filter_coverage",
     ]
     assert set(report["findings"][0]) == {"check", "source", "location", "message"}
+
+
+@pytest.mark.parametrize(
+    ("settings", "code", "summary"),
+    [
+        ('blocking = ["filter_coverage"]', EXIT_FINDINGS, "dead_globs, crate_closure only warn"),
+        (
+            'checks = ["dead_globs", "crate_closure"]\nblocking = ["crate_closure"]',
+            EXIT_FINDINGS,
+            "(dead_globs 1, crate_closure 1); dead_globs only warn",
+        ),
+        (
+            'checks = ["dead_globs", "crate_closure"]\nblocking = []',
+            0,
+            "dead_globs, crate_closure only warn, so the exit code is 0",
+        ),
+    ],
+    ids=["coverage-blocks", "closure-blocks", "nothing-blocks"],
+)
+def test_gates_fails_only_on_the_blocking_checks(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], settings: str, code: int, summary: str
+) -> None:
+    gates = REPO_GATES.replace("[gates]\n", f"[gates]\n{settings}\n")
+    assert run_gates(gates_repo(tmp_path, gates=gates)) == code
+    assert summary in capsys.readouterr().out.splitlines()[-1]
+    assert run_gates(tmp_path, "--warn-only", "--json") == 0
+    assert json.loads(capsys.readouterr().out)["blocking"] == []
+
+
+def test_gates_passes_when_only_warning_checks_find_something(tmp_path: Path) -> None:
+    gates = REPO_GATES.replace(
+        "[gates]\n", '[gates]\nchecks = ["dead_globs", "filter_coverage"]\nblocking = ["filter_coverage"]\n'
+    )
+    gates = gates.replace('covers = ["[admit] paths"]', 'paths = ["lib/**"]')
+    assert run_gates(gates_repo(tmp_path, gates=gates)) == 0
 
 
 def test_gates_passes_on_a_repo_whose_gates_hold(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

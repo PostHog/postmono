@@ -162,16 +162,19 @@ class RepoFiles:
 
 
 class GatesReport:
-    """Prints the findings as text or JSON, and gives the exit code."""
+    """Prints the findings as text or JSON, and gives the exit code: 1 for a finding of a blocking check, unless the
+    run is warn-only."""
 
-    def __init__(self, checks: tuple[str, ...], findings: list[Finding], warn_only: bool) -> None:
-        self.checks = checks
+    def __init__(self, settings: GateSettings, findings: list[Finding], warn_only: bool) -> None:
+        self.checks = settings.checks
+        self.blocking = tuple(check for check in self.checks if settings.blocks(check) and not warn_only)
         self.findings = findings
         self.warn_only = warn_only
 
     def write(self, out: TextIO, as_json: bool) -> None:
         if as_json:
             report = {
+                "blocking": list(self.blocking),
                 "checks": list(self.checks),
                 "findings": [finding.as_dict() for finding in self.findings],
                 "warn_only": self.warn_only,
@@ -187,12 +190,20 @@ class GatesReport:
             return f"postmono gates: no findings ({', '.join(self.checks) or 'no check on'})"
         counts = {check: sum(finding.check == check for finding in self.findings) for check in self.checks}
         by_check = ", ".join(f"{check} {count}" for check, count in counts.items() if count)
-        suffix = "; warn only, so the exit code is 0" if self.warn_only else ""
+        warning = [check for check, count in counts.items() if count and check not in self.blocking]
+        if self.warn_only:
+            suffix = "; warn only, so the exit code is 0"
+        elif warning and len(warning) == len([count for count in counts.values() if count]):
+            suffix = f"; {', '.join(warning)} only warn, so the exit code is 0"
+        elif warning:
+            suffix = f"; {', '.join(warning)} only warn"
+        else:
+            suffix = ""
         noun = "finding" if len(self.findings) == 1 else "findings"
         return f"postmono gates: {len(self.findings)} {noun} ({by_check}){suffix}"
 
     def exit_code(self) -> int:
-        return EXIT_FINDINGS if self.findings and not self.warn_only else 0
+        return EXIT_FINDINGS if any(finding.check in self.blocking for finding in self.findings) else 0
 
 
 class GatesCommand:
@@ -295,6 +306,6 @@ class GatesCommand:
 
     def run(self, out: TextIO, as_json: bool, warn_only: bool) -> int:
         inputs = self.inputs()
-        report = GatesReport(inputs.settings.checks, GateChecks(inputs).findings(), warn_only)
+        report = GatesReport(inputs.settings, GateChecks(inputs).findings(), warn_only)
         report.write(out, as_json)
         return report.exit_code()

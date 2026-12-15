@@ -21,7 +21,7 @@ FILTER_COVERAGE = "filter_coverage"
 CHECKS = (DEAD_GLOBS, CRATE_CLOSURE, FILTER_COVERAGE)
 DEFAULT_WORKFLOWS = (".github/workflows/*.yml", ".github/workflows/*.yaml")
 DEFAULT_ACTIONS = (".github/actions/**/action.yml", ".github/actions/**/action.yaml")
-GATES_KEYS = ("checks", "workflows", "actions", "step_lists", "filters", "globs", "coverage")
+GATES_KEYS = ("checks", "blocking", "workflows", "actions", "step_lists", "filters", "globs", "coverage")
 FILTER_KEYS = ("uses", "quantifier", "filter_files")
 GLOB_FILE_KEYS = ("file", "keys", "base")
 COVERAGE_KEYS = ("workflow", "job", "outputs", "job_outputs", "covers", "paths")
@@ -72,6 +72,11 @@ class GateSettings:
     filter_actions: tuple[FilterAction, ...]
     glob_files: tuple[GlobFile, ...]
     coverage: tuple[CoverageRule, ...]
+    # The checks whose findings fail the run. None: every check that runs.
+    blocking: tuple[str, ...] | None = None
+
+    def blocks(self, check: str) -> bool:
+        return self.blocking is None or check in self.blocking
 
     def syntax(self, load_yaml: YamlLoader, load_file: FileLoader) -> GateSyntax:
         return GateSyntax(load_yaml, load_file, self.filter_actions, self.step_lists)
@@ -175,8 +180,13 @@ class GateSettingsReader(TableReader):
         unknown = sorted(set(checks) - set(CHECKS))
         if unknown:
             raise ConfigError(f"[gates] checks names {', '.join(unknown)}; the checks are {', '.join(CHECKS)}")
+        blocking = self._strings(gates, "blocking", "[gates]") if "blocking" in gates else None
+        idle = sorted(set(blocking or ()) - set(checks))
+        if idle:
+            raise ConfigError(f"[gates] blocking names {', '.join(idle)}, which [gates] checks does not run")
         return GateSettings(
             checks=tuple(check for check in CHECKS if check in checks),
+            blocking=None if blocking is None else tuple(check for check in CHECKS if check in blocking),
             workflows=self._path_globs(gates, "workflows", DEFAULT_WORKFLOWS),
             actions=self._path_globs(gates, "actions", DEFAULT_ACTIONS),
             step_lists=tuple(self._strings(gates, "step_lists", "[gates]")),

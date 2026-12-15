@@ -58,6 +58,12 @@ planner had to write `[units]` and a stage it does not use. A policy file with `
 as a gates-only policy: no policy glob lists, so coverage rules name `paths`. `pick` and `check` still refuse it, and a
 top-level key that is no policy table is refused. See [Path gates](REFERENCE.md#path-gates).
 
+**`[gates] blocking` names the checks that fail the run.** A repo moving its own gate checks to `postmono gates`
+could only make every check block or none, while it needs a check that already blocks there, such as filter
+coverage, to keep blocking next to new checks it has not cleared yet. `blocking` lists the checks whose findings exit
+1; the others print and only warn. Without it every check blocks, as before, and `--warn-only` still exits 0 for all.
+`--json` reports the blocking checks. See [Path gates](REFERENCE.md#path-gates).
+
 **The parsed policy lists its path globs.** `Config.path_globs` and `LaneModel.path_globs` hold every list of repo path
 globs the policy readers read, labeled by table and key, such as `[admit] paths`, `[lanes.crates] root` or `[lanes]
 tripwires[2] paths`. A check over the policy's paths reads them instead of a list of keys kept by hand, which drifts:

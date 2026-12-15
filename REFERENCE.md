@@ -94,7 +94,7 @@ Without `--evidence-dir`, every evidence source reads as missing, so the plan wi
 **Exit codes.**
 
 - `0`: `pick` wrote the plan, `explain` printed its answer, `check` found the policy valid, or `gates` found nothing, or ran with `--warn-only`.
-- `1`: `gates` found something.
+- `1`: a blocking check of `gates` found something.
 - `2`: no plan was written. The policy, the facts or the diff could not be read, the facts name another head than `--head`, the facts carry no `head` under `--require-stamps`, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything. `explain` exits 2 for the same policy errors, and for a path that is no relative repo path or holds a control character. `gates` exits 2 for a policy without a `[gates]` table, a file it cannot read, or a run without PyYAML.
 
 A diff line must have the status `A`, `M`, `D` or `T` and one path, relative and with no empty, `.` or `..` segment.
@@ -536,9 +536,9 @@ The map reads as unknown, so every file the partition places and every file in a
 A CI path gate is a path list that decides whether a CI job starts: a workflow trigger's `paths` and `paths-ignore`, or one output of a paths-filter step.
 Nothing updates a gate when code moves, so a gate that names an old path stops starting its job with no error.
 `postmono gates` checks the gates of a repo's GitHub Actions workflows and composite actions against the files git tracks under `--root`, from the policy's `[gates]` table.
-It prints one line per finding, `<file>: <place>: <message>`, then a count, and exits 1 when it found anything.
-`--json` prints `{"checks": [...], "findings": [...], "warn_only": ...}` instead, each finding with `check`, `source`, `location` and `message`.
-`--warn-only` prints the same and exits 0, so a repo can roll the checks out before they block.
+It prints one line per finding, `<file>: <place>: <message>`, then a count, and exits 1 when a blocking check found anything: every check, unless `[gates] blocking` names some, and then the others only warn.
+`--json` prints `{"blocking": [...], "checks": [...], "findings": [...], "warn_only": ...}` instead, each finding with `check`, `source`, `location` and `message`.
+`--warn-only` prints the same and exits 0 whatever `blocking` says, so a repo can roll the checks out before they block.
 `--list-inputs` checks nothing and prints what the command reads, one per line, or `{"inputs": [...]}` with `--json`: the policy file, the `workflows` and `actions` globs, each filters file a step names, each `[[gates.globs]]` file, and `**/Cargo.toml` while `crate_closure` runs. A CI step that runs `gates` only for some changes can start on exactly these, and check its own trigger list against them. A filters file added later is named in a workflow, which a glob there already covers.
 
 CI files are YAML, which the standard library cannot read, so `gates` reads them with PyYAML from the `gates` extra (`postmono[gates]`).
@@ -558,6 +558,8 @@ The `[gates]` table:
 [gates]
 # The checks to run. Default: all three.
 checks = ["dead_globs", "crate_closure", "filter_coverage"]
+# The checks whose findings exit 1; the others only warn. Default: every check that runs.
+blocking = ["filter_coverage"]
 # Tracked files to read as workflows and as composite actions, as policy globs. These are the defaults.
 workflows = [".github/workflows/*.yml", ".github/workflows/*.yaml"]
 actions = [".github/actions/**/action.yml", ".github/actions/**/action.yaml"]
