@@ -132,7 +132,11 @@ class GlobContainment:
                 tokens.append(name[index])
                 index += 1
                 continue
-            end = name.find("]", index + 1)
+            # As in fnmatch, a `]` right after the opening `[` or `[!` is a member of the class, not its end.
+            first = index + 2 if name[index + 1 : index + 2] == "!" else index + 1
+            if name[first : first + 1] == "]":
+                first += 1
+            end = name.find("]", first)
             if end == -1:
                 return None
             tokens.append(self.CLASS)
@@ -167,6 +171,9 @@ class GlobContainment:
         def step(i: int, j: int) -> bool:
             if i == len(outer):
                 return j == len(inner)
+            if outer[i] == "**" and i == len(outer) - 1:
+                # A trailing `**` matches one or more segments, and so does any rest of `inner` that is not empty.
+                return j < len(inner)
             if outer[i] == "**":
                 return step(i + 1, j) or (j < len(inner) and step(i, j + 1))
             if j == len(inner) or inner[j] == "**":

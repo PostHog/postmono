@@ -54,6 +54,9 @@ def test_glob_overlap(left: str, right: str, expected: bool) -> None:
         ("[ab].py", "a.py", False),
         ("[ab].py", "[cd].py", False),
         ("lib/a**", "lib/ab", False),
+        ("lib/**", "lib", False),
+        ("lib/**/x", "lib/x", True),
+        ("a/??", "a/[]]", False),
     ],
 )
 def test_glob_containment_proves_what_it_can(outer: str, inner: str, contained: bool) -> None:
@@ -61,7 +64,7 @@ def test_glob_containment_proves_what_it_can(outer: str, inner: str, contained: 
 
 
 def test_glob_containment_never_proves_a_glob_that_matches_more() -> None:
-    globs = ["**", "**/*.md", "a/**", "a/*", "a/**/*", "a/*.py", "a/?.py", "a/[bc].py", "*/b/**", "a/**/b/*"]
+    globs = ["a", "**", "**/*.md", "a/**", "a/*", "a/**/*", "a/*.py", "a/?.py", "a/[bc].py", "*/b/**", "a/**/b/*"]
     paths = ["a", "a/b", "a/b.py", "a/c.md", "a/b/c.py", "a/b/c.md", "a/x/b/c.py", "d/b/e.md", "ab.py"]
     proven = [(outer, inner) for outer in globs for inner in globs if GlobContainment(outer, inner).holds()]
     assert len(proven) > len(globs)
