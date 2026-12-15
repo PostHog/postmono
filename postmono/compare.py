@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from postmono.config import ConfigError
+from postmono.inputs import InputError
 
 FULL_PASS = (False, True)
 EXIT_DIFFERS = 1
@@ -81,12 +82,18 @@ class Engine:
 
 @dataclass(frozen=True)
 class Case:
+    """One plan to compare. `stage_index` names the stage in file names, since a stage name may hold a `/`."""
+
     commit: str
     stage: str
+    stage_index: int
     full_pass: bool
 
+    def facts_name(self) -> str:
+        return f"stage{self.stage_index}-{'full' if self.full_pass else 'plain'}.json"
+
     def name(self) -> str:
-        return f"{self.commit[:12]}-{self.stage}-{'full' if self.full_pass else 'plain'}"
+        return f"{self.commit[:12]}-{self.facts_name().removesuffix('.json')}"
 
 
 @dataclass(frozen=True)
@@ -174,14 +181,14 @@ class EngineComparison:
         for commit in commits:
             diff = git(self.root, "diff", "--name-status", "--no-renames", f"{commit}^", commit)
             (work / f"{commit}.diff").write_text(diff)
-        for stage in stages:
+        for index, stage in enumerate(stages):
             for full_pass in FULL_PASS:
                 facts = {"stage": stage, "full_pass": full_pass, "skips": {}}
-                (work / f"{stage}-{full_pass}.json").write_text(json.dumps(facts))
+                (work / Case("", stage, index, full_pass).facts_name()).write_text(json.dumps(facts))
 
     def compare_case(self, work: Path, case: Case) -> Difference | None:
         diff = work / f"{case.commit}.diff"
-        facts = work / f"{case.stage}-{case.full_pass}.json"
+        facts = work / case.facts_name()
         old = self.old.pick(diff, facts, work / f"{case.name()}-old.json")
         new = self.new.pick(diff, facts, work / f"{case.name()}-new.json")
         if old.matches(new):
@@ -193,8 +200,18 @@ class EngineComparison:
         new_stages = self.new.stages()
         stages = [stage for stage in old_stages if stage in new_stages]
         one_sided = sorted(set(old_stages) ^ set(new_stages))
+        # A comparison that plans nothing would pass without either engine writing a plan.
+        if not stages:
+            raise ConfigError("the two policies name no stage in common, so no plan can be compared")
         commits = self.history()
-        cases = [Case(commit, stage, full_pass) for commit in commits for stage in stages for full_pass in FULL_PASS]
+        if not commits:
+            raise InputError(f"git lists no commit to replay from {self.base}")
+        cases = [
+            Case(commit, stage, index, full_pass)
+            for commit in commits
+            for index, stage in enumerate(stages)
+            for full_pass in FULL_PASS
+        ]
         with tempfile.TemporaryDirectory(prefix="postmono-compare-") as scratch:
             work = Path(scratch)
             self.write_inputs(work, commits, stages)

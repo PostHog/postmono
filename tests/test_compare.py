@@ -156,3 +156,38 @@ def test_a_base_git_cannot_read_writes_no_answer(repo: Path, capsys: pytest.Capt
     ]
     assert Cli().run(argv) == EXIT_NO_PLAN
     assert "git failed" in capsys.readouterr().err
+
+
+def test_a_stage_name_with_a_slash_is_compared(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    tmp = repo.parent
+    engine = fake_engine(tmp / "engine")
+    stages = model(tmp / "model.json", ["release/candidate"])
+    exit_code, lines = run_compare(capsys, repo, engine, stages, engine, stages)
+    assert exit_code == 0
+    assert lines == ["2 commits, stages release/candidate, 4 plans compared, 0 differ"]
+
+
+@pytest.mark.parametrize(
+    ("stages", "commits", "refusal"),
+    [([], "2", "no stage in common"), (["ready"], "0", "no commit to replay")],
+    ids=["no-stage", "no-commit"],
+)
+def test_a_comparison_that_plans_nothing_writes_no_answer(
+    repo: Path, capsys: pytest.CaptureFixture[str], stages: list[str], commits: str, refusal: str
+) -> None:
+    tmp = repo.parent
+    engine = fake_engine(tmp / "engine")
+    policy = model(tmp / "model.json", stages)
+    argv = ["compare", "--root", str(repo), "--base", "HEAD", "--commits", commits, "--old-engine", str(engine)]
+    argv += [
+        "--old-model",
+        str(policy),
+        "--old-root",
+        str(repo),
+        "--new-engine",
+        str(engine),
+        "--new-model",
+        str(policy),
+    ]
+    assert Cli().run(argv) == EXIT_NO_PLAN
+    assert refusal in capsys.readouterr().err
