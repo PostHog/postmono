@@ -25,6 +25,13 @@ what it did. A graph built from package manifests needs no new key to make every
 its `covers` lists only the manifests, so every other file is outside it, and a deleted source file widens nothing.
 The reference now says so. See [Obligations](REFERENCE.md#2-obligations) and [Graph evidence](REFERENCE.md#graph-evidence).
 
+**`[[imports]]` adds import edges the graph cannot see.** Some units depend on others in ways the graph producer does
+not read, such as a test harness that starts other units as processes, so a change to one of those units ran nothing
+of the harness. A row such as `unit = "harness"` with `imports = ["api", "worker"]` adds those edges to the graph's
+imports for `pick` and `explain`, and the plan walks them like any other. The edges only add importers. A row that names
+a unit with no directory writes no plan, and `check --root` refuses it. The lanes read the graph fact as before. See
+[Obligations](REFERENCE.md#2-obligations).
+
 **`postmono.adapters` exports `GlobContainment`.** An adapter that checks a CI path filter against the policy needs to
 show that a filter glob starts every path a policy glob admits, so a file added under the glob later stays covered.
 PostHog's adapter kept its own copy of this check. `GlobContainment(outer, inner).holds()` reads `**` as `GlobSet`

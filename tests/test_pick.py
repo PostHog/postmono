@@ -499,6 +499,9 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
             "'delta/lib', which is no plain name",
         ),
         ('units = ["gamma"]', 'units = ["gamma"]\ncontract = "yes"', "contract must be true or false"),
+        ("[evidence]\n", '[[imports]]\nimports = ["delta"]\n\n[evidence]\n', "an \\[\\[imports\\]\\] row needs a unit"),
+        ("[evidence]\n", '[[imports]]\nunit = "gamma"\nimports = []\n\n[evidence]\n', "names no imported units"),
+        ("[evidence]\n", '[[imports]]\nunit = "gamma"\nimport = ["delta"]\n\n[evidence]\n', "unknown keys import"),
     ],
     ids=[
         "unknown-kind",
@@ -548,6 +551,9 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
         "unit-ids-directory-leaves-root",
         "unit-id-not-a-plain-name",
         "inputs-contract-not-a-bool",
+        "imports-without-a-unit",
+        "imports-names-nothing",
+        "imports-unknown-key",
     ],
 )
 def test_config_check_refuses_unsound_policy(old: str, new: str, message: str, tmp_path: Path) -> None:
@@ -932,14 +938,27 @@ def test_pick_compares_the_facts_head_with_the_resolved_head(tmp_path: Path) -> 
     "old,new",
     [
         ('units = ["gamma"]', 'units = ["omega"]'),
+        ("[evidence]\n", '[[imports]]\nunit = "gamma"\nimports = ["omega"]\n\n[evidence]\n'),
         ('glob = ["apps/*", "libs/*"]', 'glob = ["apps/*", "libs/*"]\nids = { "libs/omega" = "omega-lib" }'),
     ],
-    ids=["inputs-unit", "unit-ids-directory"],
+    ids=["inputs-unit", "imports-unit", "unit-ids-directory"],
 )
 def test_check_with_root_refuses_a_unit_with_no_directory(old: str, new: str, tmp_path: Path) -> None:
     config = edited_policy(MODEL_REPO / "postmono.toml", [[old, new]], tmp_path)
     assert Cli().run(["check", "--root", str(MODEL_REPO)]) == 0
     assert Cli().run(["check", "--root", str(MODEL_REPO), "--config", str(config)]) == EXIT_NO_PLAN
+
+
+def test_pick_refuses_an_imports_row_that_names_no_unit(tmp_path: Path) -> None:
+    edit = ["[evidence]\n", '[[imports]]\nunit = "omega"\nimports = ["delta"]\n\n[evidence]\n']
+    config = edited_policy(MODEL_REPO / "postmono.toml", [edit], tmp_path)
+    write_evidence(tmp_path, {})
+    (tmp_path / "diff.txt").write_text("M\tapps/alpha/api.py\n")
+    out = tmp_path / "plan.json"
+    argv = ["pick", "--root", str(MODEL_REPO), "--config", str(config), "--evidence-dir", str(tmp_path)]
+    argv += ["--diff-file", str(tmp_path / "diff.txt"), "--stage", "review", "--out", str(out)]
+    assert Cli().run(argv) == EXIT_NO_PLAN
+    assert not out.exists()
 
 
 def test_an_id_from_the_ids_table_cannot_take_another_directorys_name() -> None:

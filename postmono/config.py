@@ -35,12 +35,25 @@ ROW_NAME = re.compile(r"[a-z][a-z0-9_-]*")
 MODEL_KEYS = ("builder",)
 # [lanes] is LaneModelReader's, which checks it as strictly when `postmono lanes` reads it. [gates] is read as
 # strictly by `postmono gates`. `postmono check` checks both.
-TOP_LEVEL_KEYS = ("admit", "units", "suites", "shared", "run_all", "inputs", "evidence", "stages", "lanes", "gates")
+TOP_LEVEL_KEYS = (
+    "admit",
+    "units",
+    "suites",
+    "shared",
+    "run_all",
+    "inputs",
+    "imports",
+    "evidence",
+    "stages",
+    "lanes",
+    "gates",
+)
 ADMIT_KEYS = ("paths", "start_only", "runtime", "joins")
 UNITS_KEYS = ("glob", "ids", "tests", "models", "data", "tests_beside", "subset_from", "testless")
 SUITE_KEYS = ("variants", "subset_from", "empty_ok", "empty_ok_beside", "subset_needs")
 PATHS_KEYS = ("paths",)
 INPUT_KEYS = ("path", "units", "contract")
+IMPORT_KEYS = ("unit", "imports")
 EVIDENCE_KEYS = ("kind", "file", "triggers")
 STAGE_KEYS = ("name", "defer", "after_full_pass", "everything")
 ROW_KEYS = (
@@ -145,6 +158,14 @@ class InputRule:
 
 
 @dataclass(frozen=True)
+class ImportRule:
+    """Import edges the graph evidence cannot see: `unit` imports each of `imports`."""
+
+    unit: str
+    imports: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class EvidenceSource:
     name: str
     file: str
@@ -173,6 +194,7 @@ class Config:
     shared: GlobSet
     run_all: GlobSet
     inputs: tuple[InputRule, ...]
+    imports: tuple[ImportRule, ...]
     evidence: tuple[EvidenceSource, ...]
     stages: tuple[Stage, ...]
     # Every list of repo path globs the policy holds, as `(label, patterns)`, in the order the reader read them.
@@ -398,6 +420,7 @@ class ConfigReader(TableReader):
             shared=GlobSet(self._globs(shared, "paths", "[shared]")),
             run_all=GlobSet(self._globs(run_all, "paths", "[run_all]")),
             inputs=tuple(self._input(table) for table in self._rows(data, "inputs", "[[inputs]]")),
+            imports=tuple(self._import(table) for table in self._rows(data, "imports", "[[imports]]")),
             evidence=tuple(self._evidence(name, evidence[name]) for name in sorted(evidence)),
             stages=tuple(self._stage(table) for table in self._rows(data, "stages", "[[stages]]")),
         )
@@ -456,6 +479,17 @@ class ConfigReader(TableReader):
             raise ConfigError(f"{where} names no units")
         contract = self._flag(table, "contract", where)
         return InputRule(path=path, paths=GlobSet(paths), units=tuple(units), contract=contract)
+
+    def _import(self, table: dict[str, Any]) -> ImportRule:
+        self._keys(table, IMPORT_KEYS, "an [[imports]] row")
+        unit = table.get("unit")
+        if not isinstance(unit, str) or not unit:
+            raise ConfigError("an [[imports]] row needs a unit")
+        where = f"[[imports]] {unit!r}"
+        imports = self._strings(table, "imports", where)
+        if not imports:
+            raise ConfigError(f"{where} names no imported units")
+        return ImportRule(unit=unit, imports=tuple(imports))
 
     def _evidence(self, name: str, table: Any) -> EvidenceSource:
         where = f"evidence {name!r}"
@@ -544,11 +578,16 @@ class ConfigChecker:
             self._check_stage(stage)
 
     def check_units(self, unit_ids: list[str]) -> None:
-        """Refuses an [[inputs]] row whose units have no directory. Needs the repo, so `check --root` runs it."""
+        """Refuses an [[inputs]] or [[imports]] row that names a unit with no directory. Needs the repo, so
+        `check --root` runs it."""
         for rule in self.config.inputs:
             missing = sorted(set(rule.units) - set(unit_ids))
             if missing:
                 raise ConfigError(f"[[inputs]] {rule.path!r} names {', '.join(missing)}, which is no unit directory")
+        for row in self.config.imports:
+            missing = sorted({row.unit, *row.imports} - set(unit_ids))
+            if missing:
+                raise ConfigError(f"[[imports]] {row.unit!r} names {', '.join(missing)}, which is no unit directory")
 
     def check_unit_ids(self, unit_directories: list[str]) -> None:
         """Refuses a `[units] ids` entry whose directory is no unit, such as one a move left behind. Needs the repo, so

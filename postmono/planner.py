@@ -789,8 +789,26 @@ class Planner:
             selectors[name] = selector
         return replace(evidence, graph=graph, selectors=selectors)
 
+    def _with_declared_imports(self, evidence: EvidenceSet) -> EvidenceSet:
+        """Adds each [[imports]] edge to the graph's imports, for an importer the graph cannot see.
+
+        The edges only add importers, so they can only add obligations. A row that names a unit with no directory is a
+        policy bug, like an [[inputs]] row that does, so it writes no plan.
+        """
+        if not self.config.imports:
+            return evidence
+        known = set(self.inventory.ids)
+        imports = {unit: set(imported) for unit, imported in evidence.graph.imports.items()}
+        for rule in self.config.imports:
+            unknown = sorted({rule.unit, *rule.imports} - known)
+            if unknown:
+                raise ConfigError(f"[[imports]] {rule.unit!r} names {', '.join(unknown)}, which is no unit directory")
+            imports.setdefault(rule.unit, set()).update(rule.imports)
+        merged = {unit: frozenset(imported) for unit, imported in imports.items()}
+        return replace(evidence, graph=replace(evidence.graph, imports=merged))
+
     def plan(self) -> dict[str, Any]:
-        self.evidence = self._bound_to_inventory(self.evidence)
+        self.evidence = self._with_declared_imports(self._bound_to_inventory(self.evidence))
         try:
             stage = self.config.stage(self.facts.stage)
         except ConfigError as error:

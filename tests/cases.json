@@ -428,6 +428,13 @@
         "stage": "review",
         "diff": ["M\tapps/alpha/catalog/items.yaml"]
     },
+    "declared_import_delta_contract_review": {
+        "stage": "review",
+        "diff": ["M\tlibs/delta/api.py"],
+        "policy_edits": [
+            ["[evidence]\n", "[[imports]]\nunit = \"gamma\"\nimports = [\"delta\"]\n\n[evidence]\n"]
+        ]
+    },
     "delta_contract_review": {
         "stage": "review",
         "diff": ["M\tlibs/delta/api.py"]

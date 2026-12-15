@@ -152,6 +152,7 @@ The policy file has these tables:
 | `[shared]`      | `paths`: code outside the units that any unit can import, so a change to it walks the graph and asks the selector.                                                                            |
 | `[run_all]`     | `paths`: files whose change runs every target, such as lock files or the policy itself.                                                                                                       |
 | `[[inputs]]`    | One row per data path, with the `units` that read it, for readers the import graph cannot see. `contract = true` makes the path part of each reader's contract.                               |
+| `[[imports]]`   | One row per importer the import graph cannot see: the `unit` that imports and the units it `imports`.                                                                                         |
 | `[evidence]`    | One entry per evidence source: its `kind` (`graph`, `selector`, `reach` or `links`), its `file` name, and `triggers` for a reach.                                                             |
 | `[model]`       | `builder`: the command that builds the full policy from this file and the repo. See [Policies built from the repo](#policies-built-from-the-repo).                                            |
 | `[[stages]]`    | One entry per stage: its `name`, `everything = true` for a stage that runs everything, and its `defer` and `after_full_pass` rows.                                                            |
@@ -163,7 +164,7 @@ When git lists no tracked file under `--root`, as outside a repository, every ma
 
 A unit's id is the name of its directory, unless `[units] ids` maps the directory, as a repo path, to another id: `ids = { "libs/parser" = "parser-core" }`.
 Use it when two unit directories share a name, or when the tools that write evidence know a unit by another name, such as a package name that differs from its directory.
-The id is the unit's name everywhere: in the plan, in the evidence, in `[[inputs]]`, `testless` and the facts' skips, and in the lanes of a family over the units.
+The id is the unit's name everywhere: in the plan, in the evidence, in `[[inputs]]`, `[[imports]]`, `testless` and the facts' skips, and in the lanes of a family over the units.
 A directory that no `[units] glob` matches, or an id that is not one plain name, is refused.
 `postmono check --root` also refuses an entry whose directory is no unit, such as one that a move left behind.
 
@@ -214,6 +215,17 @@ An `[[inputs]]` row with `contract = true` names a path that its readers build i
 A change to that path is then also a change of each reader: of its contract when the reader is isolated, and of the reader as a whole otherwise.
 So it reaches the readers' importers and cascades as a change to the reader's own code does, even when the path matches `[units] data`.
 Without the key, a reader gets its `input` obligation and nothing walks its importers.
+
+An `[[imports]]` row adds import edges that the graph evidence cannot see, such as a test harness that starts other units as processes:
+
+```toml
+[[imports]]
+unit = "harness"
+imports = ["api", "worker"]
+```
+
+The plan reads each edge as if the graph listed it, so the importer and its own importers are reached as for any other import.
+The edges only add importers. A row that names a unit with no directory writes no plan, and `postmono check --root` refuses it.
 
 The plan walks importers in the graph when a non-isolated unit has a placed file, when an isolated unit's contract changed, when a reader of a `contract = true` input changed, or when a `[shared]` file changed.
 When a `[shared]` file changed too, any changed file of an isolated unit reaches its importers, contract or not.
@@ -659,7 +671,7 @@ The planner does not read `[gates]`, so it changes no plan and no `policy_digest
 - a glob that, less a leading `!`, is not a relative path spelled as git spells one: no leading `/`, and no empty, `.` or `..` segment. `[units] glob` takes no `!` pattern;
 - a `[lanes]` or `[gates]` table that `lanes` or `gates` would refuse.
 
-With `--root`, it also refuses an `[[inputs]]` row that names a unit with no directory, and a `[units] ids` entry whose directory is no unit.
+With `--root`, it also refuses an `[[inputs]]` or `[[imports]]` row that names a unit with no directory, and a `[units] ids` entry whose directory is no unit.
 It also warns, on standard error and with exit code 0, about each glob of `[admit]`, `[units] tests`, `models`, `data` and `tests_beside`, `[shared]`, `[run_all]`, `[[inputs]]`, the suites' `empty_ok` lists and the evidence triggers that matches no file git tracks under `--root`.
 Such a glob is often a path that a rename or a deletion left behind, and an admitting or claiming glob that drifted from its files stops seeing them.
 It is a warning, not a refusal, because a glob can name a path that does not exist yet.
