@@ -170,13 +170,13 @@ class WorkflowGateKind:
         return outputs[name]
 
     def problems(self, reference: str, contract: Contract, files: list[str]) -> list[str]:
-        path, _, selector = reference.partition("#")
+        path, separator, selector = reference.partition("#")
         workflow = self.workflows.get(path)
         if workflow is None:
             raise GateError("names no workflow file")
         if not any(event in workflow.events() for event in PULL_REQUEST_EVENTS):
             raise GateError("has no pull_request trigger, so no pull request can start it")
-        output = self._output(workflow, selector) if selector else None
+        output = self._output(workflow, selector) if separator else None
         return [
             f"does not start for '{file}': add the producer's new path to the gate, or update the contract"
             for file in files

@@ -208,10 +208,16 @@ class _PicomatchTranslator:
             elif char == "?":
                 out.append("[^/]")
                 self.pos += 1
+            elif char == "\\" and next_char:
+                out.append(re.escape(next_char))
+                self.pos += 2
             elif char == "[":
                 out.append(self._char_class())
             elif char == "{":
                 out.append(self._alternation("{", "}", ","))
+            elif char == "(":
+                # A bare group reads as `@(...)`; one that does not close is a literal `(`.
+                out.append(self._alternation("(", ")", "|"))
             else:
                 out.append(re.escape(char))
                 self.pos += 1
@@ -338,14 +344,20 @@ class PicomatchGlob:
         """Whether the glob matches the repo path. A `!` negation matches nothing: the caller decides what it removes."""
         if is_negated(self.glob):
             return False
-        return _picomatch_regex(self.glob.removeprefix("./")).fullmatch(path) is not None
+        glob = self.glob.removeprefix("./")
+        # Picomatch matches a path that spells the glob exactly before it reads any special character.
+        if path == glob:
+            return True
+        return _picomatch_regex(glob).fullmatch(path) is not None
 
     def reads_as_globset(self) -> bool:
-        """Whether `postmono.globs.GlobSet` reads the glob as picomatch does: no class, escape, brace, extglob or
-        negation. Only such a glob can be compared with the policy's globs by their text."""
-        if is_negated(self.glob) or EXTGLOB_GROUP.search(self.glob):
+        """Whether `postmono.globs.GlobSet` reads the glob as picomatch does: no class, escape, brace, group or
+        negation, and no empty segment, such as a trailing `/`, which picomatch matches with no file. Only such a glob
+        can be compared with the policy's globs by their text. Picomatch still matches more with a trailing `/**`,
+        which also matches its directory."""
+        if is_negated(self.glob) or "" in self.glob.split("/"):
             return False
-        return not any(character in self.glob for character in "[]{}\\")
+        return not any(character in self.glob for character in "[]{}()\\")
 
 
 class GithubGlob:

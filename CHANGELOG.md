@@ -17,8 +17,8 @@ misses, Cargo dependencies a gate that names a crate misses, and contract gates 
 PostMono has no YAML parser, so a caller passes the parsed workflow and a loader for `filters: |` text, and plugs in
 its own producer resolver and gate kinds. A filter output takes the quantifier its action combines entries by:
 dorny's `some` or `every`, or `veto` for a copy whose `!` entries veto, as PostHog's does. The picomatch dialect
-matches picomatch 4 where those copies did not: a class negates with `^` only, a trailing `/**` also matches its
-directory, a `**` inside a segment stays in one directory, and `!(...)` follows picomatch's rules for what comes after
+matches picomatch 4 where those copies did not: a class negates with `^` only, a bare `(a|b)` is a group, a
+backslash escapes, a trailing `/**` also matches its directory, a `**` inside a segment stays in one directory, and `!(...)` follows picomatch's rules for what comes after
 it. The planner does not use the package, so no plan or lane answer changes. See [Path gates](REFERENCE.md#path-gates).
 
 ## 0.4.0

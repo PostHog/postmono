@@ -23,6 +23,13 @@ from postmono.pathgates.gates import CHANGE_TYPES, PathGate
 from postmono.pathgates.tracked import TrackedPaths
 
 MANIFEST = "Cargo.toml"
+
+
+def manifest_of(directory: str) -> str:
+    """The `Cargo.toml` of a crate directory, where `""` is the repo root."""
+    return f"{directory}/{MANIFEST}" if directory else MANIFEST
+
+
 DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
@@ -126,30 +133,43 @@ class CargoManifests:
     def members(self, workspace: str) -> dict[str, str]:
         """The `[package]` name of each member of the workspace in directory `workspace`, with its manifest path.
 
-        A member is the workspace's own package, if its manifest has one, and each crate below the workspace that one
-        `members` glob matches and no `exclude` path names.
+        As in Cargo, the members are the workspace's own package, if its manifest has one, each crate below the
+        workspace that one `members` glob matches, and the local path dependencies of members that live below the
+        workspace. A crate at or below an `exclude` path is no member.
         """
         prefix = f"{workspace}/" if workspace else ""
-        root = self.manifests.get(f"{prefix}{MANIFEST}", {})
+        root = self.manifests.get(manifest_of(workspace), {})
         settings = root.get("workspace")
         if not isinstance(settings, dict):
             return {}
         member_globs = self._strings(settings.get("members"))
-        excluded = set(self._strings(settings.get("exclude")))
+        excluded = [f"{prefix}{path}" for path in self._strings(settings.get("exclude"))]
+
+        def is_candidate(directory: str) -> bool:
+            if directory != workspace and not directory.startswith(prefix):
+                return False
+            return not any(directory == path or directory.startswith(f"{path}/") for path in excluded)
+
+        graph = self.graph()
+        directories = [workspace] if workspace in graph.edges else []
+        for directory in graph.edges:
+            relative = directory.removeprefix(prefix)
+            if is_candidate(directory):
+                if any(PicomatchGlob(glob).match(relative) for glob in member_globs) and directory not in directories:
+                    directories.append(directory)
+        queue = list(directories)
+        while queue:
+            for dependency in graph.edges.get(queue.pop(0), []):
+                if dependency in directories or dependency not in graph.edges or not is_candidate(dependency):
+                    continue
+                directories.append(dependency)
+                queue.append(dependency)
         found: dict[str, str] = {}
-        package = root.get("package")
-        if isinstance(package, dict) and isinstance(package.get("name"), str):
-            found[package["name"]] = f"{prefix}{MANIFEST}"
-        for path, data in sorted(self.manifests.items()):
-            if not path.startswith(prefix) or PurePosixPath(path).name != MANIFEST:
-                continue
-            member = path.removeprefix(prefix).removesuffix(MANIFEST).rstrip("/")
-            if member in excluded or not any(PicomatchGlob(glob).match(member) for glob in member_globs):
-                continue
-            package = data.get("package")
+        for directory in directories:
+            package = self.manifests[manifest_of(directory)].get("package")
             if isinstance(package, dict) and isinstance(package.get("name"), str):
-                found[package["name"]] = path
-        return found
+                found[package["name"]] = manifest_of(directory)
+        return dict(sorted(found.items()))
 
 
 @dataclass(frozen=True)
@@ -179,7 +199,7 @@ class CrateClosure:
                 root = anchor(alternative)
                 if root not in self.graph.edges or root in found:
                     continue
-                if gate.glob_matches(alternative, f"{root}/{MANIFEST}"):
+                if gate.glob_matches(alternative, manifest_of(root)):
                     found.append(root)
         return found
 
@@ -190,7 +210,7 @@ class CrateClosure:
         missing: list[str] = []
         excluded = False
         for change_type in CHANGE_TYPES:
-            if not gate.fires(f"{root}/{MANIFEST}", change_type):
+            if not gate.fires(manifest_of(root), change_type):
                 continue
             if any(gate.fires(path, change_type) for path in files):
                 continue

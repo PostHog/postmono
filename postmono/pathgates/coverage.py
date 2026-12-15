@@ -68,7 +68,9 @@ class FilterCoverage:
             alternatives = self._comparable(rule.glob)
             if alternatives is None:
                 return False
-            for veto in alternatives:
+            # Picomatch lets a trailing `/**` match its directory too, which GlobSet does not, so that is one more veto.
+            vetoes = [*alternatives, *(veto.removesuffix("/**") for veto in alternatives if veto.endswith("/**"))]
+            for veto in vetoes:
                 if not GlobOverlap(veto, glob).exists():
                     continue
                 if not any(GlobContainment(later, veto).holds() for later in later_excludes):

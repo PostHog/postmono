@@ -67,6 +67,11 @@ def filter_job(filters: object, step_id: str = "filter") -> dict[str, Any]:
         ("lib/!(*.test).js", "lib/a.test.x.js", True),
         ("x/!(a)/**", "x/ab/c", False),
         ("a/**", "a", True),
+        ("src/(app)/**", "src/app/page.ts", True),
+        ("src/(app)/**", "src/(app)/page.ts", False),
+        ("src/(a|b)/x", "src/(a|b)/x", True),
+        ("src/\\[id\\]/**", "src/[id]/page.ts", True),
+        ("src/\\[id\\]/**", "src/i/page.ts", False),
         ("!lib/**", "lib/x.py", False),
         ("./lib/*.py", "lib/x.py", True),
     ],
@@ -358,6 +363,7 @@ COVER_OUTPUT = ["lib/**", "apps/**/*.py", "!apps/desktop/**", "!**/*.md"]
         (COVER_OUTPUT, COVER_GLOBS, [], 2),
         ([*COVER_OUTPUT, "bin/**"], COVER_GLOBS, [], 2),
         (["{lib,apps}/**", "!apps/desktop/**"], COVER_GLOBS, [], 2),
+        (["lib/**/"], ["lib/*/"], [("lib/README.md", ("added", "modified", "deleted"))], 0),
         (["lib/**", "!**/*.md"], COVER_GLOBS, [("apps/alpha/backend/api.py", ("added", "modified", "deleted"))], 1),
         (
             [*COVER_OUTPUT, "!**/api.py"],
@@ -379,6 +385,7 @@ COVER_OUTPUT = ["lib/**", "apps/**/*.py", "!apps/desktop/**", "!**/*.md"]
         "same-globs",
         "output-starts-more",
         "braces-expand-before-containment",
+        "trailing-slash-include-matches-no-file",
         "dropped-include",
         "vetoing-exclude",
         "extglob-exclude-is-checked-per-file",
@@ -401,13 +408,20 @@ def test_filter_coverage_finds_files_the_outputs_miss(
         (["lib/**", "!./lib/api/**"], VETO, ["lib/api/team.py"], 0),
         (["lib/**", "!lib/api/**"], SOME, [], 1),
         (["lib/**", "**/*.py"], EVERY, ["lib/README.md"], 0),
+        (["lib/**", "!lib/*.py/**"], VETO, ["lib/x.py"], 0),
     ],
-    ids=["dot-slash-exclude-still-vetoes", "some-negation-only-adds", "every-narrows-per-file"],
+    ids=[
+        "dot-slash-exclude-still-vetoes",
+        "some-negation-only-adds",
+        "every-narrows-per-file",
+        "trailing-globstar-exclude-also-vetoes-its-directory",
+    ],
 )
 def test_filter_coverage_reads_the_output_quantifier(
     output: list[str], quantifier: str, missed: list[str], proven: int
 ) -> None:
-    coverage = FilterCoverage(COVER_TRACKED).check(["lib/**"], [FilterOutput(output, quantifier)])
+    globs = ["lib/**", "!lib/*.py/**"]
+    coverage = FilterCoverage([*COVER_TRACKED, "lib/x.py"]).check(globs, [FilterOutput(output, quantifier)])
     assert [file.file for file in coverage.missed] == missed
     assert coverage.proven == proven
 
@@ -427,6 +441,22 @@ def test_filter_output_combines_entries_by_its_quantifier(
     entries: list[Any], quantifier: str, path: str, expected: bool
 ) -> None:
     assert FilterOutput(entries, quantifier).fires(path, "modified") is expected
+
+
+@pytest.mark.parametrize(
+    ("entries", "quantifier", "path", "expected"),
+    [
+        (["src/**", "src/**/*.rs"], EVERY, "src/a.py", False),
+        (["src/**", "!src/x/**"], EVERY, "src/x/a.rs", True),
+        (["src/**", "!src/x/**"], VETO, "src/x/a.rs", True),
+        (["src/**", "!src/x/**"], SOME, "src/x/a.rs", False),
+    ],
+    ids=["every-failed-include", "every-negation", "veto-negation", "some-negation-never-removes"],
+)
+def test_filter_output_says_when_a_negation_removes_a_path(
+    entries: list[str], quantifier: str, path: str, expected: bool
+) -> None:
+    assert FilterOutput(entries, quantifier).excluded(path) is expected
 
 
 def test_filter_coverage_takes_any_of_several_outputs() -> None:
@@ -527,6 +557,28 @@ def test_crate_closure_reports_a_shared_dependency_once_per_set_of_change_types(
     tracked = TrackedPaths([*SHARED_DEPENDENCY, "r/s/src/lib.rs"])
     closure = CrateClosure(CargoManifests(SHARED_DEPENDENCY).graph(), tracked)
     assert [(gap.root, gap.missing) for gap in closure.gaps(FilterOutput(entries, VETO))] == gaps
+
+
+def test_crate_closure_reads_a_crate_at_the_repo_root() -> None:
+    manifests = {
+        "Cargo.toml": '[package]\nname = "tool"\n[dependencies]\nlib = { path = "lib" }\n',
+        "lib/Cargo.toml": '[package]\nname = "lib"\n',
+    }
+    tracked = TrackedPaths([*manifests, "src/main.rs", "lib/src/lib.rs"])
+    gaps = CrateClosure(CargoManifests(manifests).graph(), tracked).gaps(TriggerPaths(["*.toml", "src/**"]))
+    assert [(gap.root, gap.dependency) for gap in gaps] == [("", "lib")]
+
+
+def test_cargo_workspace_members_include_path_dependencies_inside_the_workspace() -> None:
+    manifests = {
+        "w/Cargo.toml": '[workspace]\nmembers = ["app"]\nexclude = ["vendor"]\n',
+        "w/app/Cargo.toml": '[package]\nname = "app"\n[dependencies]\n'
+        'shared = { path = "../shared" }\nforked = { path = "../vendor/forked" }\nouter = { path = "../../outer" }\n',
+        "w/shared/Cargo.toml": '[package]\nname = "shared"\n',
+        "w/vendor/forked/Cargo.toml": '[package]\nname = "forked"\n',
+        "outer/Cargo.toml": '[package]\nname = "outer"\n',
+    }
+    assert CargoManifests(manifests).members("w") == {"app": "w/app/Cargo.toml", "shared": "w/shared/Cargo.toml"}
 
 
 def test_cargo_manifests_list_workspace_members_by_package_name() -> None:
@@ -640,6 +692,7 @@ CONTRACT_PRODUCERS = {
                     ".github/workflows/rust.yml#build.cache",
                     ".github/workflows/rust.yml#changes.frontend",
                     ".github/workflows/rust.yml#changes",
+                    ".github/workflows/rust.yml#",
                     ".github/workflows/nightly.yml",
                     "Makefile",
                 )
@@ -648,6 +701,7 @@ CONTRACT_PRODUCERS = {
                 "gate '.github/workflows/gone.yml' names no workflow file",
                 "names job 'build', which the workflow does not have",
                 "names filter 'frontend', which no inline paths-filter step of job 'changes' has",
+                "must name a paths-filter output as '<workflow>#<job>.<output>'",
                 "must name a paths-filter output as '<workflow>#<job>.<output>'",
                 "gate '.github/workflows/nightly.yml' has no pull_request trigger",
                 "gate 'Makefile' is none of: a workflow under .github/workflows, rules.toml",

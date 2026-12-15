@@ -184,6 +184,10 @@ class FilterOutput:
         return included and not any(rule.matches(path, change_type) for rule in self.excludes())
 
     def excluded(self, path: str, change_type: str = "modified") -> bool:
+        if self.quantifier == EVERY:
+            # Every include holds, so only a `!` entry can be why the output does not fire.
+            includes_hold = all(rule.holds(path, change_type) for rule in self.includes())
+            return includes_hold and not self.fires(path, change_type)
         selected = any(rule.matches(path, change_type) for rule in self.includes())
         return selected and not self.fires(path, change_type)
 
