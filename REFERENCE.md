@@ -594,6 +594,7 @@ paths = ["pytest.ini"]
 A built model carries `[gates]` over from the policy file like any other table, so `postmono gates --model <file>` checks the built policy's globs.
 A finding in them names `postmono.toml` under `--root`, when it is there, since the model is a build output and its globs come from that file.
 Like the rest of the policy, a key that `[gates]` does not know is refused.
+A repo can adopt the gates alone: a policy file that holds `[gates]` and no table the planner reads is a valid policy for `gates`, with no glob lists of its own, so a coverage rule there names `paths`, not `covers`. `pick` and `check` still refuse it.
 The planner does not read `[gates]`, so it changes no plan and no `policy_digest` beyond the bytes of the policy file.
 
 ## Checking the policy

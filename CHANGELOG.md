@@ -53,6 +53,11 @@ prints the policy file, the workflow and action globs, each filters file a step 
 `**/Cargo.toml` while `crate_closure` runs, so the repo can start the step on them or check its list against them.
 `--json` prints `{"inputs": [...]}`. See [Path gates](REFERENCE.md#path-gates).
 
+**`postmono gates` runs on a policy that holds only `[gates]`.** A repo that wants the path gate checks without the
+planner had to write `[units]` and a stage it does not use. A policy file with `[gates]` and no planner table now reads
+as a gates-only policy: no policy glob lists, so coverage rules name `paths`. `pick` and `check` still refuse it, and a
+top-level key that is no policy table is refused. See [Path gates](REFERENCE.md#path-gates).
+
 **The parsed policy lists its path globs.** `Config.path_globs` and `LaneModel.path_globs` hold every list of repo path
 globs the policy readers read, labeled by table and key, such as `[admit] paths`, `[lanes.crates] root` or `[lanes]
 tripwires[2] paths`. A check over the policy's paths reads them instead of a list of keys kept by hand, which drifts:

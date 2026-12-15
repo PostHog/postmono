@@ -13,7 +13,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, TextIO
 
-from postmono.config import Config, ConfigError, ConfigReader
+from postmono.config import TOP_LEVEL_KEYS, Config, ConfigError, ConfigReader
 from postmono.inputs import InputError, TrackedFiles
 from postmono.lanes_model import LaneModelReader
 from postmono.pathgates.cargo import CargoManifests
@@ -26,6 +26,9 @@ EXIT_FINDINGS = 1
 MANIFEST = "Cargo.toml"
 # The policy file a model is built from, at the repo root.
 POLICY_FILE = "postmono.toml"
+GATES = "gates"
+# The tables of a policy that the planner reads, and `[model]`, which names the builder of one.
+PLANNER_TABLES = (*(key for key in TOP_LEVEL_KEYS if key != GATES), "model")
 
 
 class PolicyFile:
@@ -44,6 +47,18 @@ class PolicyFile:
         if not isinstance(data, dict):
             raise ConfigError(f"{self.path} is not a JSON object")
         return data
+
+    def gates_only(self) -> bool:
+        """Whether the policy holds no table the planner reads, as for a repo that adopts only the path gates. Such a
+        policy has no glob lists of its own, and `pick` and `check` refuse it. A key that is no policy table is refused
+        here, since a misspelled `[gates]` would read as absent."""
+        data = self.data()
+        if any(key in data for key in PLANNER_TABLES):
+            return False
+        unknown = sorted(key for key in data if key != GATES)
+        if unknown:
+            raise ConfigError(f"{self.path} has unknown keys {', '.join(unknown)}")
+        return True
 
     def config(self) -> Config:
         reader = ConfigReader(self.path)
@@ -201,8 +216,7 @@ class GatesCommand:
 
     def _settings(self) -> tuple[tuple[tuple[str, tuple[str, ...]], ...], GateSettings]:
         """The policy's glob lists and its `[gates]` settings."""
-        config = self.policy.config()
-        policy_globs = self.policy.path_globs(config)
+        policy_globs = () if self.policy.gates_only() else self.policy.path_globs(self.policy.config())
         settings = self.policy.settings([label for label, _ in policy_globs])
         if settings is None:
             raise ConfigError(f"{self.policy.path} has no [gates] table")

@@ -398,6 +398,19 @@ def test_gates_lists_the_files_it_reads(tmp_path: Path, capsys: pytest.CaptureFi
     assert "**/Cargo.toml" not in json.loads(capsys.readouterr().out)["inputs"]
 
 
+def test_gates_reads_a_policy_that_adopts_only_the_gates(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    gates = REPO_GATES.replace('covers = ["[admit] paths"]', 'paths = ["lib/**", "crates/**"]')
+    root = gates_repo(tmp_path, gates=gates)
+    (root / "postmono.toml").write_text(gates)
+    assert run_gates(root, "--json") == EXIT_FINDINGS
+    assert len(json.loads(capsys.readouterr().out)["findings"]) == 4
+    # The planner still needs its tables, so `check` refuses the same file.
+    assert Cli().run(["check", "--root", str(root)]) == EXIT_NO_PLAN
+    (root / "postmono.toml").write_text(gates + "\n[gatez]\n")
+    assert run_gates(root) == EXIT_NO_PLAN
+    assert "unknown keys gatez" in capsys.readouterr().err
+
+
 def test_gates_reads_a_built_model(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = gates_repo(tmp_path / "repo", gates='[gates]\nchecks = ["dead_globs"]\nworkflows = []\n')
     model = {
