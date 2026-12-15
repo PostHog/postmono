@@ -14,12 +14,14 @@ from postmono.pathgates import (
     CrateClosure,
     DeadGlob,
     DeadGlobs,
+    ExpressionError,
     FilterAction,
     FilterCoverage,
     FilterOutput,
     GateSources,
     GateSyntax,
     GithubGlob,
+    OutputExpression,
     PathGlob,
     PicomatchGlob,
     RustGlob,
@@ -621,3 +623,63 @@ def test_crate_closure_reads_a_crate_at_the_repo_root() -> None:
     tracked = TrackedPaths([*manifests, "src/main.rs", "lib/src/lib.rs"])
     gaps = CrateClosure(CargoManifests(manifests).graph(), tracked).gaps(TriggerPaths(["*.toml", "src/**"]))
     assert [(gap.root, gap.dependency) for gap in gaps] == [("", "lib")]
+
+
+REAL_OUTPUT = (
+    "${{ contains(github.event.pull_request.labels.*.name, 'run-ci') && 'true' || "
+    "((steps.filter.outputs.backend || 'true') == 'true' || steps.filter.outputs.prompts == 'true') "
+    "&& 'true' || 'false' }}"
+)
+
+
+@pytest.mark.parametrize(
+    ("expression", "outputs"),
+    [
+        (REAL_OUTPUT, ["backend", "prompts"]),
+        (
+            "${{ steps.filter.outputs.backend == 'true' || 'true' == steps.filter.outputs.prompts }}",
+            ["backend", "prompts"],
+        ),
+        ("${{ steps.filter.outputs.schema }}", ["schema"]),
+        ("${{ steps.filter.outputs.migrations || 'true' }}", ["migrations"]),
+        ("${{ github.event_name == 'push' || steps.filter.outputs.a == 'true' || steps.filter.outputs.a }}", ["a"]),
+    ],
+    ids=["label-and-wrapper", "comparisons", "bare-output", "defaulted-output", "boolean-term"],
+)
+def test_output_expression_reads_the_filter_outputs_that_make_it_true(expression: str, outputs: list[str]) -> None:
+    found = OutputExpression(expression).step_outputs()
+    assert [(item.step, item.output) for item in found] == [("filter", output) for output in outputs]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "refusal"),
+    [
+        (" || steps.filter.outputs.prompts", " && steps.filter.outputs.prompts", "need not be true"),
+        ("|| steps.filter.outputs.prompts == 'true'", "|| !(steps.filter.outputs.prompts == 'true')", "need not"),
+        ("steps.filter.outputs.prompts == 'true'", "steps.filter.outputs.prompts != 'false'", "need not be true"),
+        ("&& 'true' || 'false' }}", "&& 'true' || 'false' && github.event_name == 'push' }}", "a conjunction"),
+        ("contains(", "'false' || contains(", "is read only when"),
+        ("contains(", "inputs.force || contains(", "is no comparison"),
+        ("contains(", "steps.filter.outputs.x || contains(", "is read only when"),
+        ("&& 'true' || 'false' }}", "&& 'true' || 'true' }}", "always true"),
+        ("${{ ", "${{ steps.filter.outputs.a == 'true' && steps.filter.outputs.b == 'true' && 'true' || ", "several"),
+        (" }}", " }} ${{ 'x' }}", "is not one"),
+    ],
+    ids=[
+        "conjunction",
+        "negation",
+        "unknown-comparison",
+        "unknown-shape",
+        "literal-first",
+        "non-boolean-term",
+        "bare-output-first",
+        "always-true",
+        "conjunction-of-outputs",
+        "two-expressions",
+    ],
+)
+def test_output_expression_refuses_what_could_start_less(old: str, new: str, refusal: str) -> None:
+    expression = REAL_OUTPUT.replace(old, new, 1)
+    assert expression != REAL_OUTPUT
+    with pytest.raises(ExpressionError, match=refusal):
+        OutputExpression(expression).step_outputs()

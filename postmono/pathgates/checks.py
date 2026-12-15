@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 from postmono.pathgates.cargo import CargoManifests, ClosureGap, CrateClosure
 from postmono.pathgates.coverage import FilterCoverage
 from postmono.pathgates.dead_globs import DeadGlob, DeadGlobs, UnreadableGlob
+from postmono.pathgates.expressions import ExpressionError
 from postmono.pathgates.gates import CHANGE_TYPES, FilterOutput, PathGlob
 from postmono.pathgates.settings import CRATE_CLOSURE, DEAD_GLOBS, FILTER_COVERAGE, CoverageRule, GateSettings, GlobFile
 from postmono.pathgates.sources import GateSources
@@ -170,7 +171,7 @@ class GateChecks:
         ]
 
     def _outputs(self, rule: CoverageRule) -> tuple[list[FilterOutput], list[str]]:
-        """The outputs the rule names, and why any of them cannot be read."""
+        """The filter outputs the rule names, directly or through a job output, and why any of them cannot be read."""
         reader = self.inputs.sources.workflows.get(rule.workflow)
         if reader is None:
             return [], ["names no workflow that [gates] workflows reads"]
@@ -179,7 +180,13 @@ class GateChecks:
             return [], [f"names job '{rule.job}', which has no paths-filter step"]
         missing = [name for name in rule.outputs if name not in outputs]
         problems = [f"names output '{name}', which no paths-filter step of job '{rule.job}' has" for name in missing]
-        return [outputs[name] for name in rule.outputs if name in outputs], problems
+        found = [outputs[name] for name in rule.outputs if name in outputs]
+        for name in rule.job_outputs:
+            try:
+                found += reader.job_output_filters(rule.job, name).values()
+            except ExpressionError as error:
+                problems.append(f"names job output '{name}', which {error}")
+        return found, problems
 
     def _covered_globs(self, rule: CoverageRule) -> list[tuple[str, tuple[str, ...]]]:
         lists: dict[str, tuple[str, ...]] = {}
@@ -193,7 +200,7 @@ class GateChecks:
         findings: list[Finding] = []
         coverage = FilterCoverage(self.inputs.tracked.files)
         for rule in self.inputs.settings.coverage:
-            location = f"job '{rule.job}' outputs {', '.join(rule.outputs)}"
+            location = rule.location()
             outputs, problems = self._outputs(rule)
             findings += [Finding(FILTER_COVERAGE, rule.workflow, location, problem) for problem in problems]
             if problems:

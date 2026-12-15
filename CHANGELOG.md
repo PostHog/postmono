@@ -32,6 +32,15 @@ group, a backslash escapes, a trailing `/**` also matches its directory, a `**` 
 directory). `postmono.pathgates` keeps the dialects, the readers and each check public for an adapter. The planner
 does not read `[gates]`, so no plan or lane answer changes. See [Path gates](REFERENCE.md#path-gates).
 
+**`[[gates.coverage]]` can name a job output.** A job that later jobs start on often sets an output such as
+`backend: ${{ steps.filter.outputs.a == 'true' || steps.filter.outputs.b == 'true' }}`, and the later jobs start on
+that output, not on the filter outputs. A rule that named the filter outputs could pass while the expression dropped
+one, so PostHog's adapter checked the expression itself. `job_outputs` names such outputs, and each counts as the
+filter outputs its expression reads. The reader takes only a disjunction it can show starts the job, with a label
+override and an `&& 'true' || 'false'` wrapper, and a rule whose output it cannot read is a finding.
+`postmono.pathgates` exports it as `OutputExpression`, with `WorkflowReader.job_output_filters`. See
+[Path gates](REFERENCE.md#path-gates).
+
 **The parsed policy lists its path globs.** `Config.path_globs` and `LaneModel.path_globs` hold every list of repo path
 globs the policy readers read, labeled by table and key, such as `[admit] paths`, `[lanes.crates] root` or `[lanes]
 tripwires[2] paths`. A check over the policy's paths reads them instead of a list of keys kept by hand, which drifts:

@@ -24,7 +24,7 @@ DEFAULT_ACTIONS = (".github/actions/**/action.yml", ".github/actions/**/action.y
 GATES_KEYS = ("checks", "workflows", "actions", "step_lists", "filters", "globs", "coverage")
 FILTER_KEYS = ("uses", "quantifier", "filter_files")
 GLOB_FILE_KEYS = ("file", "keys", "base")
-COVERAGE_KEYS = ("workflow", "job", "outputs", "covers", "paths")
+COVERAGE_KEYS = ("workflow", "job", "outputs", "job_outputs", "covers", "paths")
 
 
 @dataclass(frozen=True)
@@ -43,13 +43,23 @@ class GlobFile:
 @dataclass(frozen=True)
 class CoverageRule:
     """The outputs of a workflow job's paths-filter steps that must, together, start every file that some policy globs
-    admit: each named glob list of the policy in `covers`, and the globs in `paths`."""
+    admit: each named glob list of the policy in `covers`, and the globs in `paths`.
+
+    `outputs` names filter outputs. `job_outputs` names outputs of the job itself, each read as the filter outputs that
+    make it `'true'` (see `OutputExpression`), for a job that later jobs start on.
+    """
 
     workflow: str
     job: str
     outputs: tuple[str, ...]
     covers: tuple[str, ...]
     paths: tuple[str, ...]
+    job_outputs: tuple[str, ...] = ()
+
+    def location(self) -> str:
+        named = [f"outputs {', '.join(self.outputs)}"] if self.outputs else []
+        named += [f"job outputs {', '.join(self.job_outputs)}"] if self.job_outputs else []
+        return f"job '{self.job}' {' and '.join(named)}"
 
 
 @dataclass(frozen=True)
@@ -133,8 +143,9 @@ class GateSettingsReader(TableReader):
         where = f"[[gates.coverage]] {index}"
         self._keys(table, COVERAGE_KEYS, where)
         outputs = self._strings(table, "outputs", where)
-        if not outputs:
-            raise ConfigError(f"{where} outputs names no output")
+        job_outputs = self._strings(table, "job_outputs", where)
+        if not outputs and not job_outputs:
+            raise ConfigError(f"{where} names no output in outputs or job_outputs")
         covers = self._strings(table, "covers", where)
         unknown = [label for label in covers if label not in self.labels]
         if unknown:
@@ -151,6 +162,7 @@ class GateSettingsReader(TableReader):
             tuple(outputs),
             tuple(covers),
             paths,
+            tuple(job_outputs),
         )
 
     def read(self, data: dict[str, Any]) -> GateSettings | None:

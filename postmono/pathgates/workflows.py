@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from postmono.pathgates.expressions import ExpressionError, OutputExpression, StepOutput
 from postmono.pathgates.gates import EVERY, QUANTIFIERS, SOME, FilterOutput, LocatedGate, PathGlob, TriggerPaths
 
 DORNY_USES = "dorny/paths-filter"
@@ -105,7 +106,7 @@ class FilterFile:
 @dataclass(frozen=True)
 class FilterStep:
     """One paths-filter step: where it is, its inputs, its own filters by output name, the filters files it names with
-    their filters, and how the entries of each output combine."""
+    their filters, how the entries of each output combine, and its `id`, if it has one."""
 
     source: str
     location: str
@@ -114,6 +115,7 @@ class FilterStep:
     filters: dict[str, object]
     quantifier: str
     files: tuple[tuple[FilterFile, dict[str, object]], ...] = ()
+    step_id: str | None = None
 
     def own_outputs(self) -> dict[str, FilterOutput]:
         return {str(name): FilterOutput(entries, self.quantifier) for name, entries in self.filters.items()}
@@ -217,9 +219,11 @@ class FilterStepReader:
             files = tuple((file, self._file_filters(file)) for file in self._files(action, with_, named))
             if not filters and not files:
                 continue
-            reference = f"step id '{step['id']}'" if isinstance(step.get("id"), str) else f"step[{index}]"
+            step_id = step["id"] if isinstance(step.get("id"), str) else None
+            reference = f"step id '{step_id}'" if step_id is not None else f"step[{index}]"
             location = f"job '{job}' {reference}" if job is not None else reference
-            found.append(FilterStep(self.source, location, job, with_, filters, action.quantifier_of(with_), files))
+            quantifier = action.quantifier_of(with_)
+            found.append(FilterStep(self.source, location, job, with_, filters, quantifier, files, step_id))
         return found
 
 
@@ -261,6 +265,31 @@ class WorkflowReader:
         for step in steps:
             merged.update(step.outputs())
         return merged
+
+    def job_output(self, job: str, name: str) -> str | None:
+        """The text of the job's output `name`, or None when the job has no such output."""
+        outputs = self.jobs().get(job, {}).get("outputs")
+        value = outputs.get(name) if isinstance(outputs, dict) else None
+        return value if isinstance(value, str) else None
+
+    def job_output_filters(self, job: str, name: str) -> dict[StepOutput, FilterOutput]:
+        """The paths-filter outputs whose `'true'` makes the job's output `name` `'true'`, by step and output, as
+        `OutputExpression` reads it. Raises ExpressionError for an output it cannot read that way, or one that reads
+        a step of the job that is no paths-filter step, or an output that step does not have."""
+        text = self.job_output(job, name)
+        if text is None:
+            raise ExpressionError(f"is no output of job '{job}'")
+        steps = {step.step_id: step for step in self.filter_steps() if step.job == job and step.step_id is not None}
+        found: dict[StepOutput, FilterOutput] = {}
+        for reference in OutputExpression(text).step_outputs():
+            step = steps.get(reference.step)
+            if step is None:
+                raise ExpressionError(f"reads step '{reference.step}', which is no paths-filter step of job '{job}'")
+            outputs = step.outputs()
+            if reference.output not in outputs:
+                raise ExpressionError(f"reads output '{reference.output}', which step '{reference.step}' does not have")
+            found[reference] = outputs[reference.output]
+        return found
 
     def gates(self) -> list[LocatedGate]:
         """Each trigger's `paths` list, and each own output of each paths-filter step."""

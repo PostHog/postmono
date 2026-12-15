@@ -57,7 +57,7 @@ COVERAGE_ROW = {"workflow": "ci.yml", "job": "changes", "outputs": ["backend"], 
         ({"globs": [{"file": "/rules.toml", "keys": ["a"]}]}, "file must be a relative path"),
         ({"coverage": [{**COVERAGE_ROW, "covers": ["[admit] path"]}]}, "covers '[admit] path', which the policy"),
         ({"coverage": [{**COVERAGE_ROW, "covers": []}]}, "names neither covers nor paths"),
-        ({"coverage": [{**COVERAGE_ROW, "outputs": []}]}, "outputs names no output"),
+        ({"coverage": [{**COVERAGE_ROW, "outputs": []}]}, "names no output in outputs or job_outputs"),
         ({"coverage": [{**COVERAGE_ROW, "output": ["x"]}]}, "has unknown keys output"),
     ],
     ids=[
@@ -204,6 +204,52 @@ def test_filter_coverage_reports_a_rule_that_names_no_output(row: dict[str, Any]
     gates = {**GATES, "checks": ["filter_coverage"], "coverage": [{**GATES["coverage"][0], **row}]}
     findings = GateChecks(gate_inputs(gates)).findings()
     assert [finding.message for finding in findings] == [problem]
+
+
+def workflow_with_output(expression: str) -> dict[Any, Any]:
+    changes = {**WORKFLOW["jobs"]["changes"], "outputs": {"run": expression}}
+    return {**WORKFLOW, "jobs": {"changes": changes}}
+
+
+def test_filter_coverage_reads_a_job_output_as_the_filter_outputs_it_reads() -> None:
+    gates = {**GATES, "checks": ["filter_coverage"]}
+    by_outputs = [finding.message for finding in GateChecks(gate_inputs(gates)).findings()]
+    row = {**COVERAGE_ROW, "workflow": CI, "outputs": [], "job_outputs": ["run"]}
+    expression = (
+        "${{ contains(github.event.pull_request.labels.*.name, 'run-all') && 'true' || "
+        "((steps.filter.outputs.backend || 'true') == 'true' || steps.filter.outputs.docs == 'true') "
+        "&& 'true' || 'false' }}"
+    )
+    findings = GateChecks(gate_inputs({**gates, "coverage": [row]}, workflow_with_output(expression))).findings()
+    assert [finding.message for finding in findings] == by_outputs
+    assert {finding.location for finding in findings} == {"job 'changes' job outputs run"}
+
+
+@pytest.mark.parametrize(
+    ("expression", "problem"),
+    [
+        (None, "names job output 'run', which is no output of job 'changes'"),
+        (
+            "${{ steps.filter.outputs.backend == 'true' && steps.filter.outputs.docs == 'true' }}",
+            "names job output 'run', which has \"steps.filter.outputs.backend == 'true' && steps.filter.outputs.docs "
+            "== 'true'\", which is a conjunction that can end the expression with a value other than 'true'",
+        ),
+        (
+            "${{ steps.build.outputs.backend == 'true' }}",
+            "names job output 'run', which reads step 'build', which is no paths-filter step of job 'changes'",
+        ),
+        (
+            "${{ steps.filter.outputs.frontend == 'true' }}",
+            "names job output 'run', which reads output 'frontend', which step 'filter' does not have",
+        ),
+    ],
+    ids=["no-such-output", "unreadable", "not-a-filter-step", "no-such-filter-output"],
+)
+def test_filter_coverage_reports_a_job_output_it_cannot_read(expression: str | None, problem: str) -> None:
+    row = {**COVERAGE_ROW, "workflow": CI, "outputs": [], "job_outputs": ["run"]}
+    gates = {**GATES, "checks": ["filter_coverage"], "coverage": [row]}
+    workflow = WORKFLOW if expression is None else workflow_with_output(expression)
+    assert [finding.message for finding in GateChecks(gate_inputs(gates, workflow)).findings()] == [problem]
 
 
 def test_filter_coverage_takes_globs_listed_in_the_rule() -> None:

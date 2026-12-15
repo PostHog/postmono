@@ -13,6 +13,7 @@ from postmono.pathgates.checks import Finding, GateChecks, GateInputs
 from postmono.pathgates.coverage import Coverage, FilterCoverage, MissedFile
 from postmono.pathgates.dead_globs import DeadGlob, DeadGlobs, UnreadableGlob
 from postmono.pathgates.dialects import Braces, GithubGlob, PicomatchGlob, RustGlob, anchor, is_negated, rebase
+from postmono.pathgates.expressions import ExpressionError, OutputExpression, StepOutput
 from postmono.pathgates.gates import (
     CHANGE_TYPES,
     EVERY,
@@ -57,6 +58,7 @@ __all__ = [
     "CrateGraph",
     "DeadGlob",
     "DeadGlobs",
+    "ExpressionError",
     "FilterAction",
     "FilterCoverage",
     "FilterFile",
@@ -74,10 +76,12 @@ __all__ = [
     "GlobFile",
     "LocatedGate",
     "MissedFile",
+    "OutputExpression",
     "PathGate",
     "PathGlob",
     "PicomatchGlob",
     "RustGlob",
+    "StepOutput",
     "TrackedPaths",
     "TriggerPaths",
     "UnreadableGlob",
