@@ -32,10 +32,11 @@ group, a backslash escapes, a trailing `/**` also matches its directory, a `**` 
 directory). `postmono.pathgates` keeps the dialects, the readers and each check public for an adapter. The planner
 does not read `[gates]`, so no plan or lane answer changes. See [Path gates](REFERENCE.md#path-gates).
 
-**The parsed policy lists its path globs.** `Config.path_globs` and `LaneModel.path_globs` hold every list of repo
-path globs the policy readers read, labeled by table and key, such as `[admit] paths` or `[lanes.crates] root`. A
-check over the policy's paths reads them instead of a list of keys kept by hand, which drifts: such a copy in an
-adapter already missed keys. `postmono gates` checks them for dead globs. No plan or lane answer changes.
+**The parsed policy lists its path globs.** `Config.path_globs` and `LaneModel.path_globs` hold every list of repo path
+globs the policy readers read, labeled by table and key, such as `[admit] paths`, `[lanes.crates] root` or `[lanes]
+tripwires[2] paths`. A check over the policy's paths reads them instead of a list of keys kept by hand, which drifts:
+such a copy in an adapter already missed keys. `postmono gates` checks them for dead globs. No plan or lane answer
+changes.
 
 ## 0.4.0
 

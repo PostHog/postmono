@@ -117,7 +117,7 @@ def test_the_lanes_table_records_its_repo_paths_and_not_the_paths_inside_a_unit(
     labels = dict(lane_model(tmp_path).path_globs)
     assert labels["[lanes.aliases] 'mirror/'"] == ("mirror/", "ci/")
     assert labels["[lanes.crates] root"] == ("crates",)
-    assert labels["paths[2] fallback_paths"] == ("shared/queue-*/**",)
+    assert labels["[lanes] paths[2] fallback_paths"] == ("shared/queue-*/**",)
     assert labels["[lanes.units] backend"] == ("apps/*/server/**", "apps/**/*.py")
     assert not any("workspace_own_files" in label or "contract" in label for label in labels)
 

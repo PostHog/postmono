@@ -260,6 +260,11 @@ class LaneModelReader(TableReader):
         super().__init__()
         self.path = path
 
+    def _record(self, label: str, patterns: tuple[str, ...]) -> None:
+        # A rule is named by its position alone, such as `tripwires[2]`, as `explain` prints it. Its glob lists' labels
+        # name the table too, so a finding about one says where to look.
+        super()._record(label if label.startswith("[") else f"[lanes] {label}", patterns)
+
     def _load(self, model: bool) -> dict[str, Any]:
         """The policy file as TOML, or a built model as JSON."""
         try:
