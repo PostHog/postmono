@@ -168,6 +168,14 @@ def test_uv_sources_name_each_local_package_a_project_installs() -> None:
     ]
 
 
+def test_uv_sources_name_the_repo_root_as_the_empty_path() -> None:
+    files = {
+        **UV_FILES,
+        "tools/owners/pyproject.toml": '[project]\nname = "Owners.YAML"\n[tool.uv.sources]\napp = { path = "../.." }\n',
+    }
+    assert uv_sources(files).directories("tools/owners") == ["rust/vm/python", "vendor/torch", ""]
+
+
 @pytest.mark.parametrize(
     ("old", "new", "refusal"),
     [

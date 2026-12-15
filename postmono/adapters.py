@@ -111,8 +111,10 @@ class UvSources:
         return uv if isinstance(uv, Mapping) else {}
 
     def _join(self, directory: str, path: str, where: str) -> str:
-        """`path`, relative to `directory`, as a repo path."""
+        """`path`, relative to `directory`, as a repo path, `""` for the repo root."""
         joined = posixpath.normpath(posixpath.join(directory, path)) if not posixpath.isabs(path) else path
+        if joined == ".":
+            return ""
         if not is_repo_path(joined):
             raise UvSourcesError(f"{where} names {path!r}, which is no path inside the repo")
         return joined
