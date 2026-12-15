@@ -920,6 +920,17 @@ def test_check_with_root_warns_about_a_glob_that_matches_no_tracked_file(
     assert "[run_all] paths names 'build.lock'" not in warnings
 
 
+def test_the_policy_records_each_path_glob_list_it_reads_under_its_table_and_key() -> None:
+    config = ConfigReader(MODEL_REPO / "postmono.toml").read()
+    labels = dict(config.path_globs)
+    assert labels["[units] glob"] == ("apps/*", "libs/*")
+    assert labels["[admit] paths"] == config.admit.patterns
+    assert labels["[[inputs]] 'apps/alpha/catalog/**' path"] == ("apps/alpha/catalog/**",)
+    assert labels["evidence 'schema' triggers"] == ("shared/schema.json", "apps/*/vendor/fixtures/schema.json")
+    # A key that holds no glob in this policy records nothing.
+    assert "[admit] start_only" in labels and "suite 'core' subset_needs" not in labels
+
+
 def test_core_names_no_repo_and_no_stage() -> None:
     forbidden = re.compile(r"posthog|django|products|snob|trunk", re.IGNORECASE)
     ci_system = re.compile(r"github", re.IGNORECASE)

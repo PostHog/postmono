@@ -2,7 +2,7 @@ import re
 import json
 import hashlib
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -203,6 +203,8 @@ class LaneModel:
     partition: Partition
     crates: Crates
     units: Units
+    # Every list of repo paths and globs the table holds, as `(label, patterns)`, as `Config.path_globs` has them.
+    path_globs: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def alias(self, file: str) -> tuple[str, str] | None:
         """The first alias whose prefix the file starts with, as `(prefix, replacement)`, or None."""
@@ -255,6 +257,7 @@ class LaneModelReader(TableReader):
     """
 
     def __init__(self, path: Path) -> None:
+        super().__init__()
         self.path = path
 
     def _load(self, model: bool) -> dict[str, Any]:
@@ -286,10 +289,12 @@ class LaneModelReader(TableReader):
         lanes = data.get("lanes")
         if not isinstance(lanes, dict):
             raise ConfigError(f"{self.path} has no [lanes] table")
+        self.read_globs = []
         unit_globs = self._unit_globs(self._table(data, "units", "[units]"))
         # Every value lanes reads, so a change to any of them changes the digest.
         normalized = json.dumps({"lanes": lanes, "units": {"glob": list(unit_globs)}}, sort_keys=True).encode()
         model = self._build(lanes, unit_globs, "sha256:" + hashlib.sha256(normalized).hexdigest())
+        model = replace(model, path_globs=tuple(self.read_globs))
         LaneModelChecker(model).check()
         return model
 
@@ -315,6 +320,7 @@ class LaneModelReader(TableReader):
         root = self._string(table, "root", where)
         if not is_repo_path(root):
             raise ConfigError(f"{where} root {root!r} is no relative path inside the repo")
+        self._record(f"{where} root", (root,))
         return root
 
     def _string_map(self, data: dict[str, Any], key: str, where: str) -> dict[str, str]:
@@ -329,6 +335,7 @@ class LaneModelReader(TableReader):
             for path in (prefix, replacement):
                 if not path.endswith("/") or not is_repo_path(path.removesuffix("/")):
                     raise ConfigError(f"[lanes.aliases] names {path!r}, which is no directory prefix inside the repo")
+            self._record(f"[lanes.aliases] {prefix!r}", (prefix, replacement))
         return aliases
 
     def _families(self, data: dict[str, Any]) -> dict[str, Family]:
@@ -499,7 +506,8 @@ class LaneModelReader(TableReader):
             contract=self._strings(table, "contract", where),
             extra_backend={unit: self._strings(extra, unit, f"{where} extra_backend") for unit in extra},
             workspace_evidence=self._string(table, "workspace_evidence", where),
-            workspace_own_files=self._globs(table, "workspace_own_files", where),
+            # Each is a path inside a unit's directory.
+            workspace_own_files=self._globs(table, "workspace_own_files", where, from_root=False),
             graph=self._string(table, "graph", where),
             detached=self._string(table, "detached", where),
         )
