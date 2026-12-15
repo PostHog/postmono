@@ -7,8 +7,13 @@ asks whether a gate starts for a file has to know which kind it holds.
   apply in order, so a later glob adds back a path that an earlier `!` glob removed. GitHub reads every changed file
   the same way, whatever its change type.
 - `FilterOutput`: one output of a paths-filter step. The globs are picomatch globs (see `PicomatchGlob`), and braces
-  expand. Every `!` entry vetoes a match, wherever it stands. An entry may carry change types, as in
-  `added|modified: 'src/**'`, and then matches only files changed that way.
+  expand. An entry may carry change types, as in `added|modified: 'src/**'`, and then matches only files changed that
+  way. How the entries combine is the output's quantifier:
+  - `SOME`, the default of `dorny/paths-filter`: one entry that holds is enough, where a `!` entry holds for every
+    path its glob does not match, so it adds paths instead of removing them.
+  - `EVERY`, dorny's `predicate-quantifier: every`: every entry must hold.
+  - `VETO`, which a copy of the action may run instead: one include must match, or there is none, and any `!` entry
+    that matches vetoes, wherever it stands.
 """
 
 from dataclasses import dataclass
@@ -17,6 +22,10 @@ from typing import Protocol
 from postmono.pathgates.dialects import Braces, GithubGlob, PicomatchGlob, is_negated
 
 CHANGE_TYPES = ("added", "modified", "deleted")
+SOME = "some"
+EVERY = "every"
+VETO = "veto"
+QUANTIFIERS = (SOME, EVERY, VETO)
 
 
 @dataclass(frozen=True)
@@ -109,16 +118,25 @@ class FilterRule:
             return False
         return PicomatchGlob(self.glob).match(path)
 
+    def holds(self, path: str, change_type: str) -> bool:
+        """Whether the entry holds as dorny reads it, where a `!` entry holds for a path its glob does not match."""
+        if self.change_types is not None and change_type not in self.change_types:
+            return False
+        return PicomatchGlob(self.glob).match(path) is not self.negated
+
 
 class FilterOutput:
     """One output of a paths-filter step, from its entries as a YAML parser gives them.
 
     An entry is a glob, a list of entries (a YAML alias nests one), or a map from change types, such as
-    `added|modified`, to a glob or a list of globs. Any other value adds nothing.
+    `added|modified`, to a glob or a list of globs. Any other value adds nothing. `quantifier` is one of `QUANTIFIERS`.
     """
 
-    def __init__(self, entries: object) -> None:
+    def __init__(self, entries: object, quantifier: str) -> None:
+        if quantifier not in QUANTIFIERS:
+            raise ValueError(f"unknown quantifier {quantifier!r}")
         self.rules = self._parse(entries)
+        self.quantifier = quantifier
 
     @staticmethod
     def _rule(glob: str, change_types: frozenset[str] | None) -> FilterRule:
@@ -157,6 +175,10 @@ class FilterOutput:
         return PicomatchGlob(glob).match(path)
 
     def fires(self, path: str, change_type: str = "modified") -> bool:
+        if self.quantifier == SOME:
+            return any(rule.holds(path, change_type) for rule in self.rules)
+        if self.quantifier == EVERY:
+            return all(rule.holds(path, change_type) for rule in self.rules)
         includes = self.includes()
         included = not includes or any(rule.matches(path, change_type) for rule in includes)
         return included and not any(rule.matches(path, change_type) for rule in self.excludes())

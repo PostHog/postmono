@@ -4,6 +4,9 @@ from typing import Any
 import pytest
 
 from postmono.pathgates import (
+    EVERY,
+    SOME,
+    VETO,
     Braces,
     CargoManifests,
     Contract,
@@ -56,7 +59,14 @@ def filter_job(filters: object, step_id: str = "filter") -> dict[str, Any]:
         ("tools/{build,docs}/**", "tools/docs/main.ts", True),
         ("lib/!(jobs/**)/**", "lib/api/x.py", True),
         ("lib/!(jobs/**)/**", "lib/jobs/x.py", False),
-        ("lib/[!a]x.py", "lib/bx.py", True),
+        ("lib/[!a]x.py", "lib/bx.py", False),
+        ("lib/[^a]x.py", "lib/bx.py", True),
+        ("src/**.py", "src/nested/file.py", False),
+        ("lib/!(*.test).js", "lib/x.test.js", False),
+        ("lib/!(*.test).js", "lib/x.js", True),
+        ("lib/!(*.test).js", "lib/a.test.x.js", True),
+        ("x/!(a)/**", "x/ab/c", False),
+        ("a/**", "a", True),
         ("!lib/**", "lib/x.py", False),
         ("./lib/*.py", "lib/x.py", True),
     ],
@@ -183,7 +193,7 @@ def test_trigger_paths_apply_in_order(
     ],
 )
 def test_filter_output_fires(entries: list[Any], path: str, change_type: str, expected: bool) -> None:
-    assert FilterOutput(entries).fires(path, change_type) is expected
+    assert FilterOutput(entries, VETO).fires(path, change_type) is expected
 
 
 @pytest.mark.parametrize(
@@ -228,16 +238,27 @@ def test_workflow_reader_reads_filter_steps_in_parallel_groups_and_block_strings
                 },
                 {"uses": "dorny/paths-filter@v3", "with": {"filters": {"b": ["b/**"], "a": ["c/**"]}}},
                 {"uses": "dorny/paths-filter@v3", "with": {"filters": ".github/filters.yml"}},
+                {
+                    "uses": "dorny/paths-filter@v3",
+                    "with": {"filters": {"e": ["e/**"]}, "predicate-quantifier": "every"},
+                },
                 {"uses": "actions/checkout@v4", "with": {"filters": {"x": ["x/**"]}}},
             ]
         }
     }
-    reader = workflow({"pull_request": {"paths": ["a/**", "!a/x/**"]}}, jobs)
+    reader = WorkflowReader(
+        ".github/workflows/ci.yml",
+        {"on": {"pull_request": {"paths": ["a/**", "!a/x/**"]}}, "jobs": jobs},
+        json.loads,
+        VETO,
+    )
+    assert [step.quantifier for step in reader.filter_steps()] == [VETO, SOME, EVERY]
     assert [(gate.location, gate.gate.positive_globs()) for gate in reader.gates()] == [
         ("on.pull_request.paths", ["a/**"]),
         ("job 'changes' step id 'first' filter 'a'", ["a/**"]),
         ("job 'changes' step[1] filter 'b'", ["b/**"]),
         ("job 'changes' step[1] filter 'a'", ["c/**"]),
+        ("job 'changes' step[3] filter 'e'", ["e/**"]),
     ]
     outputs = reader.job_filters("changes")
     assert outputs is not None and outputs["a"].positive_globs() == ["c/**"]
@@ -369,13 +390,47 @@ COVER_OUTPUT = ["lib/**", "apps/**/*.py", "!apps/desktop/**", "!**/*.md"]
 def test_filter_coverage_finds_files_the_outputs_miss(
     output: list[Any], globs: list[str], missed: list[tuple[str, tuple[str, ...]]], proven: int
 ) -> None:
-    coverage = FilterCoverage(COVER_TRACKED).check(globs, [FilterOutput(output)])
+    coverage = FilterCoverage(COVER_TRACKED).check(globs, [FilterOutput(output, VETO)])
     assert [(file.file, file.change_types) for file in coverage.missed] == missed
     assert coverage.proven == proven
 
 
+@pytest.mark.parametrize(
+    ("output", "quantifier", "missed", "proven"),
+    [
+        (["lib/**", "!./lib/api/**"], VETO, ["lib/api/team.py"], 0),
+        (["lib/**", "!lib/api/**"], SOME, [], 1),
+        (["lib/**", "**/*.py"], EVERY, ["lib/README.md"], 0),
+    ],
+    ids=["dot-slash-exclude-still-vetoes", "some-negation-only-adds", "every-narrows-per-file"],
+)
+def test_filter_coverage_reads_the_output_quantifier(
+    output: list[str], quantifier: str, missed: list[str], proven: int
+) -> None:
+    coverage = FilterCoverage(COVER_TRACKED).check(["lib/**"], [FilterOutput(output, quantifier)])
+    assert [file.file for file in coverage.missed] == missed
+    assert coverage.proven == proven
+
+
+@pytest.mark.parametrize(
+    ("entries", "quantifier", "path", "expected"),
+    [
+        (["src/**", "!src/x/**"], SOME, "docs/a.md", True),
+        (["src/**", "!src/x/**"], VETO, "docs/a.md", False),
+        (["src/**", "**/*.py"], EVERY, "src/readme.md", False),
+        (["src/**", "**/*.py"], EVERY, "src/a.py", True),
+        ([{"added": "!src/**"}], SOME, "docs/a.md", False),
+    ],
+    ids=["some-negation-adds", "veto-negation-removes", "every-needs-each-entry", "every-holds", "some-status-first"],
+)
+def test_filter_output_combines_entries_by_its_quantifier(
+    entries: list[Any], quantifier: str, path: str, expected: bool
+) -> None:
+    assert FilterOutput(entries, quantifier).fires(path, "modified") is expected
+
+
 def test_filter_coverage_takes_any_of_several_outputs() -> None:
-    outputs = [FilterOutput(["lib/**"]), FilterOutput(["apps/**/prompts/**/*.md"])]
+    outputs = [FilterOutput(["lib/**"], VETO), FilterOutput(["apps/**/prompts/**/*.md"], VETO)]
     coverage = FilterCoverage(COVER_TRACKED).check(["lib/**", "apps/**/prompts/**/*.md"], outputs)
     assert (coverage.missed, coverage.proven) == ((), 2)
 
@@ -402,14 +457,14 @@ CARGO_TRACKED = TrackedPaths(
     [
         (TriggerPaths(["rust/app/**", "rust/common/**"]), []),
         (TriggerPaths(["rust/**"]), []),
-        (FilterOutput(["rust/app/**", "rust/{common/transitive,common/shared}/**"]), ["rust/common/direct"]),
+        (FilterOutput(["rust/app/**", "rust/{common/transitive,common/shared}/**"], VETO), ["rust/common/direct"]),
         (
             TriggerPaths(["rust/app/**", "rust/common/{direct,transitive,shared}/**"]),
             ["rust/common/direct", "rust/common/shared", "rust/common/transitive"],
         ),
         (TriggerPaths(["rust/app/**", "rust/common/**", "!rust/common/shared/**", "rust/common/shared/**"]), []),
         (
-            FilterOutput(["rust/app/**", {"deleted": "**"}]),
+            FilterOutput(["rust/app/**", {"deleted": "**"}], VETO),
             [
                 "rust/common/direct for added|modified",
                 "rust/common/shared for added|modified",
@@ -420,10 +475,13 @@ CARGO_TRACKED = TrackedPaths(
             TriggerPaths(["rust/app/**", "rust/common/direct/src/**", "rust/common/shared/**"]),
             ["rust/common/transitive"],
         ),
-        (FilterOutput(["rust/app/**", "rust/common/direct/**", "rust/common/transitive/**"]), ["rust/common/shared"]),
-        (FilterOutput(["rust/app/**", "rust/common/**/*.rs"]), []),
+        (
+            FilterOutput(["rust/app/**", "rust/common/direct/**", "rust/common/transitive/**"], VETO),
+            ["rust/common/shared"],
+        ),
+        (FilterOutput(["rust/app/**", "rust/common/**/*.rs"], VETO), []),
         (TriggerPaths(["rust/app/**", "rust/common/**", "!rust/common/shared/**"]), ["excluded rust/common/shared"]),
-        (FilterOutput(["rust/app/*.json"]), []),
+        (FilterOutput(["rust/app/*.json"], VETO), []),
     ],
     ids=[
         "covered",
@@ -448,8 +506,33 @@ def test_crate_closure_finds_dependencies_a_gate_misses(gate: TriggerPaths | Fil
     assert reported == missing
 
 
+SHARED_DEPENDENCY = {
+    "r/a/Cargo.toml": '[package]\nname = "a"\n[dependencies]\ns = { path = "../s" }\n',
+    "r/b/Cargo.toml": '[package]\nname = "b"\n[dependencies]\ns = { path = "../s" }\n',
+    "r/s/Cargo.toml": '[package]\nname = "s"\n',
+}
+
+
+@pytest.mark.parametrize(
+    ("entries", "gaps"),
+    [
+        (["r/a/**", "r/b/**"], [("r/a", ("added", "modified", "deleted"))]),
+        ([{"added": "r/a/**"}, {"modified": "r/b/**"}], [("r/a", ("added",)), ("r/b", ("modified",))]),
+    ],
+    ids=["shared-dependency-once", "once-per-set-of-change-types"],
+)
+def test_crate_closure_reports_a_shared_dependency_once_per_set_of_change_types(
+    entries: list[Any], gaps: list[tuple[str, tuple[str, ...]]]
+) -> None:
+    tracked = TrackedPaths([*SHARED_DEPENDENCY, "r/s/src/lib.rs"])
+    closure = CrateClosure(CargoManifests(SHARED_DEPENDENCY).graph(), tracked)
+    assert [(gap.root, gap.missing) for gap in closure.gaps(FilterOutput(entries, VETO))] == gaps
+
+
 def test_cargo_manifests_list_workspace_members_by_package_name() -> None:
-    assert CargoManifests(CARGO).members("rust") == {
+    root = CARGO["rust/Cargo.toml"] + '\n[package]\nname = "root"\n'
+    assert CargoManifests({**CARGO, "rust/Cargo.toml": root}).members("rust") == {
+        "root": "rust/Cargo.toml",
         "app": "rust/app/Cargo.toml",
         "direct": "rust/common/direct/Cargo.toml",
         "shared": "rust/common/shared/Cargo.toml",

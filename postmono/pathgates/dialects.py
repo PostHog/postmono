@@ -114,16 +114,21 @@ class Braces:
 
 
 class _PicomatchTranslator:
-    """Turns one picomatch glob into a regex, one character at a time."""
+    """Turns one picomatch glob into a regex, one character at a time. `stop` holds the characters that end the
+    group being read, such as `}` and `,` inside braces."""
 
     def __init__(self, glob: str) -> None:
         self.glob = glob
         self.pos = 0
 
-    def _globstar(self) -> str:
-        at_segment_start = self.pos == 0 or self.glob[self.pos - 1] == "/"
+    def _ends_segment(self, index: int, stop: str) -> bool:
+        return index >= len(self.glob) or self.glob[index] == "/" or self.glob[index] in stop
+
+    def _globstar(self, stop: str) -> str:
+        at_segment_start = self.pos == 0 or self.glob[self.pos - 1] in "/{,(|"
         self.pos += 2
-        if not at_segment_start:
+        # A `**` that is not a whole segment, as in `src/**.py`, stays inside one directory.
+        if not at_segment_start or not self._ends_segment(self.pos, stop):
             return "[^/]*"
         if self.glob[self.pos : self.pos + 1] == "/":
             # `**/` matches zero or more whole directories.
@@ -136,10 +141,9 @@ class _PicomatchTranslator:
         if end == -1:
             self.pos += 1
             return re.escape("[")
+        # Picomatch negates a class with `^` only; a leading `!` is one more character of the class, as in a regex.
         body = self.glob[self.pos + 1 : end]
         self.pos = end + 1
-        if body.startswith("!"):
-            body = "^" + body[1:]
         return f"[{body}]"
 
     def _alternation(self, open_char: str, close_char: str, separator: str) -> str:
@@ -157,7 +161,22 @@ class _PicomatchTranslator:
                 return f"(?:{'|'.join(options)})"
             self.pos += 1
 
+    def _negated_extglob(self, group: str, inner: str) -> str:
+        """`!(inner)` as picomatch reads it. It excludes any text at its place that starts with a match of `inner`.
+        At the end of the glob, or when `inner` crosses a `/`, it excludes only a match that runs to the end of the
+        path. When `inner` has a `*` and only an extension such as `.js` follows, it excludes a match followed by
+        that extension."""
+        rest = self.glob[self.pos :]
+        crosses = len(inner) > 1 and "/" in inner
+        star = ".*?" if crosses else "[^/]*?"
+        if crosses or not rest.strip(")"):
+            return f"(?:(?!(?:{group})\\Z){star})"
+        if "*" in inner and re.fullmatch(r"\.[^\\/.]+", rest):
+            return f"(?:(?!(?:{group}){re.escape(rest)}){star})"
+        return f"(?:(?!(?:{group})){star})"
+
     def _extglob(self, kind: str) -> str:
+        start = self.pos
         self.pos += 1
         group = self._alternation("(", ")", "|")
         if group == re.escape("("):
@@ -166,8 +185,7 @@ class _PicomatchTranslator:
             return group
         if kind in "?*+":
             return f"{group}{kind}"
-        # `!(x)` matches whatever segment text is not `x`, as picomatch does.
-        return f"(?!{group}(?:/|$))[^/]*"
+        return self._negated_extglob(group, self.glob[start + 1 : self.pos - 1])
 
     def translate(self, stop: str = "") -> str:
         out: list[str] = []
@@ -178,8 +196,12 @@ class _PicomatchTranslator:
             next_char = self.glob[self.pos + 1] if self.pos + 1 < len(self.glob) else ""
             if char in EXTGLOB_PREFIXES and next_char == "(":
                 out.append(self._extglob(char))
+            elif char == "/" and not stop and self.glob[self.pos :] == "/**":
+                # A trailing `/**` also matches the directory it hangs from, as in picomatch.
+                out.append("(?:/.*)?")
+                self.pos += 3
             elif char == "*" and next_char == "*":
-                out.append(self._globstar())
+                out.append(self._globstar(stop))
             elif char == "*":
                 out.append("[^/]*")
                 self.pos += 1

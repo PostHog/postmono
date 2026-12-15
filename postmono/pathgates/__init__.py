@@ -26,6 +26,10 @@ from postmono.pathgates.dead_globs import DeadGlob, DeadGlobs, UnreadableGlob
 from postmono.pathgates.dialects import Braces, GithubGlob, PicomatchGlob, RustGlob, anchor, is_negated, rebase
 from postmono.pathgates.gates import (
     CHANGE_TYPES,
+    EVERY,
+    QUANTIFIERS,
+    SOME,
+    VETO,
     FilterOutput,
     FilterRule,
     LocatedGate,
@@ -38,6 +42,10 @@ from postmono.pathgates.workflows import ActionReader, FilterStep, WorkflowReade
 
 __all__ = [
     "CHANGE_TYPES",
+    "EVERY",
+    "QUANTIFIERS",
+    "SOME",
+    "VETO",
     "ActionReader",
     "Braces",
     "CargoManifests",

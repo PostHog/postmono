@@ -9,9 +9,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from postmono.pathgates.gates import FilterOutput, LocatedGate, PathGlob, TriggerPaths
+from postmono.pathgates.gates import EVERY, SOME, FilterOutput, LocatedGate, PathGlob, TriggerPaths
 
 PULL_REQUEST_EVENTS = ("pull_request", "pull_request_target")
+DORNY = "dorny/paths-filter@"
 TRIGGER_PATH_KEYS = ("paths", "paths-ignore")
 
 YamlLoader = Callable[[str], object]
@@ -33,16 +34,17 @@ def is_paths_filter(uses: object, with_: object) -> bool:
 
 @dataclass(frozen=True)
 class FilterStep:
-    """One paths-filter step: where it is, its inputs, and its filters by output name."""
+    """One paths-filter step: where it is, its inputs, its filters by output name, and how their entries combine."""
 
     source: str
     location: str
     job: str | None
     with_: dict[str, Any]
     filters: dict[str, object]
+    quantifier: str
 
     def outputs(self) -> dict[str, FilterOutput]:
-        return {str(name): FilterOutput(entries) for name, entries in self.filters.items()}
+        return {str(name): FilterOutput(entries, self.quantifier) for name, entries in self.filters.items()}
 
     def gates(self) -> list[LocatedGate]:
         return [
@@ -59,11 +61,23 @@ class FilterStep:
 
 
 class FilterStepReader:
-    """Finds the paths-filter steps in a list of steps, and reads their filters."""
+    """Finds the paths-filter steps in a list of steps, and reads their filters.
 
-    def __init__(self, source: str, load_yaml: YamlLoader) -> None:
+    A `dorny/paths-filter` step combines its entries by its `predicate-quantifier` input, `some` by default. Any other
+    paths-filter action is a copy, and its entries combine by `copy_quantifier`, since only the caller knows what the
+    copy changed.
+    """
+
+    def __init__(self, source: str, load_yaml: YamlLoader, copy_quantifier: str = SOME) -> None:
         self.source = source
         self.load_yaml = load_yaml
+        self.copy_quantifier = copy_quantifier
+
+    def _quantifier(self, uses: str, with_: dict[str, Any]) -> str:
+        if not uses.startswith(DORNY):
+            return self.copy_quantifier
+        quantifier = str(with_.get("predicate-quantifier", SOME)).strip().lower()
+        return quantifier if quantifier in (SOME, EVERY) else SOME
 
     def _filters(self, with_: dict[str, Any]) -> dict[str, object] | None:
         raw = with_.get("filters")
@@ -96,17 +110,18 @@ class FilterStepReader:
                 continue
             reference = f"step id '{step['id']}'" if isinstance(step.get("id"), str) else f"step[{index}]"
             location = f"job '{job}' {reference}" if job is not None else reference
-            found.append(FilterStep(self.source, location, job, step["with"], filters))
+            quantifier = self._quantifier(step["uses"], step["with"])
+            found.append(FilterStep(self.source, location, job, step["with"], filters, quantifier))
         return found
 
 
 class WorkflowReader:
     """The triggers and paths-filter steps of one parsed workflow. `source` is its repo path, for messages."""
 
-    def __init__(self, source: str, workflow: object, load_yaml: YamlLoader) -> None:
+    def __init__(self, source: str, workflow: object, load_yaml: YamlLoader, copy_quantifier: str = SOME) -> None:
         self.source = source
         self.workflow = workflow if isinstance(workflow, dict) else {}
-        self.steps = FilterStepReader(source, load_yaml)
+        self.steps = FilterStepReader(source, load_yaml, copy_quantifier)
 
     def events(self) -> dict[str, object]:
         """Each event the workflow runs on, with its settings. A string or a list of events gives each one None."""
@@ -183,11 +198,11 @@ class WorkflowReader:
 class ActionReader:
     """The paths-filter steps of one parsed composite action. `source` is its repo path, for messages."""
 
-    def __init__(self, source: str, action: object, load_yaml: YamlLoader) -> None:
+    def __init__(self, source: str, action: object, load_yaml: YamlLoader, copy_quantifier: str = SOME) -> None:
         self.source = source
         runs = action.get("runs") if isinstance(action, dict) else None
         self.raw_steps = runs.get("steps") if isinstance(runs, dict) else None
-        self.steps = FilterStepReader(source, load_yaml)
+        self.steps = FilterStepReader(source, load_yaml, copy_quantifier)
 
     def filter_steps(self) -> list[FilterStep]:
         return self.steps.read(self.raw_steps, None)

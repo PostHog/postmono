@@ -126,15 +126,20 @@ class CargoManifests:
     def members(self, workspace: str) -> dict[str, str]:
         """The `[package]` name of each member of the workspace in directory `workspace`, with its manifest path.
 
-        A member is a crate below the workspace that one `members` glob matches and no `exclude` path names.
+        A member is the workspace's own package, if its manifest has one, and each crate below the workspace that one
+        `members` glob matches and no `exclude` path names.
         """
         prefix = f"{workspace}/" if workspace else ""
-        settings = self.manifests.get(f"{prefix}{MANIFEST}", {}).get("workspace")
+        root = self.manifests.get(f"{prefix}{MANIFEST}", {})
+        settings = root.get("workspace")
         if not isinstance(settings, dict):
             return {}
         member_globs = self._strings(settings.get("members"))
         excluded = set(self._strings(settings.get("exclude")))
         found: dict[str, str] = {}
+        package = root.get("package")
+        if isinstance(package, dict) and isinstance(package.get("name"), str):
+            found[package["name"]] = f"{prefix}{MANIFEST}"
         for path, data in sorted(self.manifests.items()):
             if not path.startswith(prefix) or PurePosixPath(path).name != MANIFEST:
                 continue
@@ -194,16 +199,16 @@ class CrateClosure:
         return tuple(missing), excluded
 
     def gaps(self, gate: PathGate) -> list[ClosureGap]:
-        """The dependencies of the crates the gate names that it does not start for, each one once."""
+        """The dependencies of the crates the gate names that it does not start for. A dependency that several named
+        crates share is reported once per set of missing change types, with the first crate that reaches it, since
+        one fix to the gate covers it for all of them."""
         gaps: list[ClosureGap] = []
-        reported: set[str] = set()
+        reported: set[tuple[str, tuple[str, ...]]] = set()
         for root in self.roots(gate):
             for dependency, chain in self.graph.closure(root).items():
-                if dependency in reported:
-                    continue
                 missing, excluded = self._missing_change_types(gate, root, dependency)
-                if not missing:
+                if not missing or (dependency, missing) in reported:
                     continue
-                reported.add(dependency)
+                reported.add((dependency, missing))
                 gaps.append(ClosureGap(root, dependency, tuple(chain), missing, excluded))
         return gaps

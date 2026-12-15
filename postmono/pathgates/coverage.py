@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from postmono.globs import GlobContainment, GlobOverlap, GlobSet, is_literal
 from postmono.pathgates.dialects import Braces, PicomatchGlob
-from postmono.pathgates.gates import CHANGE_TYPES, FilterOutput
+from postmono.pathgates.gates import CHANGE_TYPES, EVERY, SOME, FilterOutput
 
 
 @dataclass(frozen=True)
@@ -41,13 +41,17 @@ class FilterCoverage:
 
     @staticmethod
     def _comparable(glob: str) -> list[str] | None:
-        """The brace options of a filter glob, or None when one of them does not read as GlobSet reads it."""
-        alternatives = Braces(glob).expand()
+        """The brace options of a filter glob as repo paths, or None when one of them does not read as GlobSet reads
+        it."""
+        alternatives = [alternative.removeprefix("./") for alternative in Braces(glob).expand()]
         if not all(PicomatchGlob(alternative).reads_as_globset() for alternative in alternatives):
             return None
         return alternatives
 
     def _output_contains(self, output: FilterOutput, glob: str, later_excludes: list[str]) -> bool:
+        # Under `every` each entry narrows the output, which this proof does not follow, so its files get checked.
+        if output.quantifier == EVERY:
+            return False
         # An include limited to some change types starts no file for the others.
         includes = [
             outer
@@ -57,6 +61,9 @@ class FilterCoverage:
         ]
         if not any(GlobContainment(outer, glob).holds() for outer in includes):
             return False
+        # Under `some` a `!` entry only adds paths, so nothing can veto.
+        if output.quantifier == SOME:
+            return True
         for rule in output.excludes():
             alternatives = self._comparable(rule.glob)
             if alternatives is None:
