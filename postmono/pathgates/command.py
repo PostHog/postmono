@@ -199,22 +199,39 @@ class GatesCommand:
         except ValueError:
             return str(path)
 
-    def inputs(self) -> GateInputs:
+    def _settings(self) -> tuple[tuple[tuple[str, tuple[str, ...]], ...], GateSettings]:
+        """The policy's glob lists and its `[gates]` settings."""
         config = self.policy.config()
         policy_globs = self.policy.path_globs(config)
         settings = self.policy.settings([label for label, _ in policy_globs])
         if settings is None:
             raise ConfigError(f"{self.policy.path} has no [gates] table")
+        return policy_globs, settings
+
+    def _ci_files(self, settings: GateSettings) -> tuple[RepoFiles, dict[str, object], dict[str, object]]:
+        """The repo's files, and its parsed workflows and actions by path."""
         listed = TrackedFiles().under(self.root)
         if not listed:
             raise InputError(f"git lists no tracked file under {self.root}, so no path can be checked")
-        tracked = TrackedPaths(listed)
-        files = RepoFiles(self.root, tracked, YamlReader())
-        workflows = {path: files.parsed(path) for path in tracked.files if settings.workflows.match(path)}
-        actions = {path: files.parsed(path) for path in tracked.files if settings.actions.match(path)}
+        files = RepoFiles(self.root, TrackedPaths(listed), YamlReader())
+        workflows = {path: files.parsed(path) for path in files.tracked.files if settings.workflows.match(path)}
+        actions = {path: files.parsed(path) for path in files.tracked.files if settings.actions.match(path)}
+        return files, workflows, actions
+
+    @staticmethod
+    def _unloaded(
+        settings: GateSettings, files: RepoFiles, workflows: dict[str, object], actions: dict[str, object]
+    ) -> GateSources:
+        """The gates read without their filters files, which is enough to find the files the steps name."""
+        return GateSources(workflows, actions, settings.syntax(files.yaml.text, lambda path: None))
+
+    def inputs(self) -> GateInputs:
+        policy_globs, settings = self._settings()
+        files, workflows, actions = self._ci_files(settings)
+        tracked = files.tracked
         # The steps name their filters files, so a first read without files finds them, and the checks then read them
         # from memory, each once.
-        unloaded = GateSources(workflows, actions, settings.syntax(files.yaml.text, lambda path: None))
+        unloaded = self._unloaded(settings, files, workflows, actions)
         syntax = settings.syntax(files.yaml.text, files.filters_files(unloaded).get)
         glob_files = {
             glob_file.path: files.parsed(glob_file.path)
@@ -231,6 +248,36 @@ class GatesCommand:
             glob_files=glob_files,
             manifests=manifests,
         )
+
+    def input_paths(self) -> list[str]:
+        """What the command reads, as repo paths and policy globs, so a CI step can start on exactly these: the policy
+        file, the workflow and action globs, each filters file a step names, each `[[gates.globs]]` file, and every
+        Cargo.toml while `crate_closure` runs. A new filters file is named in a workflow, which a glob here already
+        covers."""
+        _, settings = self._settings()
+        unloaded = self._unloaded(settings, *self._ci_files(settings))
+        filters_files = sorted({file.path for step in unloaded.filter_steps() for file, _ in step.files})
+        manifests = [f"**/{MANIFEST}"] if CRATE_CLOSURE in settings.checks else []
+        return list(
+            dict.fromkeys(
+                [
+                    self._policy_source(),
+                    *settings.workflows.patterns,
+                    *settings.actions.patterns,
+                    *filters_files,
+                    *(glob_file.path for glob_file in settings.glob_files),
+                    *manifests,
+                ]
+            )
+        )
+
+    def list_inputs(self, out: TextIO, as_json: bool) -> int:
+        paths = self.input_paths()
+        if as_json:
+            out.write(json.dumps({"inputs": paths}, indent=2) + "\n")
+        else:
+            out.write("".join(f"{path}\n" for path in paths))
+        return 0
 
     def run(self, out: TextIO, as_json: bool, warn_only: bool) -> int:
         inputs = self.inputs()

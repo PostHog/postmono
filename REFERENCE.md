@@ -79,6 +79,9 @@ postmono explain --root . [--evidence-dir <dir>] [--steps] [--json] <path> [<pat
 
 # Whether the CI path gates still point at the code they gate. See Path gates.
 postmono gates --root . [--json] [--warn-only]
+
+# The files `gates` reads, for the paths that start its CI step.
+postmono gates --root . --list-inputs [--json]
 ```
 
 `pick`, `lanes`, `explain`, `check` and `gates` read the policy from `<root>/postmono.toml` (`--root` defaults to `.`), or from the file that `--config` names.
@@ -536,6 +539,7 @@ Nothing updates a gate when code moves, so a gate that names an old path stops s
 It prints one line per finding, `<file>: <place>: <message>`, then a count, and exits 1 when it found anything.
 `--json` prints `{"checks": [...], "findings": [...], "warn_only": ...}` instead, each finding with `check`, `source`, `location` and `message`.
 `--warn-only` prints the same and exits 0, so a repo can roll the checks out before they block.
+`--list-inputs` checks nothing and prints what the command reads, one per line, or `{"inputs": [...]}` with `--json`: the policy file, the `workflows` and `actions` globs, each filters file a step names, each `[[gates.globs]]` file, and `**/Cargo.toml` while `crate_closure` runs. A CI step that runs `gates` only for some changes can start on exactly these, and check its own trigger list against them. A filters file added later is named in a workflow, which a glob there already covers.
 
 CI files are YAML, which the standard library cannot read, so `gates` reads them with PyYAML from the `gates` extra (`postmono[gates]`).
 It loads PyYAML only when it runs, so every other command stays on the standard library.

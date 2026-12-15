@@ -330,6 +330,11 @@ class Cli:
         self._policy_arguments(gates)
         gates.add_argument("--json", action="store_true", help="print JSON instead of text")
         gates.add_argument("--warn-only", action="store_true", help="print the findings but exit 0")
+        gates.add_argument(
+            "--list-inputs",
+            action="store_true",
+            help="print the paths and globs of the files the command reads, and check nothing",
+        )
         return parser
 
     def _policy_arguments(self, command: argparse.ArgumentParser) -> None:
@@ -387,9 +392,10 @@ class Cli:
             if args.command == "explain":
                 return self._explain(args)
             if args.command == "gates":
-                return GatesCommand(args.root, self._policy_path(args), args.model is not None).run(
-                    sys.stdout, args.json, args.warn_only
-                )
+                command = GatesCommand(args.root, self._policy_path(args), args.model is not None)
+                if args.list_inputs:
+                    return command.list_inputs(sys.stdout, args.json)
+                return command.run(sys.stdout, args.json, args.warn_only)
             return self._pick(args)
         except (ConfigError, InputError) as error:
             sys.stderr.write(f"postmono: {error}\n")

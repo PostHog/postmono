@@ -380,6 +380,24 @@ def test_gates_passes_on_a_repo_whose_gates_hold(tmp_path: Path, capsys: pytest.
     assert capsys.readouterr().out == "postmono gates: no findings (dead_globs, crate_closure, filter_coverage)\n"
 
 
+def test_gates_lists_the_files_it_reads(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    gates = REPO_GATES + '\n[[gates.globs]]\nfile = "lib/rules.toml"\nkeys = ["globs"]\n'
+    assert run_gates(gates_repo(tmp_path, gates=gates), "--list-inputs") == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "postmono.toml",
+        ".github/workflows/*.yml",
+        ".github/workflows/*.yaml",
+        ".github/actions/**/action.yml",
+        ".github/actions/**/action.yaml",
+        "ci/shared.yml",
+        "lib/rules.toml",
+        "**/Cargo.toml",
+    ]
+    gates = gates.replace("[gates]\n", '[gates]\nchecks = ["dead_globs"]\n')
+    assert run_gates(gates_repo(tmp_path / "dead", gates=gates), "--list-inputs", "--json") == 0
+    assert "**/Cargo.toml" not in json.loads(capsys.readouterr().out)["inputs"]
+
+
 def test_gates_reads_a_built_model(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = gates_repo(tmp_path / "repo", gates='[gates]\nchecks = ["dead_globs"]\nworkflows = []\n')
     model = {
