@@ -167,6 +167,7 @@ Use it when two unit directories share a name, or when the tools that write evid
 The id is the unit's name everywhere: in the plan, in the evidence, in `[[inputs]]`, `[[imports]]`, `testless` and the facts' skips, and in the lanes of a family over the units.
 A directory that no `[units] glob` matches, or an id that is not one plain name, is refused.
 `postmono check --root` also refuses an entry whose directory is no unit, such as one that a move left behind.
+When one unit directory lies inside another, a file belongs to the deepest unit directory that holds it, whatever the ids.
 
 Every path list is a list of globs.
 `**` spans directories, and the last pattern that matches a path decides.

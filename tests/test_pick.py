@@ -7,7 +7,7 @@ import hashlib
 import tomllib
 import functools
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
@@ -959,6 +959,20 @@ def test_pick_refuses_an_imports_row_that_names_no_unit(tmp_path: Path) -> None:
     argv += ["--diff-file", str(tmp_path / "diff.txt"), "--stage", "review", "--out", str(out)]
     assert Cli().run(argv) == EXIT_NO_PLAN
     assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    "directories,ids,owner",
+    [
+        (["apps/a", "apps/a/b"], {}, "b"),
+        (["libs/parent", "libs/parent/child"], {"libs/parent/child": "z-child"}, "z-child"),
+    ],
+    ids=["parent-name-sorts-first", "child-id-sorts-last"],
+)
+def test_the_deepest_unit_directory_owns_a_file(directories: list[str], ids: dict[str, str], owner: str) -> None:
+    inventory = Inventory.discover(directories, None, frozenset(), ids)
+    assert inventory.owner_of(f"{directories[1]}/code.py") == owner
+    assert inventory.owner_of(f"{directories[0]}/code.py") == PurePosixPath(directories[0]).name
 
 
 def test_an_id_from_the_ids_table_cannot_take_another_directorys_name() -> None:

@@ -44,6 +44,8 @@ def watched_fact(graph: Any, isolated: dict[str, list[str]], **change: Any) -> t
 # A case names only the facts it changes. Every other file takes this default, and null makes it unknown. The key
 # UNITS_KEY is no fact: it lists the units, when a case has other units than UNITS.
 UNITS_KEY = "units"
+# IDS_KEY is no fact either: it is the policy's `[units] ids`, when a case gives a unit directory another id.
+IDS_KEY = "ids"
 DEFAULT_FACTS: dict[str, tuple[str, Any]] = {
     "services.json": ("names", {"names": ["api"]}),
     "crates.json": (
@@ -94,7 +96,7 @@ def write_facts(directory: Path, overrides: dict[str, Any], head: str | None = N
     """Writes every fact. `head` stamps each envelope, and `base` stamps the facts that describe one diff."""
     directory.mkdir(parents=True, exist_ok=True)
     for file, entry in {**DEFAULT_FACTS, **overrides}.items():
-        if entry is None or file == UNITS_KEY:
+        if entry is None or file in (UNITS_KEY, IDS_KEY):
             continue
         kind, data = entry
         diff_base = base if kind in ("reached", "crates_affected") else None
@@ -122,9 +124,18 @@ def test_the_lanes_table_records_its_repo_paths_and_not_the_paths_inside_a_unit(
     assert not any("workspace_own_files" in label or "contract" in label for label in labels)
 
 
-def inventory(overrides: dict[str, Any]) -> Inventory:
+def inventory(overrides: dict[str, Any], ids: dict[str, str]) -> Inventory:
     units = overrides.get(UNITS_KEY, UNITS)
-    return Inventory.discover([f"apps/{unit}" for unit in units], None, frozenset(), {})
+    return Inventory.discover([f"apps/{unit}" for unit in units], None, frozenset(), ids)
+
+
+def with_ids(text: str, overrides: dict[str, Any]) -> str:
+    """The policy with the case's `[units] ids`, written after the unit globs."""
+    if IDS_KEY not in overrides:
+        return text
+    entries = ", ".join(f'"{directory}" = "{unit_id}"' for directory, unit_id in overrides[IDS_KEY].items())
+    globs = 'glob = ["apps/*", "libs/*"]'
+    return text.replace(globs, f"{globs}\nids = {{ {entries} }}", 1)
 
 
 def unit_root(root: Path, overrides: dict[str, Any]) -> None:
@@ -138,9 +149,9 @@ def unit_root(root: Path, overrides: dict[str, Any]) -> None:
 
 
 def answer(tmp_path: Path, files: list[str], deleted: list[str], overrides: dict[str, Any], text: str = POLICY) -> Any:
-    model = lane_model(tmp_path / "policy", text)
+    model = lane_model(tmp_path / "policy", with_ids(text, overrides))
     write_facts(tmp_path, overrides)
-    engine = LaneEngine(model, LaneFacts(model, tmp_path, None, None), inventory(overrides))
+    engine = LaneEngine(model, LaneFacts(model, tmp_path, None, None), inventory(overrides, model.unit_ids))
     result = engine.answer(files, frozenset(deleted))
     if result.targets is not None:
         return set(result.targets)
@@ -383,6 +394,26 @@ CASES: list[tuple[str, list[str], list[str], dict[str, Any], Any]] = [
     ),
     ("unit-markdown-claims-backend-only", ["apps/alpha/guides/a.md"], [], {}, {"back:alpha", "back:beta"}),
     ("file-claiming-nothing-widens", ["apps/gamma/pkgs/ui/guides/a.md"], [], {}, UNIVERSE),
+    (
+        "renamed-unit-claims-under-its-id",
+        ["apps/zeta/server/a.py"],
+        [],
+        {IDS_KEY: {"apps/zeta": "zeta-app"}},
+        BACK_ALL - {"back:zeta"} | {"back:zeta-app"},
+    ),
+    (
+        "renamed-unit-reaches-the-importers-the-graph-names-by-its-id",
+        ["apps/delta/server/a.py"],
+        [],
+        {
+            IDS_KEY: {"apps/delta": "delta-app"},
+            "graph.json": watched_fact(
+                {"alpha": ["delta-app"], "beta": ["alpha", "gamma"], "gamma": [], "delta-app": []},
+                {"gamma": ["apps/gamma/server/api.py"]},
+            ),
+        },
+        {"back:alpha", "back:beta", "back:delta-app"},
+    ),
 ]
 
 
@@ -567,7 +598,7 @@ def test_stale_head_stamp_reads_as_unknown(tmp_path: Path) -> None:
     envelope = json.loads((facts / "queue-map.json").read_text())
     (facts / "queue-map.json").write_text(json.dumps({**envelope, "head": "old"}))
     model = lane_model(tmp_path / "policy")
-    engine = LaneEngine(model, LaneFacts(model, facts, "new", None), inventory({}))
+    engine = LaneEngine(model, LaneFacts(model, facts, "new", None), inventory({}, {}))
     assert engine.answer(["queue/src/a/x.ts"], frozenset()).targets == ("q:a", "q:b")
 
 
@@ -611,7 +642,7 @@ def test_require_stamps_reads_an_unstamped_fact_as_unknown(
         path.write_text(json.dumps({**json.loads(path.read_text()), key: None}))
     model = lane_model(tmp_path / "policy")
     facts = LaneFacts(model, tmp_path / "facts", head, base, require)
-    report = LanesReport(LaneEngine(model, facts, inventory({})), facts, head, model.digest, None).build(
+    report = LanesReport(LaneEngine(model, facts, inventory({}, {})), facts, head, model.digest, None).build(
         ["crates.lock"], frozenset({"crates.lock"}), per_file=False
     )
     assert report["evidence_missing"] == missing

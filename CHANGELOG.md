@@ -13,8 +13,10 @@ directories with one name, such as `a/core` and `b/core`, made `pick` and `lanes
 a tool that knows a unit by its package name could not name it. `ids` maps a unit directory to an id, as in
 `ids = { "libs/parser" = "parser-core" }`, for `pick`, `lanes` and `explain` alike. A directory that no `[units] glob`
 matches, or an id that is not one plain name, is refused; `check --root` also refuses an entry whose directory is no
-unit. `policy_digest` covers `ids` once a policy sets it. A policy without the key plans and claims what it did, with
-the same digest. See [The policy file](REFERENCE.md#the-policy-file).
+unit. `policy_digest` covers `ids` once a policy sets it. A file inside nested unit directories now belongs to the
+deepest one; it went to the unit whose id sorted first, so an id could hand a nested unit's files to its parent. A
+policy without nested unit directories or the key plans and claims what it did, with the same digest. See
+[The policy file](REFERENCE.md#the-policy-file).
 
 **An `[[inputs]]` row with `contract = true` reaches the readers' importers.** A row gave its readers an `input`
 obligation and walked no importer, so a file that code embeds when it compiles, which changes what every importer of

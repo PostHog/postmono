@@ -286,6 +286,9 @@ class Inventory:
     def __init__(self, units: list[Unit]) -> None:
         self.units = sorted(units, key=lambda unit: unit.id)
         self.ids = [unit.id for unit in self.units]
+        # A unit directory inside another one holds its own files, so the deepest directory owns a file whatever the
+        # ids are.
+        self.deepest_first = sorted(self.units, key=lambda unit: (-len(unit.directory), unit.directory))
 
     @classmethod
     def scan(cls, root: Path, config: Config) -> "Inventory":
@@ -327,7 +330,7 @@ class Inventory:
         return cls(list(units.values()))
 
     def owner_of(self, file: str) -> str | None:
-        for unit in self.units:
+        for unit in self.deepest_first:
             if file.startswith(unit.directory + "/"):
                 return unit.id
         return None
