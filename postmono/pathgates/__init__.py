@@ -9,18 +9,6 @@ answer. REFERENCE.md lists them under "Path gates".
 """
 
 from postmono.pathgates.cargo import CargoManifests, ClosureGap, CrateClosure, CrateGraph
-from postmono.pathgates.contracts import (
-    Contract,
-    ContractChecker,
-    ContractRegistry,
-    ContractResult,
-    GateError,
-    GateKind,
-    Producer,
-    ProducerResolver,
-    Registry,
-    WorkflowGateKind,
-)
 from postmono.pathgates.coverage import Coverage, FilterCoverage, MissedFile
 from postmono.pathgates.dead_globs import DeadGlob, DeadGlobs, UnreadableGlob
 from postmono.pathgates.dialects import Braces, GithubGlob, PicomatchGlob, RustGlob, anchor, is_negated, rebase
@@ -50,10 +38,6 @@ __all__ = [
     "Braces",
     "CargoManifests",
     "ClosureGap",
-    "Contract",
-    "ContractChecker",
-    "ContractRegistry",
-    "ContractResult",
     "Coverage",
     "CrateClosure",
     "CrateGraph",
@@ -63,22 +47,16 @@ __all__ = [
     "FilterOutput",
     "FilterRule",
     "FilterStep",
-    "GateError",
-    "GateKind",
     "GithubGlob",
     "LocatedGate",
     "MissedFile",
     "PathGate",
     "PathGlob",
     "PicomatchGlob",
-    "Producer",
-    "ProducerResolver",
-    "Registry",
     "RustGlob",
     "TrackedPaths",
     "TriggerPaths",
     "UnreadableGlob",
-    "WorkflowGateKind",
     "WorkflowReader",
     "anchor",
     "is_negated",

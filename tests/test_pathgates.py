@@ -9,24 +9,18 @@ from postmono.pathgates import (
     VETO,
     Braces,
     CargoManifests,
-    Contract,
-    ContractChecker,
-    ContractRegistry,
     CrateClosure,
     DeadGlob,
     DeadGlobs,
     FilterCoverage,
     FilterOutput,
-    GateError,
     GithubGlob,
     PathGlob,
     PicomatchGlob,
-    Producer,
     RustGlob,
     TrackedPaths,
     TriggerPaths,
     UnreadableGlob,
-    WorkflowGateKind,
     WorkflowReader,
     anchor,
 )
@@ -202,30 +196,18 @@ def test_filter_output_fires(entries: list[Any], path: str, change_type: str, ex
 
 
 @pytest.mark.parametrize(
-    ("data", "path", "expected"),
+    ("data", "expected"),
     [
-        ({True: {"pull_request": {"paths": ["lib/**"]}}}, "lib/x.py", True),
-        ({True: {"pull_request": {"paths": ["lib/**"]}}}, "docs/x.md", False),
-        ({"on": "pull_request_target"}, "docs/x.md", True),
-        ({"on": ["push", "pull_request"]}, "docs/x.md", True),
-        ({"on": {"push": {"paths": ["lib/**"]}}}, "lib/x.py", False),
-        ({"on": {"pull_request": None, "pull_request_target": {"paths": ["x/**"]}}}, "y.py", True),
-        ({"on": {"pull_request": {"paths-ignore": ["docs/**"]}}}, "docs/x.md", False),
+        ({True: {"pull_request": {"paths": ["lib/**"]}}}, ["pull_request"]),
+        ({"on": "pull_request_target"}, ["pull_request_target"]),
+        ({"on": ["push", "pull_request"]}, ["push", "pull_request"]),
+        ({"on": {"push": {"paths": ["lib/**"]}, "schedule": None}}, ["push", "schedule"]),
+        ({"jobs": {}}, []),
     ],
-    ids=[
-        "yaml-1.1-true-key",
-        "path-outside",
-        "event-name",
-        "event-list",
-        "push-only",
-        "any-pull-request-event",
-        "paths-ignore",
-    ],
+    ids=["yaml-1.1-true-key", "event-name", "event-list", "event-table", "no-trigger"],
 )
-def test_workflow_reader_says_whether_a_pull_request_starts_the_workflow(
-    data: dict[Any, Any], path: str, expected: bool
-) -> None:
-    assert WorkflowReader("ci.yml", data, json.loads).pull_request_starts(path) is expected
+def test_workflow_reader_reads_every_spelling_of_the_triggers(data: dict[Any, Any], expected: list[str]) -> None:
+    assert list(WorkflowReader("ci.yml", data, json.loads).events()) == expected
 
 
 def test_workflow_reader_reads_filter_steps_in_parallel_groups_and_block_strings() -> None:
@@ -567,177 +549,3 @@ def test_crate_closure_reads_a_crate_at_the_repo_root() -> None:
     tracked = TrackedPaths([*manifests, "src/main.rs", "lib/src/lib.rs"])
     gaps = CrateClosure(CargoManifests(manifests).graph(), tracked).gaps(TriggerPaths(["*.toml", "src/**"]))
     assert [(gap.root, gap.dependency) for gap in gaps] == [("", "lib")]
-
-
-def test_cargo_workspace_members_include_path_dependencies_inside_the_workspace() -> None:
-    manifests = {
-        "w/Cargo.toml": '[workspace]\nmembers = ["app"]\nexclude = ["vendor"]\n',
-        "w/app/Cargo.toml": '[package]\nname = "app"\n[dependencies]\n'
-        'shared = { path = "../shared" }\nforked = { path = "../vendor/forked" }\nouter = { path = "../../outer" }\n',
-        "w/shared/Cargo.toml": '[package]\nname = "shared"\n',
-        "w/vendor/forked/Cargo.toml": '[package]\nname = "forked"\n',
-        "outer/Cargo.toml": '[package]\nname = "outer"\n',
-    }
-    assert CargoManifests(manifests).members("w") == {"app": "w/app/Cargo.toml", "shared": "w/shared/Cargo.toml"}
-
-
-def test_cargo_manifests_list_workspace_members_by_package_name() -> None:
-    root = CARGO["rust/Cargo.toml"] + '\n[package]\nname = "root"\n'
-    assert CargoManifests({**CARGO, "rust/Cargo.toml": root}).members("rust") == {
-        "root": "rust/Cargo.toml",
-        "app": "rust/app/Cargo.toml",
-        "direct": "rust/common/direct/Cargo.toml",
-        "shared": "rust/common/shared/Cargo.toml",
-        "transitive": "rust/common/transitive/Cargo.toml",
-    }
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        (
-            "[[contract]]\nname = 'x'\n",
-            ["has unknown top-level keys contract", "must hold at least one [[contracts]] table"],
-        ),
-        ("", ["must hold at least one [[contracts]] table"]),
-        ("contracts = [\n", ["cannot be parsed"]),
-        (
-            "[[contracts]]\nname = 'cache'\nwhy = 'x'\nproducers = ['a']\ngate = ['b']\n",
-            ["contract 'cache' has no 'gates'", "contract 'cache' has unknown keys gate"],
-        ),
-        (
-            "[[contracts]]\nname = 'cache'\nwhy = ''\nproducers = []\ngates = ['b']\n",
-            ["'why' must", "'producers' must"],
-        ),
-    ],
-    ids=["misspelled-table", "empty-file", "bad-toml", "misspelled-key", "empty-values"],
-)
-def test_contract_registry_refuses_what_it_cannot_read(text: str, expected: list[str]) -> None:
-    registry = ContractRegistry().read(text)
-    assert registry.contracts == ()
-    assert len(registry.problems) == len(expected), registry.problems
-    for problem, fragment in zip(registry.problems, expected):
-        assert fragment in problem
-
-
-class DictResolver:
-    def __init__(self, producers: dict[str, Producer]) -> None:
-        self.producers = producers
-
-    def resolve(self, reference: str) -> Producer:
-        return self.producers.get(reference, Producer((), "resolves to no tracked file"))
-
-
-class RuleKind:
-    """A gate kind of the test's own, as a repo plugs one in: it starts for the files it lists."""
-
-    description = "rules.toml"
-
-    def __init__(self, starts: set[str]) -> None:
-        self.starts = starts
-
-    def claims(self, reference: str) -> bool:
-        return reference == "rules.toml"
-
-    def problems(self, reference: str, contract: Contract, files: list[str]) -> list[str]:
-        if not contract.consumer_crates:
-            raise GateError("needs consumer_crates")
-        return [f"does not mark '{file}'" for file in files if file not in self.starts]
-
-
-CONTRACT_WORKFLOWS = {
-    ".github/workflows/rust.yml": workflow(
-        ["pull_request"], {"changes": filter_job({"cache": ["apps/flags/**"], "narrow": ["apps/flags/cache.py"]})}
-    ),
-    ".github/workflows/flags.yml": workflow({"pull_request": {"paths": ["apps/**", "!apps/flags/writer.py"]}}),
-    ".github/workflows/nightly.yml": workflow({"schedule": [{"cron": "0 0 * * *"}]}),
-}
-CONTRACT_PRODUCERS = {
-    "apps.flags.cache": Producer(("apps/flags/cache.py",)),
-    "apps.flags.writer": Producer(("apps/flags/writer.py",)),
-    "apps.flags.moved": Producer(("apps/flags/moved.py",), "has no module-level 'cache'"),
-}
-
-
-@pytest.mark.parametrize(
-    ("contract", "expected"),
-    [
-        ({}, []),
-        ({"producers": ("apps.flags.gone",)}, ["producer 'apps.flags.gone' resolves to no tracked file"]),
-        ({"producers": ("apps.flags.moved",)}, ["producer 'apps.flags.moved' has no module-level 'cache'"]),
-        (
-            {"consumer_crates": ("app", "hypercache")},
-            ["consumer crate 'hypercache' is no member of the rust/ workspace"],
-        ),
-        (
-            {"producers": ("apps.flags.cache", "apps.flags.writer")},
-            ["gate '.github/workflows/flags.yml' does not start for 'apps/flags/writer.py'"],
-        ),
-        (
-            {"producers": ("apps.flags.cache",), "gates": (".github/workflows/rust.yml#changes.cache", "rules.toml")},
-            [],
-        ),
-        (
-            {
-                "producers": ("apps.flags.cache", "apps.flags.writer"),
-                "gates": (".github/workflows/rust.yml#changes.narrow",),
-            },
-            ["gate '.github/workflows/rust.yml#changes.narrow' does not start for 'apps/flags/writer.py'"],
-        ),
-        ({"consumer_crates": (), "gates": ("rules.toml",)}, ["gate 'rules.toml' needs consumer_crates"]),
-        (
-            {
-                "gates": (
-                    ".github/workflows/gone.yml",
-                    ".github/workflows/rust.yml#build.cache",
-                    ".github/workflows/rust.yml#changes.frontend",
-                    ".github/workflows/rust.yml#changes",
-                    ".github/workflows/rust.yml#",
-                    ".github/workflows/nightly.yml",
-                    "Makefile",
-                )
-            },
-            [
-                "gate '.github/workflows/gone.yml' names no workflow file",
-                "names job 'build', which the workflow does not have",
-                "names filter 'frontend', which no inline paths-filter step of job 'changes' has",
-                "must name a paths-filter output as '<workflow>#<job>.<output>'",
-                "must name a paths-filter output as '<workflow>#<job>.<output>'",
-                "gate '.github/workflows/nightly.yml' has no pull_request trigger",
-                "gate 'Makefile' is none of: a workflow under .github/workflows, rules.toml",
-            ],
-        ),
-    ],
-    ids=[
-        "resolves",
-        "producer-gone",
-        "producer-symbol-moved",
-        "crate-is-no-member",
-        "trigger-negation-misses-a-producer",
-        "filter-output-and-plugged-kind",
-        "filter-output-misses-a-producer",
-        "plugged-kind-refuses-a-reference",
-        "bad-gate-references",
-    ],
-)
-def test_contract_checker_reports_gates_that_no_longer_start(contract: dict[str, Any], expected: list[str]) -> None:
-    fields = {
-        "name": "cache",
-        "why": "a service reads it",
-        "producers": ("apps.flags.cache",),
-        "consumer_crates": ("app",),
-        "gates": (".github/workflows/rust.yml#changes.cache", ".github/workflows/flags.yml"),
-        **contract,
-    }
-    kinds = [WorkflowGateKind(CONTRACT_WORKFLOWS), RuleKind({"apps/flags/cache.py"})]
-    checker = ContractChecker(DictResolver(CONTRACT_PRODUCERS), kinds, {"app": "rust/app/Cargo.toml"}, "rust")
-    problems = checker.check(Contract(**fields)).problems
-    assert len(problems) == len(expected), problems
-    for problem, fragment in zip(problems, expected):
-        assert problem.startswith("contract 'cache': ") and fragment in problem, problems
-
-
-def test_contract_checker_names_the_files_whose_change_it_must_see() -> None:
-    contract = Contract("cache", "x", ("apps.flags.cache", "apps.flags.writer"), ("app",), ())
-    checker = ContractChecker(DictResolver(CONTRACT_PRODUCERS), [], {"app": "rust/app/Cargo.toml"}, "rust")
-    assert checker.check(contract).files == ("apps/flags/cache.py", "apps/flags/writer.py", "rust/app/Cargo.toml")

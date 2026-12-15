@@ -11,7 +11,6 @@ from typing import Any
 
 from postmono.pathgates.gates import EVERY, SOME, FilterOutput, LocatedGate, PathGlob, TriggerPaths
 
-PULL_REQUEST_EVENTS = ("pull_request", "pull_request_target")
 DORNY = "dorny/paths-filter@"
 TRIGGER_PATH_KEYS = ("paths", "paths-ignore")
 
@@ -133,24 +132,6 @@ class WorkflowReader:
         if isinstance(on, dict):
             return {str(event): settings for event, settings in on.items()}
         return {}
-
-    def trigger(self, event: str) -> TriggerPaths | None:
-        """The event's path lists, or None when the workflow does not run on the event."""
-        events = self.events()
-        if event not in events:
-            return None
-        settings = events[event]
-        if not isinstance(settings, dict):
-            return TriggerPaths()
-        return TriggerPaths(_strings(settings.get("paths")), _strings(settings.get("paths-ignore")))
-
-    def pull_request_starts(self, path: str, change_type: str = "modified") -> bool:
-        """Whether a pull request that changes `path` that way starts the workflow."""
-        for event in PULL_REQUEST_EVENTS:
-            trigger = self.trigger(event)
-            if trigger is not None and trigger.fires(path, change_type):
-                return True
-        return False
 
     def jobs(self) -> dict[str, dict[str, Any]]:
         jobs = self.workflow.get("jobs")

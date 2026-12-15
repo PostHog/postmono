@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
 
-from postmono.pathgates.dialects import PicomatchGlob, anchor, rebase
+from postmono.pathgates.dialects import anchor, rebase
 from postmono.pathgates.gates import CHANGE_TYPES, PathGate
 from postmono.pathgates.tracked import TrackedPaths
 
@@ -70,10 +70,6 @@ class CargoManifests:
             return tomllib.loads(text)
         except tomllib.TOMLDecodeError:
             return {}
-
-    @staticmethod
-    def _strings(value: object) -> list[str]:
-        return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
 
     @staticmethod
     def _dependency_tables(data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -129,47 +125,6 @@ class CargoManifests:
             directory = path.removesuffix(MANIFEST).rstrip("/")
             graph.add(directory, self._dependencies(directory, data))
         return graph
-
-    def members(self, workspace: str) -> dict[str, str]:
-        """The `[package]` name of each member of the workspace in directory `workspace`, with its manifest path.
-
-        As in Cargo, the members are the workspace's own package, if its manifest has one, each crate below the
-        workspace that one `members` glob matches, and the local path dependencies of members that live below the
-        workspace. A crate at or below an `exclude` path is no member.
-        """
-        prefix = f"{workspace}/" if workspace else ""
-        root = self.manifests.get(manifest_of(workspace), {})
-        settings = root.get("workspace")
-        if not isinstance(settings, dict):
-            return {}
-        member_globs = self._strings(settings.get("members"))
-        excluded = [f"{prefix}{path}" for path in self._strings(settings.get("exclude"))]
-
-        def is_candidate(directory: str) -> bool:
-            if directory != workspace and not directory.startswith(prefix):
-                return False
-            return not any(directory == path or directory.startswith(f"{path}/") for path in excluded)
-
-        graph = self.graph()
-        directories = [workspace] if workspace in graph.edges else []
-        for directory in graph.edges:
-            relative = directory.removeprefix(prefix)
-            if is_candidate(directory):
-                if any(PicomatchGlob(glob).match(relative) for glob in member_globs) and directory not in directories:
-                    directories.append(directory)
-        queue = list(directories)
-        while queue:
-            for dependency in graph.edges.get(queue.pop(0), []):
-                if dependency in directories or dependency not in graph.edges or not is_candidate(dependency):
-                    continue
-                directories.append(dependency)
-                queue.append(dependency)
-        found: dict[str, str] = {}
-        for directory in directories:
-            package = self.manifests[manifest_of(directory)].get("package")
-            if isinstance(package, dict) and isinstance(package.get("name"), str):
-                found[package["name"]] = manifest_of(directory)
-        return dict(sorted(found.items()))
 
 
 @dataclass(frozen=True)
