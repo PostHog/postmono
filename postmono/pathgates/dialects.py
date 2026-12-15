@@ -24,6 +24,8 @@ SPECIAL_CHARACTERS = frozenset("*?[]{}()+")
 EXTGLOB_PREFIXES = frozenset("!@?*+")
 BRACE_GROUP = re.compile(r"\{([^{}]*,[^{}]*)\}")
 EXTGLOB_GROUP = re.compile(r"[!@?*+]\(")
+# Picomatch's test for a class that only a regex can read, which then does not also match its own text.
+REGEX_CHARACTERS = re.compile(r"(?:^|[^\\])[-*+?.^${}(|)[\]]")
 # A glob can come from the change under check, so brace expansion has a budget of generated alternatives.
 MAX_BRACE_EXPANSIONS = 256
 
@@ -144,7 +146,10 @@ class _PicomatchTranslator:
         # Picomatch negates a class with `^` only; a leading `!` is one more character of the class, as in a regex.
         body = self.glob[self.pos + 1 : end]
         self.pos = end + 1
-        return f"[{body}]"
+        if REGEX_CHARACTERS.search(body):
+            return f"[{body}]"
+        # A class of plain characters, such as the `[id]` of a route directory, also matches its own text.
+        return f"(?:{re.escape(f'[{body}]')}|[{body}])"
 
     def _alternation(self, open_char: str, close_char: str, separator: str) -> str:
         start = self.pos

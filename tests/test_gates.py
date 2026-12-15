@@ -171,6 +171,18 @@ def test_gate_checks_report_each_finding_where_it_is_written() -> None:
     assert messages[8].startswith("apps/alpha/main.py is admitted by [admit] paths 'apps/**'")
 
 
+def test_dead_globs_need_a_filters_file_to_be_a_file() -> None:
+    step = {"uses": "dorny/paths-filter@v3", "with": {"filters": "lib"}}
+    workflow = {"on": "pull_request", "jobs": {"changes": {"steps": [step]}}}
+    findings = GateChecks(gate_inputs({"checks": ["dead_globs"]}, workflow)).findings()
+    assert [(finding.location, finding.message) for finding in findings if finding.source == CI] == [
+        (
+            "job 'changes' step[0] input 'filters'",
+            "names the filters file 'lib', which is no tracked file; point it at the file, or drop it",
+        )
+    ]
+
+
 def test_gate_checks_run_only_the_checks_turned_on() -> None:
     inputs = gate_inputs({**GATES, "checks": ["crate_closure"]})
     assert {finding.check for finding in GateChecks(inputs).findings()} == {"crate_closure"}

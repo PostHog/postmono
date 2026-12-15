@@ -70,6 +70,9 @@ COPY_SYNTAX = GateSyntax(json.loads, FILTER_FILES.get, (COPY, DORNY), ("parallel
         ("src/(app)/**", "src/(app)/page.ts", False),
         ("src/(a|b)/x", "src/(a|b)/x", True),
         ("src/\\[id\\]/**", "src/[id]/page.ts", True),
+        ("src/[id]/**", "src/[id]/page.ts", True),
+        ("src/[id]/**", "src/d/page.ts", True),
+        ("src/[a-c]/**", "src/[a-c]/page.ts", False),
         ("src/\\[id\\]/**", "src/i/page.ts", False),
         ("!lib/**", "lib/x.py", False),
         ("./lib/*.py", "lib/x.py", True),
@@ -284,8 +287,9 @@ def test_gate_sources_read_each_filters_file_once_at_the_file() -> None:
     outputs = sources.workflows[".github/workflows/one.yml"].job_filters("changes")
     assert outputs is not None
     assert outputs["shared"].positive_globs() == ["own/**"] and outputs["from_file"].quantifier == SOME
+    references = {(glob.source, glob.location, glob.glob) for glob in sources.file_references()}
+    assert (".github/actions/x/action.yml", "step[1] input 'filters'", "ci/gone.json") in references
     file_globs = {(glob.source, glob.location, glob.glob) for glob in sources.path_globs()}
-    assert (".github/actions/x/action.yml", "step[1] input 'filters'", "ci/gone.json") in file_globs
     assert ("ci/filters.json", "filters 'shared'", "lib/**") in file_globs
 
 
@@ -394,6 +398,7 @@ COVER_OUTPUT = ["lib/**", "apps/**/*.py", "!apps/desktop/**", "!**/*.md"]
             0,
         ),
         ([*COVER_OUTPUT, "!lib/[ab]*/**"], COVER_GLOBS, [("lib/api/team.py", ("added", "modified", "deleted"))], 0),
+        (["{lib/**,x}/team.py", "apps/**"], ["lib/team.py"], [("lib/team.py", ("added", "modified", "deleted"))], 0),
         (["lib/**", {"added|modified": "apps/**"}], COVER_GLOBS, [("apps/alpha/backend/api.py", ("deleted",))], 1),
         (COVER_OUTPUT, ["bin/run.py", *COVER_GLOBS], [("bin/run.py", ("added", "modified", "deleted"))], 2),
     ],
@@ -406,6 +411,7 @@ COVER_OUTPUT = ["lib/**", "apps/**/*.py", "!apps/desktop/**", "!**/*.md"]
         "vetoing-exclude",
         "extglob-exclude-is-checked-per-file",
         "class-exclude-is-checked-per-file",
+        "globstar-inside-braces-is-checked-per-file",
         "change-typed-include-misses-a-delete",
         "untracked-literal-is-checked",
     ],
@@ -589,6 +595,18 @@ def test_crate_closure_reads_a_dependency_on_the_crate_at_the_repo_root() -> Non
     closure = CrateClosure(CargoManifests(manifests).graph(), tracked)
     assert [gap.root for gap in closure.gaps(TriggerPaths(["tools/cli/**", "src/**"]))] == []
     assert closure.gaps(TriggerPaths(["**"])) == []
+
+
+def test_crate_closure_follows_the_workspace_a_package_names() -> None:
+    manifests = {
+        "ws/Cargo.toml": '[workspace]\nmembers = []\n[workspace.dependencies]\nlib = { path = "lib" }\n',
+        "ws/lib/Cargo.toml": '[package]\nname = "lib"\n',
+        "apps/tool/Cargo.toml": '[package]\nname = "tool"\nworkspace = "../../ws"\n[dependencies]\n'
+        "lib = { workspace = true }\n",
+    }
+    tracked = TrackedPaths([*manifests, "ws/lib/src/lib.rs", "apps/tool/src/main.rs"])
+    gaps = CrateClosure(CargoManifests(manifests).graph(), tracked).gaps(TriggerPaths(["apps/tool/**"]))
+    assert [(gap.root, gap.dependency) for gap in gaps] == [("apps/tool", "ws/lib")]
 
 
 def test_cargo_manifests_name_the_ones_that_do_not_parse() -> None:

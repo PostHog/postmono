@@ -42,8 +42,12 @@ class GateSources:
             gates += [LocatedGate(file.path, file.location(name), output) for name, output in outputs.items()]
         return gates
 
+    def file_references(self) -> list[PathGlob]:
+        """Each filters file that a step names, where the step names it."""
+        return [reference for step in self.filter_steps() for reference in step.file_references()]
+
     def path_globs(self) -> list[PathGlob]:
-        """Every glob of the triggers and paths-filter outputs, and the path of every filters file a step names."""
+        """Every glob of the triggers and paths-filter outputs, filters files included."""
         globs = [glob for reader in self.workflows.values() for glob in reader.path_globs()]
         globs += [glob for reader in self.actions.values() for glob in reader.path_globs()]
         for file, outputs in self.filter_files().items():

@@ -125,6 +125,19 @@ class GateChecks:
             "or delete it"
         )
 
+    def _missing_filters_files(self) -> list[Finding]:
+        """A filters file a step names that is no tracked file gives the step no outputs, so nothing checks them."""
+        return [
+            Finding(
+                DEAD_GLOBS,
+                reference.source,
+                reference.location,
+                f"names the filters file '{reference.glob}', which is no tracked file; point it at the file, or drop it",
+            )
+            for reference in dict.fromkeys(self.inputs.sources.file_references())
+            if not self.inputs.tracked.is_file(reference.glob)
+        ]
+
     def dead_globs(self) -> list[Finding]:
         file_globs, problems = self._glob_file_globs()
         globs = [*self.inputs.sources.path_globs(), *self._policy_globs(), *file_globs]
@@ -132,7 +145,7 @@ class GateChecks:
             Finding(DEAD_GLOBS, finding.path_glob.source, finding.path_glob.location, self._dead_message(finding))
             for finding in DeadGlobs(self.inputs.tracked).findings(globs)
         ]
-        return findings + problems
+        return findings + self._missing_filters_files() + problems
 
     @staticmethod
     def _gap_message(gap: ClosureGap) -> str:

@@ -134,15 +134,16 @@ class FilterStep:
         ]
 
     def path_globs(self) -> list[PathGlob]:
-        """The globs of the step's own outputs, and the path of each file it names, which must exist too."""
-        globs = [
+        """The globs of the step's own outputs."""
+        return [
             PathGlob(self.source, f"{self.location} filter '{name}'", ("!" if rule.negated else "") + rule.glob)
             for name, output in self.own_outputs().items()
             for rule in output.rules
         ]
-        return globs + [
-            PathGlob(self.source, f"{self.location} input '{file.input}'", file.path) for file, _ in self.files
-        ]
+
+    def file_references(self) -> list[PathGlob]:
+        """Each filters file the step names, as written, which must be a tracked file and not only a directory."""
+        return [PathGlob(self.source, f"{self.location} input '{file.input}'", file.path) for file, _ in self.files]
 
 
 class FilterStepReader:
@@ -271,8 +272,7 @@ class WorkflowReader:
         return gates + [gate for step in self.filter_steps() for gate in step.gates()]
 
     def path_globs(self) -> list[PathGlob]:
-        """Every glob of the triggers' path lists and of the paths-filter steps' own outputs, and each filters file
-        a step names."""
+        """Every glob of the triggers' path lists and of the paths-filter steps' own outputs."""
         globs: list[PathGlob] = []
         for event, settings in self.events().items():
             if not isinstance(settings, dict):

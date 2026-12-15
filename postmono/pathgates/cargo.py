@@ -86,8 +86,19 @@ class CargoManifests:
                     tables.extend(target.get(name) for name in DEPENDENCY_TABLES)
         return [table for table in tables if isinstance(table, dict)]
 
+    def _declared_dependencies(self, workspace: str) -> dict[str, Any]:
+        settings = self.manifests.get(manifest_of(workspace), {}).get("workspace")
+        dependencies = settings.get("dependencies") if isinstance(settings, dict) else None
+        return dependencies if isinstance(dependencies, dict) else {}
+
     def _workspace_dependencies(self, directory: str) -> tuple[str, dict[str, Any]]:
-        """The directory and the `[workspace.dependencies]` of the closest workspace at or above `directory`."""
+        """The directory and the `[workspace.dependencies]` of the crate's workspace: the one its `[package]
+        workspace` names, as Cargo reads it, or else the closest at or above `directory`."""
+        package = self.manifests.get(manifest_of(directory), {}).get("package")
+        explicit = package.get("workspace") if isinstance(package, dict) else None
+        if isinstance(explicit, str):
+            workspace = rebase(directory, explicit)
+            return ("", {}) if workspace is None else (workspace, self._declared_dependencies(workspace))
         candidate = PurePosixPath(directory)
         while True:
             workspace = self.manifests.get((candidate / MANIFEST).as_posix(), {}).get("workspace")
