@@ -32,6 +32,17 @@ from postmono.planner import Planner
 EXIT_NO_PLAN = 2
 
 
+def positive(value: str) -> int:
+    """A command line count of at least one."""
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a whole number of at least 1")
+    return number
+
+
 class PlanExplainer:
     """Renders a written plan, one line per target. It never recomputes anything."""
 
@@ -333,7 +344,7 @@ class Cli:
         )
         compare.add_argument("--root", type=Path, default=Path("."), help="the checkout whose history is replayed")
         compare.add_argument("--base", required=True, help="the newest commit to replay")
-        compare.add_argument("--commits", type=int, default=50, help="how many first-parent commits to replay")
+        compare.add_argument("--commits", type=positive, default=50, help="how many first-parent commits to replay")
         compare.add_argument("--old-engine", type=Path, required=True, help="the old postmono executable")
         compare.add_argument("--old-root", type=Path, required=True, help="the checkout the old engine plans in")
         compare.add_argument("--new-engine", type=Path, required=True, help="the new postmono executable")
@@ -342,7 +353,7 @@ class Cli:
             policy.add_argument(f"--{side}-model", type=Path, help=f"the model the {side} engine plans with")
             policy.add_argument(f"--{side}-config", type=Path, help=f"the policy file the {side} engine plans with")
         compare.add_argument(
-            "--jobs", type=int, default=os.cpu_count() or 4, help="picks to run at once (default: the CPUs)"
+            "--jobs", type=positive, default=os.cpu_count() or 4, help="picks to run at once (default: the CPUs)"
         )
         gates = commands.add_parser("gates", help="check the CI path gates that [gates] names against the repo")
         gates.add_argument("--root", type=Path, default=Path("."), help="repository root (default: .)")

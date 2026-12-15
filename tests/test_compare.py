@@ -169,7 +169,7 @@ def test_a_stage_name_with_a_slash_is_compared(repo: Path, capsys: pytest.Captur
 
 @pytest.mark.parametrize(
     ("stages", "commits", "refusal"),
-    [([], "2", "no stage in common"), (["ready"], "0", "no commit to replay")],
+    [([], "2", "no stage in common"), (["ready"], "0", "is not a whole number of at least 1")],
     ids=["no-stage", "no-commit"],
 )
 def test_a_comparison_that_plans_nothing_writes_no_answer(
@@ -189,5 +189,30 @@ def test_a_comparison_that_plans_nothing_writes_no_answer(
         "--new-model",
         str(policy),
     ]
-    assert Cli().run(argv) == EXIT_NO_PLAN
+    try:
+        exit_code = Cli().run(argv)
+    except SystemExit as error:
+        exit_code = error.code
+    assert exit_code == EXIT_NO_PLAN
     assert refusal in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("write", "error"),
+    [(False, "cannot run"), (True, "wrote no readable plan")],
+    ids=["engine-missing", "plan-unreadable"],
+)
+def test_an_engine_that_cannot_plan_fails_the_comparison(
+    repo: Path, capsys: pytest.CaptureFixture[str], write: bool, error: str
+) -> None:
+    tmp = repo.parent
+    stages = model(tmp / "model.json", ["ready"])
+    broken = tmp / "broken"
+    if write:
+        broken.write_text(
+            f"#!{sys.executable}\nimport sys\nargs = dict(zip(sys.argv[2::2], sys.argv[3::2]))\nopen(args['--out'], 'w').write('{{')\n"
+        )
+        broken.chmod(0o755)
+    exit_code, lines = run_compare(capsys, repo, fake_engine(tmp / "old"), stages, broken, stages)
+    assert exit_code == EXIT_DIFFERS
+    assert any(line.startswith("  new: ") and error in line for line in lines)

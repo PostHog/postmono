@@ -20,6 +20,8 @@ from postmono.inputs import InputError
 
 FULL_PASS = (False, True)
 EXIT_DIFFERS = 1
+# The exit code a pick reports when its engine could not start.
+LAUNCH_FAILED = -1
 # An upgrade that changes many plans would print thousands of lines, and the first few show what moved.
 SHOWN_DIFFERENCES = 10
 SHOWN_TARGETS = 10
@@ -71,10 +73,18 @@ class Engine:
         argv = [str(self.executable), "pick", "--root", str(self.root)]
         argv += ["--model" if self.model else "--config", str(self.policy)]
         argv += ["--diff-file", str(diff), "--facts", str(facts), "--out", str(out)]
-        done = subprocess.run(argv, cwd=self.root, capture_output=True, text=True)
+        try:
+            done = subprocess.run(argv, cwd=self.root, capture_output=True, text=True)
+        except OSError as error:
+            return Pick(LAUNCH_FAILED, None, f"cannot run {self.executable}: {error}")
         if done.returncode != 0:
             return Pick(done.returncode, None, done.stderr.strip())
-        plan = json.loads(out.read_text())
+        try:
+            plan = json.loads(out.read_text())
+        except (OSError, ValueError) as error:
+            return Pick(0, None, f"{self.executable} exited 0 but wrote no readable plan: {error}")
+        if not isinstance(plan, dict):
+            return Pick(0, None, f"{self.executable} exited 0 but its plan is not a JSON object")
         # The two policies come from two checkouts, so their digests differ even when every table is the same.
         plan.get("inputs", {}).pop("config", None)
         return Pick(0, plan, "")
