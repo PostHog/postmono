@@ -345,7 +345,8 @@ def test_gates_reads_a_built_model(tmp_path: Path, capsys: pytest.CaptureFixture
     (tmp_path / "model.json").write_text(json.dumps(model))
     assert run_gates(root, "--model", str(tmp_path / "model.json")) == EXIT_FINDINGS
     first = capsys.readouterr().out.splitlines()[0]
-    assert first.startswith(f"{tmp_path / 'model.json'}: [admit] paths: 'gone/**' anchors on 'gone'")
+    # The model is a build output, so a finding names the policy file it was built from.
+    assert first.startswith("postmono.toml: [admit] paths: 'gone/**' anchors on 'gone'")
 
 
 @pytest.mark.parametrize(

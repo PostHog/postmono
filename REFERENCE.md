@@ -586,6 +586,7 @@ paths = ["pytest.ini"]
 - **`[[gates.coverage]]`.** `workflow`, `job` and `outputs` name the outputs, any of which may start a file; they are the outputs of every paths-filter step of the job, a later step's over an earlier one's. `covers` names policy glob lists by their label, the table and key, such as `[admit] paths` or `evidence 'schema' triggers`. `paths` lists more globs, read as the policy reads them. A rule needs one of the two.
 
 A built model carries `[gates]` over from the policy file like any other table, so `postmono gates --model <file>` checks the built policy's globs.
+A finding in them names `postmono.toml` under `--root`, when it is there, since the model is a build output and its globs come from that file.
 Like the rest of the policy, a key that `[gates]` does not know is refused.
 The planner does not read `[gates]`, so it changes no plan and no `policy_digest` beyond the bytes of the policy file.
 

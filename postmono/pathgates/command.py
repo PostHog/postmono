@@ -24,6 +24,8 @@ from postmono.pathgates.tracked import TrackedPaths
 
 EXIT_FINDINGS = 1
 MANIFEST = "Cargo.toml"
+# The policy file a model is built from, at the repo root.
+POLICY_FILE = "postmono.toml"
 
 
 class PolicyFile:
@@ -184,11 +186,18 @@ class GatesCommand:
         self.policy = PolicyFile(policy, model)
 
     def _policy_source(self) -> str:
-        """The policy file as a repo path when it lies under the root, so a finding names the file to edit."""
+        """The policy file as a repo path when it lies under the root, so a finding names the file to edit.
+
+        A built model is written outside the repo, often to a temporary file, and a finding there names nothing to
+        edit. Its globs come from the policy file the model was built from, so a finding names that file.
+        """
+        path = self.policy.path
+        if self.policy.model and (self.root / POLICY_FILE).is_file():
+            path = self.root / POLICY_FILE
         try:
-            return self.policy.path.resolve().relative_to(self.root.resolve()).as_posix()
+            return path.resolve().relative_to(self.root.resolve()).as_posix()
         except ValueError:
-            return str(self.policy.path)
+            return str(path)
 
     def inputs(self) -> GateInputs:
         config = self.policy.config()
