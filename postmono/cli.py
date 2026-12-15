@@ -1,10 +1,13 @@
+import os
 import sys
 import json
 import argparse
+import subprocess
 from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from postmono.compare import EXIT_DIFFERS, Engine, EngineComparison
 from postmono.config import Config, ConfigChecker, ConfigError, ConfigReader
 from postmono.explain import LaneExplainer, NameStyle, PathExplainer, StageExplainer
 from postmono.inputs import (
@@ -325,6 +328,22 @@ class Cli:
         check = commands.add_parser("check", help="check the policy file")
         check.add_argument("--root", type=Path, help="repository root; also checks every [[inputs]] unit exists")
         self._policy_arguments(check)
+        compare = commands.add_parser(
+            "compare", help="plan a branch's recent commits with two engines and report every plan that differs"
+        )
+        compare.add_argument("--root", type=Path, default=Path("."), help="the checkout whose history is replayed")
+        compare.add_argument("--base", required=True, help="the newest commit to replay")
+        compare.add_argument("--commits", type=int, default=50, help="how many first-parent commits to replay")
+        compare.add_argument("--old-engine", type=Path, required=True, help="the old postmono executable")
+        compare.add_argument("--old-root", type=Path, required=True, help="the checkout the old engine plans in")
+        compare.add_argument("--new-engine", type=Path, required=True, help="the new postmono executable")
+        for side in ("old", "new"):
+            policy = compare.add_mutually_exclusive_group(required=True)
+            policy.add_argument(f"--{side}-model", type=Path, help=f"the model the {side} engine plans with")
+            policy.add_argument(f"--{side}-config", type=Path, help=f"the policy file the {side} engine plans with")
+        compare.add_argument(
+            "--jobs", type=int, default=os.cpu_count() or 4, help="picks to run at once (default: the CPUs)"
+        )
         gates = commands.add_parser("gates", help="check the CI path gates that [gates] names against the repo")
         gates.add_argument("--root", type=Path, default=Path("."), help="repository root (default: .)")
         self._policy_arguments(gates)
@@ -382,6 +401,20 @@ class Cli:
         sys.stdout.write(f"{self._policy_path(args)}: ok\n")
         return 0
 
+    def _compare(self, args: argparse.Namespace) -> int:
+        old_policy = args.old_model or args.old_config
+        new_policy = args.new_model or args.new_config
+        old = Engine(
+            args.old_engine.resolve(), old_policy.resolve(), args.old_root.resolve(), args.old_model is not None
+        )
+        new = Engine(args.new_engine.resolve(), new_policy.resolve(), args.root.resolve(), args.new_model is not None)
+        try:
+            report = EngineComparison(args.root, args.base, args.commits, old, new, args.jobs).compare()
+        except subprocess.CalledProcessError as error:
+            raise InputError(f"git failed: {error.stderr.strip()}") from error
+        sys.stdout.write("\n".join(report.lines()) + "\n")
+        return 0 if report.passed() else EXIT_DIFFERS
+
     def run(self, argv: list[str]) -> int:
         args = self.parser.parse_args(argv)
         try:
@@ -391,6 +424,8 @@ class Cli:
                 return self._lanes(args)
             if args.command == "explain":
                 return self._explain(args)
+            if args.command == "compare":
+                return self._compare(args)
             if args.command == "gates":
                 command = GatesCommand(args.root, self._policy_path(args), args.model is not None)
                 if args.list_inputs:

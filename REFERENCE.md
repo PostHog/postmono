@@ -82,6 +82,10 @@ postmono gates --root . [--json] [--warn-only]
 
 # The files `gates` reads, for the paths that start its CI step.
 postmono gates --root . --list-inputs [--json]
+
+# Whether two engines plan a branch's recent commits alike, before an upgrade. See Comparing engines.
+postmono compare --root . --base <sha> [--commits 50] --old-engine <exe> --old-root <dir> (--old-model <file> | --old-config <file>) \
+  --new-engine <exe> (--new-model <file> | --new-config <file>) [--jobs <n>]
 ```
 
 `pick`, `lanes`, `explain`, `check` and `gates` read the policy from `<root>/postmono.toml` (`--root` defaults to `.`), or from the file that `--config` names.
@@ -94,11 +98,19 @@ Without `--evidence-dir`, every evidence source reads as missing, so the plan wi
 **Exit codes.**
 
 - `0`: `pick` wrote the plan, `explain` printed its answer, `check` found the policy valid, or `gates` found nothing, or ran with `--warn-only`.
-- `1`: a blocking check of `gates` found something.
-- `2`: no plan was written. The policy, the facts or the diff could not be read, the facts name another head than `--head`, the facts carry no `head` under `--require-stamps`, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything. `explain` exits 2 for the same policy errors, and for a path that is no relative repo path or holds a control character. `gates` exits 2 for a policy without a `[gates]` table, a file it cannot read, or a run without PyYAML.
+- `1`: a blocking check of `gates` found something, or `compare` found a plan that differs.
+- `2`: no plan was written. The policy, the facts or the diff could not be read, the facts name another head than `--head`, the facts carry no `head` under `--require-stamps`, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything. `explain` exits 2 for the same policy errors, and for a path that is no relative repo path or holds a control character. `gates` exits 2 for a policy without a `[gates]` table, a file it cannot read, or a run without PyYAML. `compare` exits 2 when git cannot list or diff the commits, or a policy's stages cannot be read.
 
 A diff line must have the status `A`, `M`, `D` or `T` and one path, relative and with no empty, `.` or `..` segment.
 So a rename line from a diff without `--no-renames` is refused, with exit 2.
+
+### Comparing engines
+
+An engine upgrade moves the planner under every run, and a repo's own tests only show that the new engine reads its policy.
+`postmono compare` replays the `--commits` first-parent commits of `--base` in `--root` through both engines: the old one plans in `--old-root`, a checkout of the old side, and the new one in `--root`, each with its own policy, a built model or a policy file.
+Each commit is planned at every stage both policies name, with and without a full pass, from `git diff --name-status --no-renames <commit>^ <commit>` and facts with no skips, and with no evidence, so an evidence-gated unit widens the same way under both.
+The policy digest in `inputs.config` is left out of the comparison, since two checkouts give two digests for the same tables.
+It prints one line with the counts, then up to ten plans that differ, each with the keys and targets that moved, and exits 1 when a plan differs, a pick fails on either side (on both sides too, so a replay where every pick fails does not pass), or a stage is in one policy only.
 
 ### Explaining a path
 

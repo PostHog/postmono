@@ -64,6 +64,13 @@ coverage, to keep blocking next to new checks it has not cleared yet. `blocking`
 1; the others print and only warn. Without it every check blocks, as before, and `--warn-only` still exits 0 for all.
 `--json` reports the blocking checks. See [Path gates](REFERENCE.md#path-gates).
 
+**`postmono compare` plans recent commits with two engines and reports what moved.** An engine upgrade moves the
+planner under every run, and PostHog's adapter carried its own replay to check a pin bump. The command replays a
+branch's last first-parent commits through an old and a new `postmono` executable, each with its own policy (a model or
+a policy file), at every stage both name, with and without a full pass, and exits 1 when any plan differs, a pick fails
+on either side, or a stage is in one policy only. The repo keeps only the part that knows which engines to compare. See
+[Comparing engines](REFERENCE.md#comparing-engines).
+
 **The parsed policy lists its path globs.** `Config.path_globs` and `LaneModel.path_globs` hold every list of repo path
 globs the policy readers read, labeled by table and key, such as `[admit] paths`, `[lanes.crates] root` or `[lanes]
 tripwires[2] paths`. A check over the policy's paths reads them instead of a list of keys kept by hand, which drifts:
