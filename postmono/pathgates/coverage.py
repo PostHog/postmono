@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from postmono.globs import GlobContainment, GlobOverlap, GlobSet, is_literal
-from postmono.pathgates.dialects import BRACE_GROUP, Braces, PicomatchGlob
+from postmono.pathgates.dialects import Braces, PicomatchGlob
 from postmono.pathgates.gates import CHANGE_TYPES, EVERY, SOME, FilterOutput
 
 
@@ -44,7 +44,7 @@ class FilterCoverage:
         """The brace options of a filter glob as repo paths, or None when one of them does not read as GlobSet reads
         it. A `**` inside a brace group spans no `/` next to the group, as in `src/{**,a}/b`, which needs `src/x/b`, so
         its expansion would claim more than the glob matches."""
-        if any("**" in group.group(1) for group in BRACE_GROUP.finditer(glob)):
+        if _globstar_in_braces(glob):
             return None
         alternatives = [alternative.removeprefix("./") for alternative in Braces(glob).expand()]
         if not all(PicomatchGlob(alternative).reads_as_globset() for alternative in alternatives):
@@ -112,3 +112,22 @@ class FilterCoverage:
             checked_per_file += 1
             missed.extend(self._missed(glob, later_excludes, outputs))
         return Coverage(missed=tuple(dict.fromkeys(missed)), proven=proven, checked_per_file=checked_per_file)
+
+
+def _globstar_in_braces(glob: str) -> bool:
+    """Whether a `**` stands inside a brace group at any depth, as in `src/{**,{a,b}}/x`."""
+    depth = 0
+    index = 0
+    while index < len(glob):
+        character = glob[index]
+        if character == "\\":
+            index += 2
+            continue
+        if character == "{":
+            depth += 1
+        elif character == "}" and depth:
+            depth -= 1
+        elif depth and glob.startswith("**", index):
+            return True
+        index += 1
+    return False

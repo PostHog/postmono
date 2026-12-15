@@ -8,8 +8,8 @@ glob matches that Cargo.toml. A glob such as `crate/*.json` selects files inside
 
 The local dependencies come from the manifests alone: `path` dependencies, and `workspace = true` dependencies that
 the closest workspace's `[workspace.dependencies]` gives a `path`, with dev, build and target dependencies, followed
-through every crate they reach. A dependency counts as covered when the gate starts for one of its tracked files for
-every change type that starts it for the crate's Cargo.toml.
+through every crate they reach. A dependency counts as covered when the gate starts for one of its own tracked files,
+not those of a crate nested in it, for every change type that starts it for the crate's Cargo.toml.
 """
 
 import tomllib
@@ -159,6 +159,16 @@ class CrateClosure:
     def __init__(self, graph: CrateGraph, tracked: TrackedPaths) -> None:
         self.graph = graph
         self.tracked = tracked
+        # Every directory with a tracked Cargo.toml. A crate's files stop at a crate nested in it, as Cargo packages
+        # them, so a gate that starts only for the nested crate does not cover the outer one.
+        self.crate_directories = [
+            str(PurePosixPath(path).parent).removeprefix(".") for path in tracked.files_named(MANIFEST)
+        ]
+
+    def _own_files(self, directory: str) -> list[str]:
+        prefix = f"{directory}/" if directory else ""
+        nested = [f"{crate}/" for crate in self.crate_directories if crate != directory and crate.startswith(prefix)]
+        return [path for path in self.tracked.files_under(directory) if not any(path.startswith(n) for n in nested)]
 
     def roots(self, gate: PathGate) -> list[str]:
         """The crates that one glob of the gate names: it anchors on the crate and matches its Cargo.toml."""
@@ -177,7 +187,7 @@ class CrateClosure:
     def _missing_change_types(self, gate: PathGate, root: str, directory: str) -> tuple[tuple[str, ...], bool]:
         """The change types that start the gate for the root's manifest but for no file in `directory`, and whether a
         negation in the gate is the reason."""
-        files = self.tracked.files_under(directory)
+        files = self._own_files(directory)
         missing: list[str] = []
         excluded = False
         for change_type in CHANGE_TYPES:

@@ -607,6 +607,8 @@ def test_crate_closure_reads_a_dependency_on_the_crate_at_the_repo_root() -> Non
     closure = CrateClosure(CargoManifests(manifests).graph(), tracked)
     assert [gap.root for gap in closure.gaps(TriggerPaths(["tools/cli/**", "src/**"]))] == []
     assert closure.gaps(TriggerPaths(["**"])) == []
+    # The cli's own files lie under the root, but they belong to the cli, so they do not cover the root crate.
+    assert [(gap.root, gap.dependency) for gap in closure.gaps(TriggerPaths(["tools/cli/**"]))] == [("tools/cli", "")]
 
 
 def test_crate_closure_follows_the_workspace_a_package_names() -> None:
@@ -693,3 +695,9 @@ def test_output_expression_refuses_what_could_start_less(old: str, new: str, ref
     assert expression != REAL_OUTPUT
     with pytest.raises(ExpressionError, match=refusal):
         OutputExpression(expression).step_outputs()
+
+
+def test_filter_coverage_checks_a_globstar_in_nested_braces_per_file() -> None:
+    # picomatch reads `src/{**,{a,b}}/x` as needing a directory between `src` and `x`, so it misses `src/x`.
+    coverage = FilterCoverage(["src/x"]).check(["src/**/x"], [FilterOutput(["src/{**,{a,b}}/x"], VETO)])
+    assert ([file.file for file in coverage.missed], coverage.proven) == (["src/x"], 0)
