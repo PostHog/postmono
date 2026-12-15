@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+**`postmono.adapters` exports `GlobContainment`.** An adapter that checks a CI path filter against the policy needs to
+show that a filter glob starts every path a policy glob admits, so a file added under the glob later stays covered.
+PostHog's adapter kept its own copy of this check. `GlobContainment(outer, inner).holds()` reads `**` as `GlobSet`
+does and answers yes only when it can show it. No plan or lane answer changes. See
+[Helpers for an adapter](REFERENCE.md#helpers-for-an-adapter).
+
+**`postmono.pathgates` checks CI path gates against the repo.** Workflow trigger paths and paths-filter outputs decide
+which CI jobs start, and nothing updates them when code moves, so a gate that names an old path stops starting its job
+with no error. PostHog's workflow lint and its adapter checked this with three glob matchers of their own; they now
+call this package and keep only their wiring. It reads globs in the picomatch, GitHub trigger and Rust `globset`
+dialects, builds gates from a parsed workflow or composite action, and finds dead globs, policy globs a filter output
+misses, Cargo dependencies a gate that names a crate misses, and contract gates that no longer start for a producer.
+PostMono has no YAML parser, so a caller passes the parsed workflow and a loader for `filters: |` text, and plugs in
+its own producer resolver and gate kinds. The planner does not use the package, so no plan or lane answer changes.
+See [Path gates](REFERENCE.md#path-gates).
+
 ## 0.4.0
 
 **One units inventory for `pick` and `lanes`, named by the families.** `lanes` used to take its units from a `units`

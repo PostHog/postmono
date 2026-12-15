@@ -653,5 +653,44 @@ PostMono has no dependencies, so a script that otherwise runs on the standard li
 
 - **`is_repo_path(path)`.** Whether `path` is spelled as git spells a repo path: relative, with no empty, `.` or `..` segment. The policy refuses any other path, because it would match nothing.
 - **`GlobOverlap(left, right).exists()`.** Whether one path can match both globs. `**` spans directories and a `[...]` class counts as any one character, so it can answer yes when no path fits both, never no when one does.
+- **`GlobContainment(outer, inner).holds()`.** Whether every path that `inner` matches, `outer` matches too, with `**` spanning directories as `GlobSet` reads it. It answers yes only when it can show it: a `[...]` class in `outer` or a `**` inside a name gives no, so the adapter falls back to checking files.
 - **`ImportGraph(imports).importers(units)`.** Each unit that imports one of `units`, directly or through other units, with its shortest hop count. `imports` maps each unit to the units it imports. The `units` themselves are left out, even on a cycle.
 - **`WatchedGraphReader(head, base).read(file, data)`.** The parsed `watched` answer (format 2) as a `WatchedGraph`: `imports`, each group's imported groups, and `isolated`, the groups that pass the level. It requires what `pick` requires of the whole answer except `covers` (see [Graph evidence](#graph-evidence)): clean, complete, a closure for every group. It also requires the `head` stamp, and a `base` stamp only when the answer carries one. Anything less raises `WatchedGraphError`, which the adapter reads as unknown.
+
+### Path gates
+
+A CI path gate is a path list that decides whether a CI job starts: a workflow trigger's `paths` and `paths-ignore`, or one output of a paths-filter step.
+Nothing updates a gate when code moves, so a gate that names an old path stops starting its job with no error.
+`postmono.pathgates` reads gates in the glob dialects CI runs them in, and checks them against the repo, so an adapter keeps only its wiring: which files to read, which gate guards what, and how to report.
+The planner does not use it, and it is the one module that may name a CI system; no module names a repo.
+Its `__all__` is public on the same terms as `postmono.adapters`.
+
+Every check is a function of values: the tracked files, the parsed workflows and the manifest texts that the adapter reads.
+PostMono has no YAML parser, so the adapter parses each workflow and passes a loader for the YAML text of a `filters: |` block. A loader that cannot read the text returns None, and the step then has no outputs.
+
+Globs, in `postmono.pathgates.dialects`:
+
+- **`PicomatchGlob(glob).match(path)`.** As a paths-filter action reads it: picomatch with `dot: true`, braces and extglob groups. A `!` negation matches nothing; the gate decides what it removes. `reads_as_globset()` says whether `GlobSet` reads the glob alike, which is what lets a check compare it with a policy glob by its text.
+- **`GithubGlob(glob).match(path)`.** As GitHub reads a trigger path: `?` makes the character before it optional, `+` repeats it, and braces and parentheses are literal. `unsupported()` says why a glob written for picomatch matches nothing there.
+- **`RustGlob(glob).match(path)`.** As the Rust `globset` crate's `Glob::new` reads it: `*` and `?` cross `/`.
+- **`anchor(glob)`.** The fixed leading path up to the first segment with a special character in any dialect, or `""`.
+- **`rebase(base, glob)`.** A glob written relative to the directory `base` as a repo path, or None when it leaves the repo.
+- **`is_negated(glob)`.** A leading `!` that negates the whole glob, not an extglob group.
+- **`Braces(glob)`.** `expand()` gives one glob per brace option, nested groups too; `matrix()` gives each combination with the option it picked from each group. Both share a budget of 256 alternatives and give the glob back whole over it.
+
+Gates and readers:
+
+- **`TriggerPaths(paths, paths_ignore)`** and **`FilterOutput(entries)`.** The two gate kinds. Each answers `fires(path, change_type)`, `excluded(path, change_type)` (a positive glob selects the path but a negation removes it), `positive_globs()`, `alternatives(glob)` and `glob_matches(glob, path)` in its own dialect; `PathGate` names that protocol. Trigger globs apply in order and ignore the change type. A filter output's `!` entries veto wherever they stand, and an entry such as `{"added|modified": "src/**"}` matches only those change types. `CHANGE_TYPES` lists the three types.
+- **`WorkflowReader(source, workflow, load_yaml)`.** One parsed workflow: `events()`, `trigger(event)`, `pull_request_starts(path, change_type)` for `pull_request` and `pull_request_target`, `jobs()`, `filter_steps()`, `job_filters(job)`, `gates()` (each trigger's `paths` and each filter output, as `LocatedGate`) and `path_globs()` (every trigger and filter glob, as `PathGlob`). A step with a `parallel` list counts as the steps in it.
+- **`ActionReader(source, action, load_yaml)`.** The same for the steps of a composite action.
+- **`FilterStep`.** One paths-filter step: `location`, `job`, `with_` for inputs a copy of the action adds, `filters`, `outputs()`, `gates()` and `path_globs()`. `is_paths_filter(uses, with_)` says whether a step runs one.
+- **`TrackedPaths(files)`.** The tracked files and every directory that holds one: `in`, `files_under(directory)` and `files_named(name)`.
+
+Checks:
+
+- **`DeadGlobs(tracked).findings(path_globs)`.** A `DeadGlob` for each glob whose anchor is no tracked file or directory, one per brace option that no combination keeps alive, and an `UnreadableGlob` for a trigger glob with braces or an extglob group. A glob with no anchor, a negation and a `${{ }}` expression are not checked. `PathGlob.base` is the directory a relative glob starts from.
+- **`FilterCoverage(tracked).check(globs, outputs)`.** The files that the policy globs `globs` admit, read as `GlobSet` reads them, and that none of `outputs` starts for some change type, as `MissedFile`s in a `Coverage`. A glob that an output contains passes without reading files: an include without change types contains it, and each exclude that could veto one of its paths lies inside a `!` glob that follows it. Otherwise every tracked file the glob admits is checked, or the glob itself when it has no wildcard.
+- **`CrateClosure(graph, tracked).gaps(gate)`.** For each crate the gate names, a `ClosureGap` for each local crate it depends on, directly or not, that the gate starts for on no tracked file, per change type, and whether a negation is why. A glob names a crate when it anchors on the crate's directory and matches its `Cargo.toml`.
+- **`CargoManifests(texts)`.** The repo's `Cargo.toml` texts by path: `graph()` gives the `CrateGraph` of `path` and workspace `path` dependencies, dev, build and target tables included, and `members(workspace)` each member's package name with its manifest path.
+- **`ContractRegistry().read(text)`.** A TOML registry of `[[contracts]]` tables, with `name`, `why`, `producers`, `gates` and an optional `consumer_crates`, as a `Registry` of `Contract`s and problems. An unknown key is a problem, since a misspelled key reads as absent.
+- **`ContractChecker(resolver, kinds, crates, workspace).check(contract)`.** The problems of one contract, and the files whose change must run the check: the producers' files and the consumer crates' manifests. `resolver` is the adapter's `ProducerResolver`, which turns a producer reference into a `Producer`, its files and any problem, since PostMono parses no application code. Each gate reference goes to the first `GateKind` that claims it, which says for which producer files the gate does not start, or raises `GateError` when the reference names no gate. `WorkflowGateKind(workflows, directories)` reads `<workflow>` and `<workflow>#<job>.<output>`: a pull request that modifies the file must start the workflow, and the output when one is named.

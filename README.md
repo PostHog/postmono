@@ -173,7 +173,7 @@ The rules sit in the policy's `[lanes]` table, and the same safety rule holds: a
 
 These rules hold for every change to the core:
 
-- **The core names no repo, CI system, merge queue or stage.** `tests/test_pick.py::test_core_names_no_repo_and_no_stage` checks the Python sources. A repo specific belongs in the repo's `postmono.toml` or in a producer.
+- **The core names no repo, CI system, merge queue or stage.** `tests/test_pick.py::test_core_names_no_repo_and_no_stage` checks the Python sources. A repo specific belongs in the repo's `postmono.toml` or in a producer. `postmono/pathgates/` reads CI files for an adapter, so it may name the CI syntax it reads, never a repo, and the planner does not import it.
 - **The core uses the standard library only.** A repo installs it next to its own pinned tools, so a dependency could clash with the repo's pins and would slow every CI job that installs PostMono.
 - **Code that decides is a functional core, and I/O stays in a thin shell.** The core decides: it plans, selects lanes, and parses the policy, evidence, facts and diffs. It takes values and returns values, with no git, disk, subprocess, network or environment access. The shell reads, calls the core, and writes. Tests call the core directly over many cases, such as property tests or differential runs against an oracle, and give the shell a few wiring tests. A core that plans in memory keeps the suite fast enough to check far more cases than a run that sets up a repo on disk. Apply it pragmatically:
   - It is for logic that decides something and needs checking against many cases. Thin glue, one-shot scripts and code that only moves bytes stay as they are.
@@ -207,6 +207,8 @@ The code, in `postmono/`:
 - `explain.py`: `postmono explain`, which rules decide a path.
 - `lanes.py`, `lanes_model.py`, `lane_facts.py`: `postmono lanes`, with the lane engine, the `[lanes]` table and the lane facts.
 - `globs.py`, `paths.py`: glob matching and repo path checks.
+- `adapters.py`: the checks an adapter calls, so its answers match the core's.
+- `pathgates/`: CI path gates and the checks over them, for an adapter. The planner does not import it.
 
 The tests, in `tests/`:
 
