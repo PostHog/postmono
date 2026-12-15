@@ -108,3 +108,69 @@ class GlobOverlap:
             return overlap(left[i], right[j]) and step(i + 1, j + 1)
 
         return step(0, 0)
+
+
+class GlobContainment:
+    """Whether every path that `inner` matches, `outer` matches too, with `**` spanning directories as in GlobSet.
+
+    It answers yes only when it can show it, so a no can be wrong but a yes cannot. It does not read a `[...]` class in
+    `outer`, nor a `**` inside a name, and answers no for them.
+    """
+
+    CLASS = "[]"
+
+    def __init__(self, outer: str, inner: str) -> None:
+        self.outer = outer
+        self.inner = inner
+
+    def _tokens(self, name: str) -> list[str] | None:
+        """The characters of a name, with a `[...]` class as one token. None for a class that does not close."""
+        tokens: list[str] = []
+        index = 0
+        while index < len(name):
+            if name[index] != "[":
+                tokens.append(name[index])
+                index += 1
+                continue
+            end = name.find("]", index + 1)
+            if end == -1:
+                return None
+            tokens.append(self.CLASS)
+            index = end + 1
+        return tokens
+
+    def _name_contains(self, outer: str, inner: str) -> bool:
+        outer_tokens, inner_tokens = self._tokens(outer), self._tokens(inner)
+        if outer_tokens is None or inner_tokens is None or self.CLASS in outer_tokens:
+            return False
+
+        @cache
+        def step(i: int, j: int) -> bool:
+            if i == len(outer_tokens):
+                return j == len(inner_tokens)
+            if outer_tokens[i] == "*":
+                return step(i + 1, j) or (j < len(inner_tokens) and step(i, j + 1))
+            if j == len(inner_tokens) or inner_tokens[j] == "*":
+                return False
+            if outer_tokens[i] == "?":
+                return step(i + 1, j + 1)
+            return outer_tokens[i] == inner_tokens[j] and step(i + 1, j + 1)
+
+        return step(0, 0)
+
+    def holds(self) -> bool:
+        outer, inner = self.outer.split("/"), self.inner.split("/")
+        if any("**" in name and name != "**" for name in (*outer, *inner)):
+            return False
+
+        @cache
+        def step(i: int, j: int) -> bool:
+            if i == len(outer):
+                return j == len(inner)
+            if outer[i] == "**":
+                return step(i + 1, j) or (j < len(inner) and step(i, j + 1))
+            if j == len(inner) or inner[j] == "**":
+                return False
+            return self._name_contains(outer[i], inner[j]) and step(i + 1, j + 1)
+
+        return step(0, 0)

@@ -1,8 +1,16 @@
+from pathlib import PurePosixPath
 from typing import Any
 
 import pytest
 
-from postmono.adapters import GlobOverlap, ImportGraph, WatchedGraphError, WatchedGraphReader, is_repo_path
+from postmono.adapters import (
+    GlobContainment,
+    GlobOverlap,
+    ImportGraph,
+    WatchedGraphError,
+    WatchedGraphReader,
+    is_repo_path,
+)
 
 HEAD = "1" * 40
 BASE = "2" * 40
@@ -29,6 +37,37 @@ def test_is_repo_path(path: str, expected: bool) -> None:
 def test_glob_overlap(left: str, right: str, expected: bool) -> None:
     assert GlobOverlap(left, right).exists() is expected
     assert GlobOverlap(right, left).exists() is expected
+
+
+@pytest.mark.parametrize(
+    ("outer", "inner", "contained"),
+    [
+        ("lib/**", "lib/api/*.py", True),
+        ("**/*.md", "docs/**/*.md", True),
+        ("**", "apps/*/skills/**", True),
+        ("*.py", "[ab].py", True),
+        ("a?.py", "ab.py", True),
+        ("lib/*", "lib/**", False),
+        ("lib/**/*", "lib/**", False),
+        ("apps/*/skills/**", "apps/**/skills/**", False),
+        ("a?.py", "a*.py", False),
+        ("[ab].py", "a.py", False),
+        ("[ab].py", "[cd].py", False),
+        ("lib/a**", "lib/ab", False),
+    ],
+)
+def test_glob_containment_proves_what_it_can(outer: str, inner: str, contained: bool) -> None:
+    assert GlobContainment(outer, inner).holds() is contained
+
+
+def test_glob_containment_never_proves_a_glob_that_matches_more() -> None:
+    globs = ["**", "**/*.md", "a/**", "a/*", "a/**/*", "a/*.py", "a/?.py", "a/[bc].py", "*/b/**", "a/**/b/*"]
+    paths = ["a", "a/b", "a/b.py", "a/c.md", "a/b/c.py", "a/b/c.md", "a/x/b/c.py", "d/b/e.md", "ab.py"]
+    proven = [(outer, inner) for outer in globs for inner in globs if GlobContainment(outer, inner).holds()]
+    assert len(proven) > len(globs)
+    for outer, inner in proven:
+        for path in paths:
+            assert not PurePosixPath(path).full_match(inner) or PurePosixPath(path).full_match(outer), (outer, inner)
 
 
 def test_import_graph_names_importers_at_any_depth_less_the_seeds() -> None:

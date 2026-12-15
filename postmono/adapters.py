@@ -7,11 +7,19 @@ the package may change in any release. REFERENCE.md lists them under "Helpers fo
 from dataclasses import dataclass
 from typing import Any
 
-from postmono.globs import GlobOverlap
+from postmono.globs import GlobContainment, GlobOverlap
 from postmono.inputs import EvidenceReader, ImportGraph, Revisions, WatchedAnswerReader
 from postmono.paths import is_repo_path
 
-__all__ = ["GlobOverlap", "ImportGraph", "WatchedGraph", "WatchedGraphError", "WatchedGraphReader", "is_repo_path"]
+__all__ = [
+    "GlobContainment",
+    "GlobOverlap",
+    "ImportGraph",
+    "WatchedGraph",
+    "WatchedGraphError",
+    "WatchedGraphReader",
+    "is_repo_path",
+]
 
 
 class WatchedGraphError(Exception):
