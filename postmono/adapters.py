@@ -150,14 +150,19 @@ class UvSources:
         return len(parts) == len(names) and all(fnmatchcase(name, part) for part, name in zip(parts, names))
 
     def _workspace(self, directory: str) -> tuple[str, dict[str, str]] | None:
-        """The workspace root that holds `directory`, and its members by normalized project name, or None."""
+        """The workspace that `directory` belongs to, as its root and its members by normalized project name, or None.
+        Only the closest workspace above is looked at, and a project it does not list, or excludes, belongs to none,
+        as uv reads it."""
         candidate = directory
         while True:
             pyproject = self.load(self._file(candidate))
             workspace = self._uv(pyproject).get("workspace") if pyproject is not None else None
             if isinstance(workspace, Mapping):
+                directories = [candidate, *self._member_directories(candidate, workspace)]
+                if directory not in directories:
+                    return None
                 members: dict[str, str] = {}
-                for member in [candidate, *self._member_directories(candidate, workspace)]:
+                for member in directories:
                     loaded = self.load(self._file(member))
                     project = loaded.get("project") if loaded is not None else None
                     name = project.get("name") if isinstance(project, Mapping) else None
@@ -184,7 +189,7 @@ class UvSources:
         path = entry.get("path")
         if not isinstance(path, str):
             raise UvSourcesError(f"{where} has no path")
-        return self._join(directory, path.rstrip("/"), where)
+        return self._join(directory, path, where)
 
     def _sources(self, directory: str) -> list[str]:
         """The directories that the project in `directory` names in its sources, its workspace root's first."""

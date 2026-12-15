@@ -131,7 +131,7 @@ ROOT_PYPROJECT = """
 name = "app"
 
 [tool.uv.workspace]
-members = ["packages/*", "tools/owners"]
+members = ["packages/*", "tools/owners", "libs/shared"]
 exclude = ["packages/scratch"]
 
 [tool.uv.sources]
@@ -182,11 +182,20 @@ def test_uv_sources_name_the_repo_root_as_the_empty_path() -> None:
         ("owners_yaml = { workspace = true }", "other = { workspace = true }", "names no workspace member"),
         ('{ path = "rust/vm/python/" }', '{ path = "../vm" }', "no path inside the repo"),
         ('{ path = "rust/vm/python/" }', '{ path = "/opt/vm" }', "no path inside the repo"),
+        ('{ path = "rust/vm/python/" }', '{ path = "/" }', "no path inside the repo"),
         ('{ path = "rust/vm/python/" }', "{ editable = true }", "has no path"),
-        ('"tools/owners"]', '"tools/missing"]', "tools/missing/pyproject.toml names no project"),
+        ('"tools/owners",', '"tools/missing",', "tools/missing/pyproject.toml names no project"),
         ('vm = { path = "rust/vm/python/" }', 'vm = "rust/vm"', "is not a table"),
     ],
-    ids=["unknown-member", "path-outside-repo", "absolute-path", "no-path", "member-without-project", "not-a-table"],
+    ids=[
+        "unknown-member",
+        "path-outside-repo",
+        "absolute-path",
+        "filesystem-root",
+        "no-path",
+        "member-without-project",
+        "not-a-table",
+    ],
 )
 def test_uv_sources_refuse_a_source_they_cannot_place(old: str, new: str, refusal: str) -> None:
     assert old in ROOT_PYPROJECT
@@ -198,3 +207,12 @@ def test_uv_sources_refuse_a_source_they_cannot_place(old: str, new: str, refusa
 def test_uv_sources_need_the_pyproject_list_for_a_member_glob() -> None:
     with pytest.raises(UvSourcesError, match="is a glob"):
         UvSources(lambda path: tomllib.loads(UV_FILES[path]) if path in UV_FILES else None).directories()
+
+
+def test_uv_sources_give_a_project_outside_the_members_no_workspace() -> None:
+    # packages/scratch is excluded, so it is a project of its own: it gets no root sources and no workspace members.
+    files = {**UV_FILES, "packages/scratch/pyproject.toml": '[project]\nname = "scratch"\n'}
+    assert uv_sources(files).directories("packages/scratch") == []
+    files["packages/scratch/pyproject.toml"] += "[tool.uv.sources]\ncore = { workspace = true }\n"
+    with pytest.raises(UvSourcesError, match="names no workspace member"):
+        uv_sources(files).directories("packages/scratch")
