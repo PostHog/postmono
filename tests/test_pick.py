@@ -498,6 +498,7 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
             GLOB_WITH + 'ids = { "libs/delta" = "delta/lib" }',
             "'delta/lib', which is no plain name",
         ),
+        ('units = ["gamma"]', 'units = ["gamma"]\ncontract = "yes"', "contract must be true or false"),
     ],
     ids=[
         "unknown-kind",
@@ -546,6 +547,7 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
         "unit-ids-directory-no-glob-matches",
         "unit-ids-directory-leaves-root",
         "unit-id-not-a-plain-name",
+        "inputs-contract-not-a-bool",
     ],
 )
 def test_config_check_refuses_unsound_policy(old: str, new: str, message: str, tmp_path: Path) -> None:

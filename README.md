@@ -143,7 +143,7 @@ The plan gives every unit (a directory whose tests run as one job) and every sui
 The reasons are obligations, and the four you meet most are these:
 
 - `changed`: your change touched a file of this unit.
-- `dependent`: this unit imports the unit you changed.
+- `dependent`: this unit imports the unit you changed. A data file that a unit builds in, an `[[inputs]]` path with `contract = true`, counts here as a change to that unit.
 - `unit_cascade`: you changed a unit that is not isolated, so other code may use any of its files and the change can reach any test. Every unit and suite gets this reason. A change to the public files of an isolated unit gives it to the suites.
 - `uncertain`: PostMono cannot tell what your change reaches, for example because some evidence is missing or no rule covers a changed file. So the test runs.
 

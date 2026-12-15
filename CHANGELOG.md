@@ -16,6 +16,15 @@ matches, or an id that is not one plain name, is refused; `check --root` also re
 unit. `policy_digest` covers `ids` once a policy sets it. A policy without the key plans and claims what it did, with
 the same digest. See [The policy file](REFERENCE.md#the-policy-file).
 
+**An `[[inputs]]` row with `contract = true` reaches the readers' importers.** A row gave its readers an `input`
+obligation and walked no importer, so a file that code embeds when it compiles, which changes what every importer of
+the reader builds, ran the reader alone. With `contract = true` the path is part of each reader's contract: an
+isolated reader's importers get `dependent` or `transitive_dependent` and the suites a `unit_cascade`, and a
+non-isolated reader cascades as for a change to its own code. It only adds obligations, and a row without the key plans
+what it did. A graph built from package manifests needs no new key to make every file of a unit a contract change:
+its `covers` lists only the manifests, so every other file is outside it, and a deleted source file widens nothing.
+The reference now says so. See [Obligations](REFERENCE.md#2-obligations) and [Graph evidence](REFERENCE.md#graph-evidence).
+
 **`postmono.adapters` exports `GlobContainment`.** An adapter that checks a CI path filter against the policy needs to
 show that a filter glob starts every path a policy glob admits, so a file added under the glob later stays covered.
 PostHog's adapter kept its own copy of this check. `GlobContainment(outer, inner).holds()` reads `**` as `GlobSet`

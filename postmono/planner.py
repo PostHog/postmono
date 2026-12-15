@@ -152,6 +152,8 @@ class ObligationBuilder:
         self.placed_by: dict[str, str] = {}
         self.shared_changed = False
         self.triggered: dict[str, list[str]] = {}
+        # The changed files each unit reads through a `contract = true` [[inputs]] row, which count as its contract.
+        self.contract_inputs: dict[str, list[str]] = {}
         self.importers_walked = False
 
     def build(self) -> Obligations:
@@ -163,6 +165,7 @@ class ObligationBuilder:
             self._place(file, unit_files, shared_files, data_applies=True)
         self._join(unit_files, shared_files)
         self._links(unit_files, shared_files)
+        self._place_contract_inputs(unit_files)
         for file in self.unclaimed:
             self._uncertain_all(Cause.UNCLAIMED_FILE, file, [file])
         tests_only = self._tests_only(unit_files, shared_files)
@@ -294,11 +297,24 @@ class ObligationBuilder:
                 if unit not in self.unit_ids:
                     raise ConfigError(f"[[inputs]] names {unit!r}, which is no unit directory")
                 self.obligations.add(unit, "input", [file])
+                if rule.contract:
+                    self.contract_inputs.setdefault(unit, []).append(file)
         for source in self.config.evidence_of_kind("reach"):
             if source.triggers.match(file):
                 claimed = True
                 self.triggered.setdefault(source.name, []).append(file)
         return claimed
+
+    def _place_contract_inputs(self, unit_files: dict[str, list[str]]) -> None:
+        """Places each changed file of a `contract = true` [[inputs]] row as a file of each unit that reads it.
+
+        The reader builds the file into what its importers use, as code that embeds it at compile time does, so a
+        change to it reaches the importers as a change to the reader's contract does. A file `[units] data` matches
+        still cascades from its readers here: the row asks for it, and only its owner skips the cascade.
+        """
+        for unit, files in sorted(self.contract_inputs.items()):
+            placed = unit_files.setdefault(unit, [])
+            placed += [file for file in dict.fromkeys(files) if file not in placed]
 
     def _may_stand_beside_tests(self, unit_file: str) -> bool:
         if self.config.tests.match(unit_file):
@@ -365,10 +381,14 @@ class ObligationBuilder:
         # The watched set comes from the head tree, so it cannot name a deleted file. Every deleted file of the unit,
         # a test file included, counts as a contract change, which is what turbo-discover.js does for a product. A
         # watched test file counts too: turbo-discover.js counts any changed file in the watched set, tests included.
+        contract_inputs = self.contract_inputs.get(owner, [])
         contract = [
             file
             for file in files
-            if file in self.changes.deleted or file in watched or (file in code and not graph.covers.match(file))
+            if file in self.changes.deleted
+            or file in watched
+            or file in contract_inputs
+            or (file in code and not graph.covers.match(file))
         ]
         for file in contract:
             for suite_id in self.suite_ids:

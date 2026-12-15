@@ -39,7 +39,7 @@ Every command but `compare` reads one [policy file](#the-policy-file); `compare`
 | witness        | The files or reasons behind an obligation. `--explain` prints them after each kind.                                                                                                                                                                    |
 | isolated unit  | A unit that other targets can reach only through a fixed list of its files, its watched files. The graph evidence says which units are isolated. A change to any other file of the unit reaches no other target, unless a `[shared]` file changed too. |
 | watched files  | The files of an isolated unit that other code may import or load, as the graph evidence lists them per unit. A unit that is not isolated has no such list: other code may use any of its files.                                                        |
-| contract       | The part of an isolated unit whose change can reach the unit's importers: its watched files, any deleted file, and any file the graph does not cover. A change to one of them is a contract change.                                                    |
+| contract       | The part of an isolated unit whose change can reach its importers: its watched files, any deleted file, any file the graph does not cover, and its `[[inputs]]` paths with `contract = true`. A change to one is a contract change.                    |
 | cascade        | Running more than the changed unit, because the change can reach other targets. The three cascade kinds are `test_cascade`, `unit_cascade` and `model_cascade`.                                                                                        |
 | graph          | Evidence of kind `graph`: which units are isolated, their watched files, and which unit imports which.                                                                                                                                                 |
 | selector       | Evidence of kind `selector`: a tool's answer about which test files a change needs (its subset), whether it sees cascades, and whether it requests a full run. Only an `ok` answer is trusted.                                                         |
@@ -151,7 +151,7 @@ The policy file has these tables:
 | `[suites.<id>]` | One suite: its `variants`, its selector (`subset_from`), and `empty_ok`, `empty_ok_beside` and `subset_needs` for empty subsets.                                                              |
 | `[shared]`      | `paths`: code outside the units that any unit can import, so a change to it walks the graph and asks the selector.                                                                            |
 | `[run_all]`     | `paths`: files whose change runs every target, such as lock files or the policy itself.                                                                                                       |
-| `[[inputs]]`    | One row per data path, with the `units` that read it, for readers that the import graph cannot see.                                                                                           |
+| `[[inputs]]`    | One row per data path, with the `units` that read it, for readers the import graph cannot see. `contract = true` makes the path part of each reader's contract.                               |
 | `[evidence]`    | One entry per evidence source: its `kind` (`graph`, `selector`, `reach` or `links`), its `file` name, and `triggers` for a reach.                                                             |
 | `[model]`       | `builder`: the command that builds the full policy from this file and the repo. See [Policies built from the repo](#policies-built-from-the-repo).                                            |
 | `[[stages]]`    | One entry per stage: its `name`, `everything = true` for a stage that runs everything, and its `defer` and `after_full_pass` rows.                                                            |
@@ -210,7 +210,12 @@ An admitted file that no rule claims is `uncertain` for every target.
 `outside_selector` and the three cascade kinds are the kinds that a trusted selector's subset can narrow.
 A file matching `[units] data` claims its owner and its `[[inputs]]` readers, and starts no cascade.
 
-The plan walks importers in the graph when a non-isolated unit has a placed file, when an isolated unit's contract changed, or when a `[shared]` file changed.
+An `[[inputs]]` row with `contract = true` names a path that its readers build into what their importers use, such as a file that code embeds when it compiles.
+A change to that path is then also a change of each reader: of its contract when the reader is isolated, and of the reader as a whole otherwise.
+So it reaches the readers' importers and cascades as a change to the reader's own code does, even when the path matches `[units] data`.
+Without the key, a reader gets its `input` obligation and nothing walks its importers.
+
+The plan walks importers in the graph when a non-isolated unit has a placed file, when an isolated unit's contract changed, when a reader of a `contract = true` input changed, or when a `[shared]` file changed.
 When a `[shared]` file changed too, any changed file of an isolated unit reaches its importers, contract or not.
 The finer rules for test cascades, deletions, links and empty subsets are in [Edge cases](#edge-cases).
 
@@ -299,6 +304,11 @@ The file needs a `units` table with `isolated` true or false on every entry, a `
 Without them the graph reads as malformed, which widens the plan.
 A graph whose `units` or `imports` names a unit with no directory, as a key or an imported unit, is unusable: every cascade it would decide is `uncertain`, and the plan's evidence entry names the unit.
 A changed file under a unit the `units` table leaves out, when `covers` matches it, makes every unit and suite `uncertain`, since nothing says whether that unit is isolated.
+
+A graph built from package manifests, such as one a build tool writes from its dependency table, reads no source file.
+Its `covers` then lists only the manifests, and each isolated unit's `watched` list holds its own manifest.
+Every other file of the unit is then outside `covers`, so a change to any of its files, deleted ones included, is a contract change and reaches its importers.
+A deleted source file widens nothing, since `covers` leaves it out and no import edge can name it ([Deleted files](#deleted-files)); a deleted manifest still makes every unit `uncertain`.
 
 The graph file may instead be a `watched` answer in format 2.
 Hoglint's `hoglint watched --level <level>` is one producer that writes it:

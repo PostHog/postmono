@@ -406,6 +406,13 @@
             }
         }
     },
+    "contract_input_review": {
+        "stage": "review",
+        "diff": ["M\tapps/alpha/catalog/items.py"],
+        "policy_edits": [
+            ["units = [\"gamma\"]", "units = [\"gamma\"]\ncontract = true"]
+        ]
+    },
     "core_skipped_review": {
         "facts": {
             "stage": "review",
@@ -879,6 +886,39 @@
         "evidence": {
             "links.json": {
                 "format": 1
+            }
+        }
+    },
+    "manifest_graph_delta_source_review": {
+        "stage": "review",
+        "diff": ["M\tlibs/delta/internal.py", "D\tlibs/delta/old.py"],
+        "evidence": {
+            "graph.json": {
+                "format": 1,
+                "complete": true,
+                "covers": ["**/manifest.toml"],
+                "units": {
+                    "alpha": {
+                        "isolated": false,
+                        "watched": []
+                    },
+                    "beta": {
+                        "isolated": false,
+                        "watched": []
+                    },
+                    "gamma": {
+                        "isolated": true,
+                        "watched": ["apps/gamma/manifest.toml"]
+                    },
+                    "delta": {
+                        "isolated": true,
+                        "watched": ["libs/delta/manifest.toml"]
+                    }
+                },
+                "imports": {
+                    "alpha": ["delta"],
+                    "beta": ["alpha", "gamma"]
+                }
             }
         }
     },

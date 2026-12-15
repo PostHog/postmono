@@ -40,7 +40,7 @@ ADMIT_KEYS = ("paths", "start_only", "runtime", "joins")
 UNITS_KEYS = ("glob", "ids", "tests", "models", "data", "tests_beside", "subset_from", "testless")
 SUITE_KEYS = ("variants", "subset_from", "empty_ok", "empty_ok_beside", "subset_needs")
 PATHS_KEYS = ("paths",)
-INPUT_KEYS = ("path", "units")
+INPUT_KEYS = ("path", "units", "contract")
 EVIDENCE_KEYS = ("kind", "file", "triggers")
 STAGE_KEYS = ("name", "defer", "after_full_pass", "everything")
 ROW_KEYS = (
@@ -140,6 +140,8 @@ class InputRule:
     path: str
     paths: GlobSet
     units: tuple[str, ...]
+    # The path is part of each reader's contract, so a change to it also reaches the readers' importers.
+    contract: bool
 
 
 @dataclass(frozen=True)
@@ -452,7 +454,8 @@ class ConfigReader(TableReader):
         units = self._strings(table, "units", where)
         if not units:
             raise ConfigError(f"{where} names no units")
-        return InputRule(path=path, paths=GlobSet(paths), units=tuple(units))
+        contract = self._flag(table, "contract", where)
+        return InputRule(path=path, paths=GlobSet(paths), units=tuple(units), contract=contract)
 
     def _evidence(self, name: str, table: Any) -> EvidenceSource:
         where = f"evidence {name!r}"
