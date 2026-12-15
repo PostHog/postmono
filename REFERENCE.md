@@ -1,7 +1,16 @@
 # PostMono reference
 
-The full reference for [PostMono](README.md): the terms, the commands, the policy format, how a plan is made, the evidence, facts and plan formats, the edge cases, and how a repo adopts PostMono.
+The full reference for [PostMono](README.md): every term, command, format and rule.
 Start with the [README](README.md) to learn what PostMono does and why a change ran the tests it ran.
+
+All commands read one [policy file](#the-policy-file). Find the rest by what you work on:
+
+- **Picking tests** (`pick`): [How a plan is made](#how-a-plan-is-made), then its inputs, [Evidence](#evidence) and [facts.json](#factsjson), its output, [plan.json](#planjson), and the [Edge cases](#edge-cases).
+- **Merge-queue lanes** (`lanes`): [Lanes](#lanes).
+- **CI path filters** (`gates`): [Path gates](#path-gates).
+- **One path** (`explain`): [Explaining a path](#explaining-a-path).
+- **The policy** (`check`): [Checking the policy](#checking-the-policy).
+- **Adopting PostMono in a repo**: [Writing an adapter](#writing-an-adapter).
 
 ## Glossary
 
@@ -53,6 +62,8 @@ Start with the [README](README.md) to learn what PostMono does and why a change 
 | domain ref     | In a lane list, `domain:<name>` stands for the lanes of that domain. Any other ref names lanes itself: a target (`core`), a family member (`svc:api`), a family wildcard (`svc:*`) or a path segment (`svc:{1}`).                                      |
 | partition      | `[lanes.partition]`: a tree under its `root` whose files claim the lanes a `lane_map` fact gives them, or their owner lane when the map leaves them out. A file the map cannot place, or an unknown map, claims every partition lane.                  |
 | crate          | An entry of the crate inventory fact: a name, a directory under `[lanes.crates] root`, a binding flag and the binding kinds. A file in a crate claims the crate's family lane and the crates the closure answer says it reaches.                       |
+| path gate      | A path list that decides whether a CI job starts: a workflow trigger's `paths` and `paths-ignore`, or one output of a paths-filter step. See [Path gates](#path-gates).                                                                                |
+| reader         | Code that takes facts from a file of the repo. PostMono has readers for formats many repos share, and an adapter has them for sources that are one repo's own. A producer differs: it is a tool that writes an evidence file.                          |
 | adapter        | The repo's own code that builds or checks the policy from its sources and writes the evidence. It is the `[model] builder` when the policy is built from the repo. See [Writing an adapter](#writing-an-adapter).                                      |
 | model monorepo | The invented repo in `tests/model_monorepo/` that the tests and the examples plan against. Its unit, suite and stage names differ from any real repo's on purpose.                                                                                     |
 | `chooser`      | The model monorepo's selector evidence source. Its units and its `core` suite take their subsets from it.                                                                                                                                              |
@@ -704,16 +715,20 @@ A rule that widens is safe by the trust rule and only costs runs. A rule that na
 
 ## Writing an adapter
 
-The core owns the planning rules. Everything that knows a particular repo lives in that repo:
+PostMono owns the planning rules and the readers for formats that many repos share.
+Everything that knows a particular repo lives in that repo:
 
-| Concern                                                               | The core (this package)      | The repo (its `postmono.toml`, producers and CI)       |
-| --------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------ |
-| Obligation kinds, the trust rule, stage deferral, the plan format     | yes                          | no                                                     |
-| The config check (every deferral lands in a stage that runs it)       | yes                          | no                                                     |
-| Unit globs, paths, stage names, suite and variant names               | no                           | yes, as data in `postmono.toml`                        |
-| Which stage the current run is (events, labels, kill switch, history) | no                           | yes: the job that holds the tokens writes `facts.json` |
-| Evidence production (import graph, test selector, reach scans)        | no                           | yes: each producer writes its documented format        |
-| Scheduling, sharding, running, outcome scoring                        | no                           | yes                                                    |
+| Concern                                                                                          | PostMono (this package) | The repo (its `postmono.toml`, adapter, producers and CI) |
+| ------------------------------------------------------------------------------------------------ | ----------------------- | --------------------------------------------------------- |
+| Obligation kinds, the trust rule, stage deferral, the plan format                                | yes                     | no                                                        |
+| The config check (every deferral lands in a stage that runs it)                                  | yes                     | no                                                        |
+| Unit globs, paths, stage names, suite and variant names                                          | no                      | yes, as data in `postmono.toml`                           |
+| Which stage the current run is (events, labels, kill switch, history)                            | no                      | yes: the job that holds the tokens writes `facts.json`    |
+| Reading formats many repos share (GitHub Actions workflows, paths-filter steps, Cargo manifests) | yes                     | no                                                        |
+| Which CI files to read, and how the repo's paths-filter copies combine entries                   | no                      | yes, as data in the `[gates]` table                       |
+| Reading a source only this repo has (its test config, its CI job matrix)                         | no                      | yes: a reader in the adapter                              |
+| Evidence production (import graph, test selector, reach scans)                                   | no                      | yes: each producer writes its documented format           |
+| Scheduling, sharding, running, outcome scoring                                                   | no                      | yes                                                       |
 
 A repo that adopts PostMono:
 
@@ -722,10 +737,12 @@ A repo that adopts PostMono:
 3. Writes `facts.json` from the job that knows the stage.
 4. Runs `pick`, and runs everything when `pick` exits nonzero or writes no plan. PostHog's adapter README shows one such job in [How it runs in CI](https://github.com/PostHog/posthog/blob/master/tools/postmono-posthog/README.md#how-it-runs-in-ci).
 5. Schedules the plan's work, and makes sure that each `later` stage really runs.
+6. Adds a `[gates]` table and runs `postmono gates` in CI, with `--warn-only` until its findings are cleared. This step needs only the policy, so a repo can take it before steps 2 to 5.
 
 ### Policies built from the repo
 
-Some lists in a policy repeat what the repo already states elsewhere, such as the paths that a CI filter starts jobs for, or the test file names in a pytest config.
+Some lists in a policy repeat what the repo already states elsewhere, such as the test file names in a pytest config, or the local packages that a `pyproject.toml` installs.
+A list the repo states nowhere else is a decision, and belongs in `postmono.toml`.
 A repo can keep only its decisions in `postmono.toml`, add a `[model]` table with `builder = "<command>"`, and let that command write the full policy as JSON, the model.
 `pick` and `check` then take `--model <file>`.
 They refuse such a policy file without `--model` and name the builder, because its derived lists would read as empty and the plan would run nothing.
@@ -738,7 +755,7 @@ PostHog's adapter, [`tools/postmono-posthog`](https://github.com/PostHog/posthog
 An adapter often needs a check that PostMono already makes, such as whether a builder's glob can cancel another, or which units a lib change reaches.
 `postmono.adapters` exports those checks, so the adapter calls them and its answers cannot drift from the core's.
 A minor release keeps these names and what they answer; any other module of the package may change in any release.
-PostMono has no dependencies, so a script that otherwise runs on the standard library alone can depend on it.
+PostMono has no required dependencies, so a script that otherwise runs on the standard library alone can depend on it.
 
 - **`is_repo_path(path)`.** Whether `path` is spelled as git spells a repo path: relative, with no empty, `.` or `..` segment. The policy refuses any other path, because it would match nothing.
 - **`GlobOverlap(left, right).exists()`.** Whether one path can match both globs. `**` spans directories and a `[...]` class counts as any one character, so it can answer yes when no path fits both, never no when one does.

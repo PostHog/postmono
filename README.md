@@ -1,39 +1,135 @@
 # PostMono
 
-PostMono decides which test suites a change to a monorepo has to run.
-Running every test on every change is slow, and picking tests by hand misses things.
-PostMono reads the changed files, the repo's test policy and some facts about the code, such as which module imports which.
-It writes a plan: what runs now, what waits for a later stage such as the merge queue, and why.
+PostMono works out what a change to a monorepo affects, so CI runs the tests the change needs and can leave the rest.
 
-This repository is the generic core: it names no repo and no CI system.
-A repo that uses PostMono keeps its policy file and its wiring, such as how CI runs PostMono and how to force a full run, in its own adapter and docs.
+It works from one policy file, `postmono.toml`, and from facts read from the code, such as which module imports which.
+From these it picks tests, gives a merge queue the lanes a change claims, and checks the path filters that start CI jobs.
+It is for repos where running everything on every change is too slow, and where hand-kept path lists go stale.
 
-This file explains PostMono to a developer who meets it in CI, and holds the rules for changing it.
-[REFERENCE.md](REFERENCE.md) is the full reference: the glossary, the policy, evidence, facts and plan formats, the lanes, the edge cases, and how to write an adapter.
+## The problem
+
+A monorepo's CI says "this code affects that job" in many places: the `paths` of a workflow trigger, the outputs of a paths-filter step, a test selection script, the rules of a merge queue.
+People write these lists by hand, and nothing updates them when code moves.
+A filter that names an old path stops starting its job, with no error.
+
+Most of these facts are already in the code: in its imports, its `Cargo.toml` files, its workspace and package files.
+PostMono's aim is to hold each fact once. It comes from the code where the code has it, and from the policy where it is a decision.
+
+## What it answers
+
+| Question                                                   | Command                                                             |
+| ---------------------------------------------------------- | ------------------------------------------------------------------- |
+| Which tests does this change need now, and which can wait? | [`postmono pick`](#how-it-picks-tests)                              |
+| Which changes can the merge queue test side by side?       | [`postmono lanes`](#merge-queue-lanes)                              |
+| Do the path filters in CI still match the code they gate?  | [`postmono gates`](#ci-path-gates)                                  |
+| Which rules decide what happens to this file?              | [`postmono explain`](#your-tests-ran-differently-than-you-expected) |
+
+Path filters stay hand-written today: `gates` checks them and says which to fix.
+Generating them from the same facts is planned and not built.
+
+## Quick start
+
+PostMono needs Python 3.13 or newer. This example repo has two Rust crates, and `app` depends on `util`.
+Its CI workflow starts for two paths:
+
+```yaml
+on:
+  pull_request:
+    paths:
+      - "crates/app/**"
+      - "src/billing/**"
+```
+
+Write the smallest `postmono.toml`: what counts as code, what the units are, one stage, and an empty `[gates]` table.
+
+```toml
+[admit]
+paths = ["crates/**"]
+
+[units]
+glob = "crates/*"
+
+[[stages]]
+name = "ci"
+
+[gates]
+```
+
+Then check the workflow against the repo:
+
+```console
+$ uvx --from 'postmono[gates]' postmono gates --root .
+.github/workflows/rust.yml: on.pull_request.paths: 'src/billing/**' anchors on 'src/billing', which is no tracked path; repoint it to where the code moved, or delete it
+.github/workflows/rust.yml: on.pull_request.paths: covers crates/app but not its dependency crates/util (crates/app -> crates/util via Cargo.toml); add 'crates/util/**' or a broader glob
+postmono gates: 2 findings (dead_globs 1, crate_closure 1)
+```
+
+Both are real gaps: `src/billing` moved, and a change to `util` does not start the tests of `app`.
+
+The same policy plans tests. `pick` reads a diff and writes `plan.json`:
+
+```console
+$ printf 'M\tcrates/util/src/lib.rs\n' > /tmp/diff.txt
+$ uvx postmono pick --root . --diff-file /tmp/diff.txt --stage ci --out /tmp/plan.json --explain
+stage ci (full_pass=false)
+widened by graph_unusable (graph): adds uncertain for every target
+app: run
+    uncertain: crates/util/src/lib.rs
+util: run
+    changed: crates/util/src/lib.rs
+    uncertain: crates/util/src/lib.rs
+```
+
+Nothing has told PostMono yet which unit imports which, so it runs both.
+With an import graph as evidence, it can leave out the units the change does not reach.
 
 ## Install
 
-PostMono needs Python 3.13 or newer and has no dependencies.
-It is on PyPI as `postmono`, and a repo pins a released version, for example in a dependency group of its own:
+PostMono is on PyPI as `postmono`. A repo pins a released version, for example in a dependency group of its own:
 
 ```sh
-uv add --group postmono 'postmono==<version>'
+uv add --group postmono 'postmono[gates]==<version>'
 uv run --only-group postmono postmono check --root .
 ```
 
+The `gates` extra adds PyYAML, which only `postmono gates` needs. Without it, PostMono installs no other package.
 To try a change that is not released yet, pin its commit instead: `uv add --group postmono git+https://github.com/PostHog/postmono --rev <commit>`.
 
 `python -m postmono` runs the same command line.
-[Writing an adapter](REFERENCE.md#writing-an-adapter) says what a repo writes around it.
 
 ## The safety rule
 
 When PostMono does not know, it runs more.
 
-- Missing, broken or stale evidence makes the affected tests run in full.
+- Missing, broken or stale evidence makes the affected tests run in full, and claims more merge-queue lanes.
 - A policy, facts or diff that PostMono cannot read writes no plan at all (exit 2). The CI job that calls PostMono then runs everything.
+- `gates` exits 2 for a CI file or manifest it cannot read, so a gate it could not check does not pass.
 
-So a bug in what feeds PostMono costs CI time and does not skip tests.
+So missing input costs CI time and does not skip tests.
+The facts must still be true: evidence that is complete and wrong, or a policy row that defers too much, can leave out a test.
+
+## Where the facts come from
+
+PostMono is generic, and this repository names no repo that uses it. A fact reaches it in one of four ways:
+
+1. **PostMono reads it.** Formats that many repos share have a reader here: GitHub Actions workflows and composite actions, paths-filter steps (`dorny/paths-filter` and copies of it), Cargo manifests, and TOML, JSON or YAML files of globs.
+2. **The policy states it.** `postmono.toml` holds the decisions, such as what may wait for the merge queue, and where this repo keeps its files.
+3. **Another tool writes it, as evidence.** PostMono does not parse application code. An import graph or a test selector's answer is a file that your own tool writes in a [documented format](REFERENCE.md#evidence).
+4. **An adapter reads it.** Where a source is one repo's own, that repo keeps a small reader for it, beside the wiring that calls PostMono in CI. [Writing an adapter](REFERENCE.md#writing-an-adapter) says what goes there.
+
+A fact the code already states should not be a policy entry too, because the copy goes stale.
+
+## When not to use it
+
+- **Your whole test suite is quick.** A policy is something to maintain. Running everything is simpler.
+- **You have no import graph or test selector, and want fewer tests.** Without evidence, most changes run everything. `gates` is still useful.
+- **Your CI is not GitHub Actions, and you want `gates`.** It reads that workflow syntax only. `pick` and `lanes` work with any CI.
+- **You want the dependencies of a gate checked for another language.** `gates` follows Cargo dependencies only.
+- **You want something that runs tests.** PostMono writes a plan. Your CI schedules and runs it.
+
+The policy format can still change in a minor release before 1.0. [CHANGELOG.md](CHANGELOG.md) says what to change.
+
+[REFERENCE.md](REFERENCE.md) has every format, rule and edge case, and a glossary.
 
 ## Your tests ran differently than you expected
 
@@ -83,7 +179,7 @@ For the model monorepo of [A worked example](#a-worked-example), `postmono expla
 The repo that uses PostMono says in its own docs where the plan of a CI run is, and how to force a full run.
 In PostHog, the later stage is the merge queue, and [My PR ran unexpected tests](https://github.com/PostHog/posthog/blob/master/tools/postmono-posthog/README.md#my-pr-ran-unexpected-tests) in PostHog's adapter README says where the plan of your pull request is, how to force a full run, and who owns PostMono.
 
-## How it works
+## How it picks tests
 
 ```text
 changed files ─┐
@@ -171,19 +267,28 @@ The rules sit in the policy's `[lanes]` table, and the same safety rule holds: a
 
 ## CI path gates
 
-`postmono gates` checks that a repo's CI path gates still point at the code they gate: the trigger `paths` of its GitHub Actions workflows and the outputs of their paths-filter steps.
-Nothing updates a gate when code moves, so a gate that names an old path stops starting its job with no error.
-It finds globs that anchor on no tracked path, in the CI files, the policy itself and other files of globs; gates that name a Cargo crate but miss a local crate it depends on; and paths-filter outputs that miss a file the policy admits.
-The policy's `[gates]` table says which files to read, which actions are paths-filter copies and how they combine entries, and which checks run.
-It exits 1 on a finding, or 0 with `--warn-only`, and reads YAML through PyYAML, so install `postmono[gates]` to run it.
+A path gate is a path list that decides whether a CI job starts: the `paths` of a workflow trigger, or an output of a paths-filter step.
+`postmono gates` checks a repo's gates against the files git tracks:
+
+- `dead_globs`: a glob points at a path that no longer exists. This covers the CI files, the policy itself, and other files of globs that the policy names.
+- `crate_closure`: a gate names a Cargo crate and misses a local crate it depends on.
+- `filter_coverage`: a paths-filter output misses a file that the policy says it has to start for.
+
+The policy's `[gates]` table says which files to read, which actions are copies of paths-filter and how each combines its entries, and which checks run.
+The command exits 1 on a finding. `--warn-only` prints the same and exits 0, so a repo can clear its findings before the check blocks.
 [Path gates](REFERENCE.md#path-gates) in the reference has the checks and the table.
 
 ## Changing PostMono
 
-These rules hold for every change to the core:
+These rules hold for every change here.
+Three of them changed with the path gates. Each is marked **Proposed** until the maintainers accept it.
 
-- **The core names no repo, CI system, merge queue or stage.** `tests/test_pick.py::test_core_names_no_repo_and_no_stage` checks the Python sources. A repo specific belongs in the repo's `postmono.toml` or in a producer. `postmono/pathgates/` reads CI files for `postmono gates`, so it may name the CI syntax it reads, never a repo, and the planner does not import it.
-- **The core uses the standard library only.** A repo installs it next to its own pinned tools, so a dependency could clash with the repo's pins and would slow every CI job that installs PostMono. The one exception is PyYAML for `postmono gates`, which reads YAML CI files: it is the optional `gates` extra, loaded only when that command runs, so no other command needs it.
+- **A reader belongs here when many repos share the format, and in an adapter when one repo owns it.** What differs between two repos that share a format is a policy key here, such as how a copy of paths-filter combines its entries. It is never a branch on a repo's layout. When an adapter has to copy something PostMono already does, move it here.
+- **PostMono names no repo, CI system, merge queue or stage.** `tests/test_pick.py::test_core_names_no_repo_and_no_stage` checks the Python sources. A repo specific belongs in the repo's `postmono.toml`, its adapter or a producer.
+  **Proposed:** `postmono/pathgates/` may name the CI system whose files it reads, and still names no repo.
+- **PostMono uses the standard library only.** A repo installs it next to its own pinned tools, so a dependency could clash with the repo's pins and would slow every CI job that installs PostMono.
+  **Proposed:** PyYAML is the one exception, as the optional `gates` extra. `postmono gates` reads YAML and loads PyYAML only when it runs.
+- **Proposed: the planner does not import `postmono/pathgates/`.** Neither `pick`, `lanes` nor `explain` may depend on how a CI system spells its files. Only `cli.py` names the package, to run `gates`. `tests/test_pick.py::test_planner_never_imports_the_path_gates` checks both.
 - **Code that decides is a functional core, and I/O stays in a thin shell.** The core decides: it plans, selects lanes, and parses the policy, evidence, facts and diffs. It takes values and returns values, with no git, disk, subprocess, network or environment access. The shell reads, calls the core, and writes. Tests call the core directly over many cases, such as property tests or differential runs against an oracle, and give the shell a few wiring tests. A core that plans in memory keeps the suite fast enough to check far more cases than a run that sets up a repo on disk. Apply it pragmatically:
   - It is for logic that decides something and needs checking against many cases. Thin glue, one-shot scripts and code that only moves bytes stay as they are.
   - A function that takes data and returns data is enough. Add no abstraction layer only to make code pure, and keep the shell boring.
@@ -193,7 +298,7 @@ These rules hold for every change to the core:
 - **A new behavior gets a case in `tests/cases.json` with a reviewed plan in `tests/expected.json`, both keyed by the case name.** The case runs against the model monorepo. `POSTMONO_UPDATE_EXPECTED=1` rewrites the expected plans; read the diff before you commit it. A plan that now runs less needs a reason, the same as in the replay gate.
   `tests/cases.json` feeds only `pick`; lanes keep their reviewed cases in the `CASES` table of `tests/test_lanes.py`, with the expected lane sets inline.
 - **A change that can move a plan runs a replay gate against a real repo's history**, and its pull request states the numbers. PostHog runs one against its recorded CI runs.
-- **Every addition names the caller that acts on its answer and the decision it replaces.** Evidence production, architecture enforcement, scheduling and outcome scoring stay with their owners.
+- **Every addition names the caller that acts on its answer and the decision it replaces.** Parsing application code, evidence production, architecture enforcement, scheduling and outcome scoring stay with their owners.
 
 Run the tests:
 
@@ -217,7 +322,7 @@ The code, in `postmono/`:
 - `lanes.py`, `lanes_model.py`, `lane_facts.py`: `postmono lanes`, with the lane engine, the `[lanes]` table and the lane facts.
 - `globs.py`, `paths.py`: glob matching and repo path checks.
 - `adapters.py`: the checks an adapter calls, so its answers match the core's.
-- `pathgates/`: `postmono gates`, with the `[gates]` table (`settings.py`), the CI file readers, the checks (`checks.py`) and the command shell (`command.py`). The planner does not import it.
+- `pathgates/`: `postmono gates`, with the `[gates]` table (`settings.py`), the CI file readers, the checks (`checks.py`) and the command shell (`command.py`).
 
 The tests, in `tests/`:
 
