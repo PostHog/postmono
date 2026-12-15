@@ -50,8 +50,8 @@ override and an `&& 'true' || 'false'` wrapper, and a rule whose output it canno
 **`postmono gates --list-inputs` prints the files the command reads.** A repo that runs `gates` only when its inputs
 change keeps a trigger list by hand, which misses a filters file or a glob file the policy names later. The flag
 prints the policy file, the workflow and action globs, each filters file a step names, each `[[gates.globs]]` file and
-`**/Cargo.toml` while `crate_closure` runs, so the repo can start the step on them or check its list against them.
-`--json` prints `{"inputs": [...]}`. See [Path gates](REFERENCE.md#path-gates).
+`**/Cargo.toml` while `crate_closure` runs, so the repo can check its list against them. The checks also read which
+files git tracks, which no list of paths covers. `--json` prints `{"inputs": [...]}`. See [Path gates](REFERENCE.md#path-gates).
 
 **`postmono gates` runs on a policy that holds only `[gates]`.** A repo that wants the path gate checks without the
 planner had to write `[units]` and a stage it does not use. A policy file with `[gates]` and no planner table now reads

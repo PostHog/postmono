@@ -106,11 +106,13 @@ class YamlReader:
         return loader
 
     def text(self, text: str) -> object:
-        """The parsed text, or None when it is no YAML."""
+        """The parsed text of a `filters: |` block. A block that is no YAML would leave its step unchecked, so it is an
+        error, as an unreadable file is."""
         try:
             return self.yaml.load(text, Loader=self.loader)
-        except self.yaml.YAMLError:
-            return None
+        except self.yaml.YAMLError as error:
+            first = text.strip().splitlines()[0] if text.strip() else ""
+            raise InputError(f"cannot read the `filters` block that starts {first!r}: {error}") from error
 
     def file(self, path: Path) -> object:
         try:
@@ -275,10 +277,10 @@ class GatesCommand:
         )
 
     def input_paths(self) -> list[str]:
-        """What the command reads, as repo paths and policy globs, so a CI step can start on exactly these: the policy
-        file, the workflow and action globs, each filters file a step names, each `[[gates.globs]]` file, and every
-        Cargo.toml while `crate_closure` runs. A new filters file is named in a workflow, which a glob here already
-        covers."""
+        """The files the command reads, as repo paths and policy globs: the policy file, the workflow and action globs,
+        each filters file a step names, each `[[gates.globs]]` file, and every Cargo.toml while `crate_closure` runs. A
+        new filters file is named in a workflow, which a glob here already covers. The checks also read which files
+        git tracks, so a change that only adds or deletes other files can change a finding without touching these."""
         _, settings = self._settings()
         unloaded = self._unloaded(settings, *self._ci_files(settings))
         filters_files = sorted({file.path for step in unloaded.filter_steps() for file, _ in step.files})

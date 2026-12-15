@@ -533,6 +533,13 @@ def test_gates_reads_yaml_as_ci_does_and_each_filters_file_once(
     assert read.count("ci/shared.yml") == 1
 
 
+def test_gates_refuses_a_filters_block_it_cannot_parse(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    files = dict(REPO_FILES)
+    files[".github/workflows/ci.yml"] = files[".github/workflows/ci.yml"].replace("- 'lib/**'", "- ['lib/**'")
+    assert run_gates(gates_repo(tmp_path, files=files)) == EXIT_NO_PLAN
+    assert "cannot read the `filters` block that starts 'backend:'" in capsys.readouterr().err
+
+
 def test_gates_refuses_a_cargo_manifest_it_cannot_parse(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = gates_repo(tmp_path, files={**REPO_FILES, "crates/dep/Cargo.toml": "[package\n"})
     assert run_gates(root) == EXIT_NO_PLAN

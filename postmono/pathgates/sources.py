@@ -21,13 +21,14 @@ class GateSources:
         steps = [step for reader in self.workflows.values() for step in reader.filter_steps()]
         return steps + [step for reader in self.actions.values() for step in reader.filter_steps()]
 
-    def filter_files(self) -> dict[FilterFile, dict[str, FilterOutput]]:
-        """The outputs of each filters file that a step names, read with the quantifier of the first step that names
-        it."""
-        files: dict[FilterFile, dict[str, FilterOutput]] = {}
+    def filter_files(self) -> dict[tuple[FilterFile, str], dict[str, FilterOutput]]:
+        """The outputs of each filters file that a step names, by the file and the quantifier of a step that reads it.
+        Steps that read one file with different quantifiers start for different paths, so each quantifier is a gate
+        of its own."""
+        files: dict[tuple[FilterFile, str], dict[str, FilterOutput]] = {}
         for step in self.filter_steps():
             for file, filters in step.files:
-                key = FilterFile(file.path, "", file.key)
+                key = (FilterFile(file.path, "", file.key), step.quantifier)
                 if key not in files:
                     files[key] = {
                         str(name): FilterOutput(entries, step.quantifier) for name, entries in filters.items()
@@ -38,7 +39,7 @@ class GateSources:
         """Every trigger `paths` list and paths-filter output, each where it is written."""
         gates = [gate for reader in self.workflows.values() for gate in reader.gates()]
         gates += [gate for reader in self.actions.values() for gate in reader.gates()]
-        for file, outputs in self.filter_files().items():
+        for (file, _), outputs in self.filter_files().items():
             gates += [LocatedGate(file.path, file.location(name), output) for name, output in outputs.items()]
         return gates
 
@@ -50,7 +51,9 @@ class GateSources:
         """Every glob of the triggers and paths-filter outputs, filters files included."""
         globs = [glob for reader in self.workflows.values() for glob in reader.path_globs()]
         globs += [glob for reader in self.actions.values() for glob in reader.path_globs()]
-        for file, outputs in self.filter_files().items():
+        # A glob reads the same under any quantifier, so each file's globs are listed once.
+        files = {file: outputs for (file, _), outputs in self.filter_files().items()}
+        for file, outputs in files.items():
             globs += [
                 PathGlob(file.path, file.location(name), ("!" if rule.negated else "") + rule.glob)
                 for name, output in outputs.items()

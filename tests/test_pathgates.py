@@ -282,10 +282,20 @@ def test_gate_sources_read_each_filters_file_once_at_the_file() -> None:
         f".github/workflows/{name}.yml": {"on": "pull_request", "jobs": {"changes": {"steps": [copy_step, dorny_step]}}}
         for name in ("one", "two")
     }
-    action = {"runs": {"steps": [copy_step, gone_step]}}
+    # A step that reads the same file with another quantifier starts for other paths, so it is a gate of its own.
+    every_step = {
+        "uses": "dorny/paths-filter@v3",
+        "with": {"filters": "ci/dorny.json", "predicate-quantifier": "every"},
+    }
+    action = {"runs": {"steps": [copy_step, gone_step, every_step]}}
     sources = GateSources(workflows, {".github/actions/x/action.yml": action}, COPY_SYNTAX)
     located = [(gate.source, gate.location) for gate in sources.gates() if gate.source.startswith("ci/")]
-    assert located == [("ci/filters.json", "filters 'shared'"), ("ci/dorny.json", "filter 'from_file'")]
+    assert located == [
+        ("ci/filters.json", "filters 'shared'"),
+        ("ci/dorny.json", "filter 'from_file'"),
+        ("ci/dorny.json", "filter 'from_file'"),
+    ]
+    assert [gate.gate.quantifier for gate in sources.gates() if gate.source == "ci/dorny.json"] == [SOME, EVERY]
     outputs = sources.workflows[".github/workflows/one.yml"].job_filters("changes")
     assert outputs is not None
     assert outputs["shared"].positive_globs() == ["own/**"] and outputs["from_file"].quantifier == SOME
