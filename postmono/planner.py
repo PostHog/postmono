@@ -276,7 +276,9 @@ class ObligationBuilder:
             if owner is not None and graph.usable() and outside_contract:
                 # An isolated unit's contract is its watched set. The planner this policy replaced lets a link outside
                 # that set run the unit and no more. A watched link is a contract change, which the placement below
-                # gives it.
+                # gives it. The policy's own rules still claim the link's path, so a reader that a row names, such as
+                # one that builds the path in, is not left out.
+                self._claim_by_rules(change.path)
                 self.obligations.add(owner, "changed", [change.path])
                 continue
             # `data` keeps a file from cascading because only its unit and the [[inputs]] readers read it. That does

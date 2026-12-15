@@ -706,7 +706,7 @@ A changed path that a links evidence pair names as a target, or a path under one
 That path is placed like an admitted file, with two differences:
 
 - `[units] data` does not stop its cascade.
-- A link inside an isolated unit makes the unit `changed` and nothing more, unless the graph evidence names the link's path in the unit's `watched` list, which makes it a contract change.
+- A link inside an isolated unit makes the unit `changed` and nothing more, unless the graph evidence names the link's path in the unit's `watched` list, which makes it a contract change. The policy's rules still match the link's path, so an `[[inputs]]` row that names it gives its readers their obligations, and a `contract = true` row reaches their importers.
 
 ### Shared changes without a usable graph
 

@@ -406,6 +406,22 @@
             }
         }
     },
+    "contract_input_at_unwatched_link_review": {
+        "stage": "review",
+        "diff": ["M\tapps/gamma/internal.py", "M\tdocs/data.json"],
+        "policy_edits": [
+            [
+                "units = [\"gamma\"]\n",
+                "units = [\"gamma\"]\n\n[[inputs]]\npath = \"libs/delta/fixtures/**\"\nunits = [\"gamma\"]\ncontract = true\n"
+            ]
+        ],
+        "evidence": {
+            "links.json": {
+                "format": 1,
+                "links": [{"link": "libs/delta/fixtures/data.json", "target": "docs/data.json"}]
+            }
+        }
+    },
     "contract_input_review": {
         "stage": "review",
         "diff": ["M\tapps/alpha/catalog/items.py"],

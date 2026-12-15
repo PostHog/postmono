@@ -23,7 +23,8 @@ obligation and walked no importer, so a file that code embeds when it compiles, 
 the reader builds, ran the reader alone. With `contract = true` the path is part of each reader's contract: an
 isolated reader's importers get `dependent` or `transitive_dependent` and the suites a `unit_cascade`, and a
 non-isolated reader cascades as for a change to its own code. It only adds obligations, and a row without the key plans
-what it did. A graph built from package manifests needs no new key to make every file of a unit a contract change:
+what it did. A link's path inside an isolated unit, outside its watched files, now meets the `[run_all]`,
+`[[inputs]]` and reach rules too, where it used to skip them. A graph built from package manifests needs no new key to make every file of a unit a contract change:
 its `covers` lists only the manifests, so every other file is outside it, and a deleted source file widens nothing.
 The reference now says so. See [Obligations](REFERENCE.md#2-obligations) and [Graph evidence](REFERENCE.md#graph-evidence).
 
