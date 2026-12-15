@@ -83,7 +83,13 @@ class GlobOverlap:
         tokens: list[str] = []
         index = 0
         while index < len(name):
-            end = name.find("]", index + 1) if name[index] == "[" else -1
+            end = -1
+            if name[index] == "[":
+                # As in fnmatch, a `]` right after the opening `[` or `[!` is a member of the class, not its end.
+                first = index + 2 if name[index + 1 : index + 2] == "!" else index + 1
+                if name[first : first + 1] == "]":
+                    first += 1
+                end = name.find("]", first)
             if end != -1:
                 tokens.append("?")
                 index = end + 1

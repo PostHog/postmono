@@ -474,6 +474,11 @@ def test_filter_output_says_when_a_negation_removes_a_path(
     assert FilterOutput(entries, quantifier).excluded(path) is expected
 
 
+def test_filter_coverage_reads_a_class_that_starts_with_a_bracket_as_the_policy_does() -> None:
+    coverage = FilterCoverage(["src/a.py"]).check(["src/[]a].py"], [FilterOutput(["src/**", "!src/a.py"], VETO)])
+    assert ([file.file for file in coverage.missed], coverage.proven) == (["src/a.py"], 0)
+
+
 def test_filter_coverage_takes_any_of_several_outputs() -> None:
     outputs = [FilterOutput(["lib/**"], VETO), FilterOutput(["apps/**/prompts/**/*.md"], VETO)]
     coverage = FilterCoverage(COVER_TRACKED).check(["lib/**", "apps/**/prompts/**/*.md"], outputs)

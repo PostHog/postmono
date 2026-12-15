@@ -32,6 +32,8 @@ def test_is_repo_path(path: str, expected: bool) -> None:
         ("apps/**/x.py", "docs/*.md", False),
         ("apps/*", "apps/a/b", False),
         ("apps/?.py", "apps/ab.py", False),
+        ("src/a.py", "src/[]a].py", True),
+        ("src/a.py", "src/[!]b].py", True),
     ],
 )
 def test_glob_overlap(left: str, right: str, expected: bool) -> None:

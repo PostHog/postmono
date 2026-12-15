@@ -8,6 +8,11 @@ PostHog's adapter kept its own copy of this check. `GlobContainment(outer, inner
 does and answers yes only when it can show it. No plan or lane answer changes. See
 [Helpers for an adapter](REFERENCE.md#helpers-for-an-adapter).
 
+**`GlobOverlap` reads a class that starts with `]` as `GlobSet` does.** In `[]a]` or `[!]a]` the first `]` is a
+member of the class, as in fnmatch, but the overlap check took it for the end of the class, so it could answer that no
+path fits two globs when one does. `postmono check` could then refuse a `[run_all]`, `[[inputs]]` or trigger glob
+that `[admit]` does admit, and a filter coverage proof could miss a veto. No plan or lane answer changes.
+
 **`postmono gates` checks CI path gates against the repo, from a `[gates]` table.** Workflow trigger paths and
 paths-filter outputs decide which CI jobs start, and nothing updates them when code moves, so a gate that names an old
 path stops starting its job with no error. PostHog's workflow lint and its adapter checked this with lint rules and
