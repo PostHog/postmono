@@ -270,7 +270,8 @@ def test_gate_sources_read_each_filters_file_once_at_the_file() -> None:
         "uses": "./.github/actions/paths-filter",
         "with": {"shared-filters": "./ci/filters.json", "filters": '{"own": ["src/**"], "shared": ["own/**"]}'},
     }
-    dorny_step = {"uses": "dorny/paths-filter@v3", "with": {"filters": "ci/dorny.json"}}
+    # The action toolkit trims an input, so a block string with one line names a file.
+    dorny_step = {"uses": "dorny/paths-filter@v3", "with": {"filters": "ci/dorny.json\n"}}
     gone_step = {"uses": "dorny/paths-filter@v3", "with": {"filters": "ci/gone.json"}}
     workflows = {
         f".github/workflows/{name}.yml": {"on": "pull_request", "jobs": {"changes": {"steps": [copy_step, dorny_step]}}}
@@ -577,6 +578,21 @@ def test_crate_closure_reports_a_shared_dependency_once_per_set_of_change_types(
     tracked = TrackedPaths([*SHARED_DEPENDENCY, "r/s/src/lib.rs"])
     closure = CrateClosure(CargoManifests(SHARED_DEPENDENCY).graph(), tracked)
     assert [(gap.root, gap.missing) for gap in closure.gaps(FilterOutput(entries, VETO))] == gaps
+
+
+def test_crate_closure_reads_a_dependency_on_the_crate_at_the_repo_root() -> None:
+    manifests = {
+        "Cargo.toml": '[package]\nname = "root"\n',
+        "tools/cli/Cargo.toml": '[package]\nname = "cli"\n[dependencies]\nroot = { path = "../.." }\n',
+    }
+    tracked = TrackedPaths([*manifests, "src/lib.rs", "tools/cli/src/main.rs"])
+    closure = CrateClosure(CargoManifests(manifests).graph(), tracked)
+    assert [gap.root for gap in closure.gaps(TriggerPaths(["tools/cli/**", "src/**"]))] == []
+    assert closure.gaps(TriggerPaths(["**"])) == []
+
+
+def test_cargo_manifests_name_the_ones_that_do_not_parse() -> None:
+    assert CargoManifests(CARGO).unreadable == ["rust/broken/Cargo.toml"]
 
 
 def test_crate_closure_reads_a_crate_at_the_repo_root() -> None:

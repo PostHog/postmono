@@ -5,6 +5,7 @@ CI files are YAML, which the standard library cannot read, so this command reads
 extra. It loads PyYAML only when it runs, so the planner and every other command stay on the standard library.
 """
 
+import re
 import json
 import tomllib
 import importlib
@@ -15,6 +16,7 @@ from typing import Any, TextIO
 from postmono.config import Config, ConfigError, ConfigReader
 from postmono.inputs import InputError, TrackedFiles
 from postmono.lanes_model import LaneModelReader
+from postmono.pathgates.cargo import CargoManifests
 from postmono.pathgates.checks import Finding, GateChecks, GateInputs
 from postmono.pathgates.settings import CRATE_CLOSURE, GateSettings, GateSettingsReader
 from postmono.pathgates.sources import GateSources
@@ -56,10 +58,19 @@ class PolicyFile:
 
 
 class YamlReader:
-    """Parses YAML with PyYAML, which the `gates` extra installs."""
+    """Parses YAML with PyYAML, which the `gates` extra installs.
+
+    PyYAML reads YAML 1.1, where a bare `on`, `off`, `yes` or `no` is a boolean. GitHub and the paths-filter actions
+    read them as strings, so a filter output named `off` or a path named `yes` keeps its name: only `true` and `false`
+    are booleans here.
+    """
+
+    BOOL = "tag:yaml.org,2002:bool"
+    YAML_1_2_BOOL = r"^(?:true|True|TRUE|false|False|FALSE)$"
 
     def __init__(self) -> None:
         self.yaml = self._module()
+        self.loader = self._loader()
 
     @staticmethod
     def _module() -> ModuleType:
@@ -68,16 +79,25 @@ class YamlReader:
         except ImportError as error:
             raise InputError("postmono gates reads YAML with PyYAML; install postmono[gates]") from error
 
+    def _loader(self) -> type:
+        loader = type("CiLoader", (self.yaml.SafeLoader,), {})
+        loader.yaml_implicit_resolvers = {
+            first: [(tag, pattern) for tag, pattern in resolvers if tag != self.BOOL]
+            for first, resolvers in self.yaml.SafeLoader.yaml_implicit_resolvers.items()
+        }
+        loader.add_implicit_resolver(self.BOOL, re.compile(self.YAML_1_2_BOOL), list("tTfF"))
+        return loader
+
     def text(self, text: str) -> object:
         """The parsed text, or None when it is no YAML."""
         try:
-            return self.yaml.safe_load(text)
+            return self.yaml.load(text, Loader=self.loader)
         except self.yaml.YAMLError:
             return None
 
     def file(self, path: Path) -> object:
         try:
-            return self.yaml.safe_load(path.read_text())
+            return self.yaml.load(path.read_text(), Loader=self.loader)
         except (OSError, UnicodeDecodeError, self.yaml.YAMLError) as error:
             raise InputError(f"cannot read {path}: {error}") from error
 
@@ -108,9 +128,20 @@ class RepoFiles:
         except ValueError as error:
             raise InputError(f"cannot read {path} under {self.root}: {error}") from error
 
-    def filters_file(self, path: str) -> object:
-        """A filters file a step names, or None when the repo does not track it."""
-        return self.parsed(path) if self.tracked.is_file(path) else None
+    def filters_files(self, sources: GateSources) -> dict[str, object]:
+        """Each filters file a step of `sources` names that the repo tracks, parsed once. A file it does not track
+        gives the step no outputs, and the dead-glob check reports its path."""
+        named = {file.path for step in sources.filter_steps() for file, _ in step.files}
+        return {path: self.parsed(path) for path in sorted(named) if self.tracked.is_file(path)}
+
+    def manifests(self) -> dict[str, str]:
+        """The text of every tracked Cargo.toml. One that does not parse would drop its crate's edges from the graph,
+        so the closure check could pass a gate it never checked."""
+        texts = {path: self.text(path) for path in self.tracked.files_named(MANIFEST)}
+        unreadable = CargoManifests(texts).unreadable
+        if unreadable:
+            raise InputError(f"cannot parse {', '.join(unreadable)} under {self.root}, so no crate closure is checked")
+        return texts
 
 
 class GatesReport:
@@ -140,7 +171,8 @@ class GatesReport:
         counts = {check: sum(finding.check == check for finding in self.findings) for check in self.checks}
         by_check = ", ".join(f"{check} {count}" for check, count in counts.items() if count)
         suffix = "; warn only, so the exit code is 0" if self.warn_only else ""
-        return f"postmono gates: {len(self.findings)} findings ({by_check}){suffix}"
+        noun = "finding" if len(self.findings) == 1 else "findings"
+        return f"postmono gates: {len(self.findings)} {noun} ({by_check}){suffix}"
 
     def exit_code(self) -> int:
         return EXIT_FINDINGS if self.findings and not self.warn_only else 0
@@ -171,15 +203,16 @@ class GatesCommand:
         files = RepoFiles(self.root, tracked, YamlReader())
         workflows = {path: files.parsed(path) for path in tracked.files if settings.workflows.match(path)}
         actions = {path: files.parsed(path) for path in tracked.files if settings.actions.match(path)}
-        syntax = settings.syntax(files.yaml.text, files.filters_file)
+        # The steps name their filters files, so a first read without files finds them, and the checks then read them
+        # from memory, each once.
+        unloaded = GateSources(workflows, actions, settings.syntax(files.yaml.text, lambda path: None))
+        syntax = settings.syntax(files.yaml.text, files.filters_files(unloaded).get)
         glob_files = {
             glob_file.path: files.parsed(glob_file.path)
             for glob_file in settings.glob_files
             if tracked.is_file(glob_file.path)
         }
-        manifests = {}
-        if CRATE_CLOSURE in settings.checks:
-            manifests = {path: files.text(path) for path in tracked.files_named(MANIFEST)}
+        manifests = files.manifests() if CRATE_CLOSURE in settings.checks else {}
         return GateInputs(
             settings=settings,
             tracked=tracked,

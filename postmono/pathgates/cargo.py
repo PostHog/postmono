@@ -59,16 +59,21 @@ class CrateGraph:
 
 
 class CargoManifests:
-    """A repo's Cargo.toml files, from their text by repo path. A manifest that does not parse reads as empty."""
+    """A repo's Cargo.toml files, from their text by repo path.
+
+    A manifest that does not parse reads as empty, and `unreadable` names it: the graph then lacks its edges, so a
+    caller that must not pass a gate it could not check refuses to go on.
+    """
 
     def __init__(self, texts: Mapping[str, str]) -> None:
-        self.manifests = {path: self._parse(text) for path, text in texts.items()}
+        self.unreadable: list[str] = []
+        self.manifests = {path: self._parse(path, text) for path, text in texts.items()}
 
-    @staticmethod
-    def _parse(text: str) -> dict[str, Any]:
+    def _parse(self, path: str, text: str) -> dict[str, Any]:
         try:
             return tomllib.loads(text)
         except tomllib.TOMLDecodeError:
+            self.unreadable.append(path)
             return {}
 
     @staticmethod

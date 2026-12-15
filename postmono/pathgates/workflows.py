@@ -166,6 +166,8 @@ class FilterStepReader:
             return raw, None
         if not isinstance(raw, str):
             return {}, None
+        # The action toolkit trims an input, so `filters: |` with one line names a file too.
+        raw = raw.strip()
         # As in dorny/paths-filter, one line without a colon names a filters file.
         if "\n" not in raw and ":" not in raw:
             path = self._file_path(raw)

@@ -28,7 +28,10 @@ class TrackedPaths:
         return index < len(self.files) and self.files[index] == path
 
     def files_under(self, directory: str) -> list[str]:
-        """The tracked files below `directory`, in order, without the directories that hold them."""
+        """The tracked files below `directory`, in order, without the directories that hold them. `""` is the repo
+        root, so every file."""
+        if not directory:
+            return list(self.files)
         start = bisect.bisect_left(self.files, f"{directory}/")
         # "0" is the character after "/", so every path under the directory sorts before this one.
         end = bisect.bisect_left(self.files, f"{directory}0")

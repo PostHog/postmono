@@ -9,7 +9,7 @@ from postmono.cli import EXIT_NO_PLAN, Cli
 from postmono.config import ConfigError
 from postmono.pathgates import DORNY, VETO, FilterAction, GateSources, GateSyntax, TrackedPaths
 from postmono.pathgates.checks import Finding, GateChecks, GateInputs
-from postmono.pathgates.command import EXIT_FINDINGS
+from postmono.pathgates.command import EXIT_FINDINGS, RepoFiles
 from postmono.pathgates.settings import CHECKS, DEFAULT_WORKFLOWS, FILTER_COVERAGE, GateSettings, GateSettingsReader
 from tests.helpers import git
 
@@ -365,3 +365,48 @@ def test_gates_needs_pyyaml(
     monkeypatch.setattr("postmono.pathgates.command.importlib.import_module", no_yaml)
     assert run_gates(root) == EXIT_NO_PLAN
     assert "install postmono[gates]" in capsys.readouterr().err
+
+
+def test_gates_reads_yaml_as_ci_does_and_each_filters_file_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workflow = """
+        on:
+          pull_request:
+            paths: [no, lib/**]
+        jobs:
+          changes:
+            steps:
+              - uses: dorny/paths-filter@v3
+                with:
+                  filters: ci/shared.yml
+              - uses: dorny/paths-filter@v3
+                with:
+                  filters: |
+                    ci/shared.yml
+    """
+    files = {**REPO_FILES, ".github/workflows/ci.yml": workflow, "ci/shared.yml": "off: [lib/**, crates/**]\n"}
+    coverage = '[[gates.coverage]]\nworkflow = ".github/workflows/ci.yml"\njob = "changes"\noutputs = ["off"]\n'
+    coverage += 'covers = ["[admit] paths"]\n'
+    root = gates_repo(tmp_path, gates='[gates]\nchecks = ["dead_globs", "filter_coverage"]\n' + coverage, files=files)
+    read: list[str] = []
+    parsed = RepoFiles.parsed
+
+    def counted(self: RepoFiles, path: str) -> object:
+        read.append(path)
+        return parsed(self, path)
+
+    monkeypatch.setattr(RepoFiles, "parsed", counted)
+    assert run_gates(root) == EXIT_FINDINGS
+    assert capsys.readouterr().out.splitlines() == [
+        ".github/workflows/ci.yml: on.pull_request.paths: 'no' anchors on 'no', which is no tracked path; repoint it "
+        "to where the code moved, or delete it",
+        "postmono gates: 1 finding (dead_globs 1)",
+    ]
+    assert read.count("ci/shared.yml") == 1
+
+
+def test_gates_refuses_a_cargo_manifest_it_cannot_parse(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = gates_repo(tmp_path, files={**REPO_FILES, "crates/dep/Cargo.toml": "[package\n"})
+    assert run_gates(root) == EXIT_NO_PLAN
+    assert "cannot parse crates/dep/Cargo.toml" in capsys.readouterr().err
