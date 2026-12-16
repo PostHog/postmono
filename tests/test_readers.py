@@ -4,7 +4,17 @@ from pathlib import Path
 
 import pytest
 
-from postmono.readers import NOT_ASSIGNED, ReaderError, RepoSources, literal_assignment
+from postmono.readers import (
+    NOT_ASSIGNED,
+    PytestCommandLines,
+    PytestConfigReader,
+    PytestTargets,
+    ReaderError,
+    RepoSources,
+    TestlessUnits,
+    UnitTreeReader,
+    literal_assignment,
+)
 
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
@@ -46,3 +56,104 @@ def test_literal_assignment_reads_the_first_module_level_literal() -> None:
     assert literal_assignment(text, "OTHER", "x.py") is NOT_ASSIGNED
     with pytest.raises(ReaderError, match="not a literal"):
         literal_assignment("NAME = compute()\n", "NAME", "x.py")
+
+
+# --- pytest ---
+
+
+def test_pytest_reader_resolves_plugins_on_pythonpath(tmp_path: Path) -> None:
+    ini = "[pytest]\npythonpath = . common\naddopts = -p no:warnings -p boot_gc --reuse-db\n"
+    root = git_repo(tmp_path, {"pytest.ini": ini, "common/boot_gc.py": "", "conftest.py": ""})
+    config = PytestConfigReader(RepoSources(root)).read()
+    assert config.plugin_files == ("common/boot_gc.py",)
+    assert config.test_globs() == ["**/test_*.py", "**/*_test.py"]
+    assert config.root_conftest == ("conftest.py",)
+    assert config.addopts == "-p no:warnings -p boot_gc --reuse-db"
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"pytest.ini": "[pytest]\naddopts = -p missing_plugin\n"},
+        {"pytest.ini": "[tool:pytest]\n"},
+        {
+            "pytest.ini": "[pytest]\n",
+            "evals/pytest.ini": "[pytest]\npython_files = eval_*.py\n",
+            "evals/test_judge.py": "",
+        },
+    ],
+    ids=["plugin-not-found", "no-pytest-section", "nested-python-files-over-root-tests"],
+)
+def test_pytest_reader_refuses_a_config_whose_tests_it_cannot_name(tmp_path: Path, files: dict[str, str]) -> None:
+    with pytest.raises(ReaderError):
+        PytestConfigReader(RepoSources(git_repo(tmp_path, files))).read()
+
+
+def test_testless_units_name_units_whose_only_tests_the_run_skips() -> None:
+    tracked = [
+        "apps/conftest.py",
+        "apps/alpha/backend/test/test_api.py",
+        "apps/beta/jobs/tests/test_job.py",
+        "apps/beta/backend/api.py",
+        "apps/gamma/vendors/test_stripe.py",
+        "core/test/test_api.py",
+    ]
+    check = TestlessUnits(("test_*.py",))
+    assert check.testless("apps", tracked, skipped=("gamma/vendors",), skipped_in_unit=("jobs",)) == ["beta", "gamma"]
+    assert check.testless("apps", tracked) == []
+
+
+def test_testless_units_refuse_a_test_directory_without_a_test_module() -> None:
+    tracked = ["apps/conftest.py", "apps/alpha/backend/tests/check_api.py"]
+    with pytest.raises(ReaderError, match="apps/alpha"):
+        TestlessUnits(("test_*.py",)).testless("apps", tracked)
+
+
+def test_pytest_targets_find_what_the_runs_leave_to_others() -> None:
+    targets = PytestTargets.from_words(
+        {"core": ["core", "./extra/", "-x"], "jobs": ["core/jobs"]},
+        ["--ignore=core/jobs", "--ignore=core/slow"],
+        "the test job",
+    )
+    assert targets.target_roots() == ["core", "extra"]
+    assert targets.ignored_elsewhere() == ["core/slow"]
+
+
+@pytest.mark.parametrize(
+    "runs, ignores",
+    [({"core": ["-x"]}, []), ({"core": ["core"]}, ["core/slow"])],
+    ids=["run-without-target", "ignore-without-flag"],
+)
+def test_pytest_targets_refuse_arguments_they_cannot_read(runs: dict[str, list[str]], ignores: list[str]) -> None:
+    with pytest.raises(ReaderError):
+        PytestTargets.from_words(runs, ignores, "the test job")
+
+
+def test_pytest_command_lines_expand_a_literal_array_and_skip_other_indirections() -> None:
+    lines = [
+        "TEST_TARGETS=(jobs apps/*/jobs)",
+        "OTHER=(never/run)",
+        'pytest "${TEST_TARGETS[@]}" ./tools $EXTRA --reuse-db \\',
+        "echo pytest everything",
+    ]
+    assert PytestCommandLines(lines).targets() == ["jobs", "apps/*/jobs", "tools"]
+
+
+# --- The unit tree ---
+
+
+def test_unit_tree_resolves_a_symlink_in_the_unit_parent(tmp_path: Path) -> None:
+    root = git_repo(
+        tmp_path, {"apps/alpha/a.py": "", "shared/config.toml": ""}, links={"apps/ruff.toml": "../shared/config.toml"}
+    )
+    assert UnitTreeReader(RepoSources(root)).read("apps/*").link_targets == (
+        "shared/config.toml",
+        "shared/config.toml/**",
+    )
+
+
+@pytest.mark.parametrize("glob, links", [("apps/*", {"apps/outside": "../../elsewhere"}), ("apps/**", {})])
+def test_unit_tree_refuses_what_it_cannot_place(tmp_path: Path, glob: str, links: dict[str, str]) -> None:
+    root = git_repo(tmp_path, {"apps/alpha/a.py": ""}, links=links)
+    with pytest.raises(ReaderError):
+        UnitTreeReader(RepoSources(root)).read(glob)
