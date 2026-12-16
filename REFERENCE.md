@@ -157,7 +157,7 @@ The policy file has these tables:
 | `[run_all]`     | `paths`: files whose change runs every target, such as lock files or the policy itself.                                                                                                       |
 | `[[inputs]]`    | One row per data path, with the `units` that read it, for readers the import graph cannot see. `contract = true` makes the path part of each reader's contract.                               |
 | `[[imports]]`   | One row per importer the import graph cannot see: the `unit` that imports and the units it `imports`.                                                                                         |
-| `[evidence]`    | One entry per evidence source: its `kind` (`graph`, `selector`, `reach` or `links`), its `file` name, and `triggers` for a reach.                                                             |
+| `[evidence]`    | One entry per evidence source: its `kind` (`graph`, `selector`, `reach` or `links`), its `file` name, and `triggers` and `walk_importers` for a reach.                                        |
 | `[model]`       | `builder`: the command that builds the full policy from this file and the repo. See [Policies built from the repo](#policies-built-from-the-repo).                                            |
 | `[[stages]]`    | One entry per stage: its `name`, `everything = true` for a stage that runs everything, and its `defer` and `after_full_pass` rows.                                                            |
 | `[gates]`       | Which CI files `postmono gates` reads, how they spell their path gates, and which checks run. See [Path gates](#path-gates).                                                                  |
@@ -185,7 +185,7 @@ A placed file of a unit then gives that unit `changed` and nothing more: the pla
 Files outside the units keep their rules: a `[run_all]`, `[[inputs]]` or reach rule claims them as usual, and an unclaimed admitted file is still `uncertain` for every target.
 A suite gets nothing from a unit's change either, so a suite in such a policy runs only for what `[run_all]`, a reach source or `uncertain` gives it.
 A deleted unit directory is no unit, and nothing names what read a whole unit, so each of its deleted files makes every target `uncertain` (`deleted_under_unit`), whatever rule also matches it. That holds for a unit nested in another too: its files do not fall to the outer unit.
-The policy may not hold what would reach past a unit: a graph evidence source, `[shared]` paths, `[[imports]]` rows or a `contract = true` input.
+The policy may not hold what would reach past a unit: a graph evidence source, `[shared]` paths, `[[imports]]` rows, a `contract = true` input or a reach source that walks importers.
 The key holds for every unit of the policy, so a repo whose other units import each other keeps the independent ones in a [plan](#plans) of their own.
 `lanes` does not read it: the lanes take a unit's reach from their own evidence.
 
@@ -279,7 +279,7 @@ imports = ["api", "worker"]
 The plan reads each edge as if the graph listed it, so the importer and its own importers are reached as for any other import.
 The edges only add importers. A row that names a unit with no directory writes no plan, and `postmono check --root` refuses it.
 
-The plan walks importers in the graph when a non-isolated unit has a placed file, when an isolated unit's contract changed, when a reader of a `contract = true` input changed, or when a `[shared]` file changed.
+The plan walks importers in the graph when a non-isolated unit has a placed file, when an isolated unit's contract changed, when a reader of a `contract = true` input changed, when a `[shared]` file changed, or when a reach source with `walk_importers = true` names a unit.
 When a `[shared]` file changed too, any changed file of an isolated unit reaches its importers, contract or not.
 A policy of [independent units](#independent-units) never walks them: a unit's placed file gives it `changed` alone.
 The finer rules for test cascades, deletions, links and empty subsets are in [Edge cases](#edge-cases).
@@ -443,6 +443,12 @@ The producer rules for `not_run`, and the reasons a selector file reads as unkno
 
 Each target it names gets a `reach` obligation, witnessed by the trigger files.
 A missing or incomplete reach file, or one that names an unknown target, makes every target `uncertain`.
+
+A reach source with `walk_importers = true` names the units whose build changed, such as the crates a lockfile change rebuilds, and leaves their importers to the plan.
+Each unit it names then reaches its importers as a contract change does: through the graph and the `[[imports]]` rows, `dependent` at one hop and `transitive_dependent` further, witnessed by the trigger files.
+So an edge that only the policy knows, such as a test harness that starts the named units as processes, still runs.
+Without a usable graph every target is `uncertain`, and a policy with such a source and no graph evidence source is refused.
+A suite gets nothing from the walk, as from any reach.
 
 ### Links evidence
 
@@ -725,7 +731,8 @@ The planner does not read `[gates]`, so it changes no plan and no `policy_digest
 - a key it does not know in any table or row, since a misspelled rule or row condition would read as absent, and a value of the wrong type;
 - a glob that, less a leading `!`, is not a relative path spelled as git spells one: no leading `/`, and no empty, `.` or `..` segment. `[units] glob` takes no `!` pattern;
 - a `[lanes]` or `[gates]` table that `lanes` or `gates` would refuse;
-- `[units] independent` beside a graph evidence source, `[shared]` paths, `[[imports]]` rows or a `contract = true` input;
+- `[units] independent` beside a graph evidence source, `[shared]` paths, `[[imports]]` rows, a `contract = true` input or a reach source that walks importers;
+- `walk_importers` on a source that is no reach, or on a reach in a policy with no graph evidence source;
 - a `[plans]` entry that is no table or has no plain lowercase id, and, without `--plan`, any plan that names no builder and that `--plan` would refuse.
 
 With `--root`, it also refuses an `[[inputs]]` or `[[imports]]` row that names a unit with no directory, and a `[units] ids` entry whose directory is no unit.

@@ -13428,6 +13428,530 @@
         },
         "testless": []
     },
+    "reach_names_delta_without_walk_review": {
+        "admission": {
+            "ignored": [],
+            "started": true,
+            "uncertain": []
+        },
+        "decisions": {},
+        "diagnostics": [],
+        "evidence": {
+            "chooser": {
+                "full_run": [],
+                "present": true,
+                "reason": "",
+                "sees_cascades": true,
+                "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
+                "status": "ok"
+            },
+            "imports": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "cd9b7b90fb568a2e9029e9dea88eb577ce2883b2627c8ebd4ae43ee91258058f"
+            },
+            "links": {
+                "present": true,
+                "reason": "",
+                "sha256": "584977a5d36ef1685d4c354c536544e0bfa07eb97e7a031e01e515ec5e992c89"
+            },
+            "schema": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "46e21a0c78efc42c7b3c11d3d11ec2d5e3162d4e476064e344cebf60dcde9c7b",
+                "triggered": true
+            }
+        },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "reach:schema"
+                ],
+                "path": "shared/schema.json",
+                "targets": [
+                    "delta"
+                ]
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:eface3e212b55535446345f4753e3e82f3b637c2029ef166f3d0459e883ec1e4",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "verdict": "unaffected"
+            },
+            "beta": {
+                "verdict": "unaffected"
+            },
+            "core": {
+                "verdict": "unaffected"
+            },
+            "delta": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "reach",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "gamma": {
+                "verdict": "unaffected"
+            }
+        },
+        "testless": []
+    },
+    "reach_walks_importers_beside_a_deleted_module_review": {
+        "admission": {
+            "ignored": [],
+            "started": true,
+            "uncertain": []
+        },
+        "decisions": {
+            "review.defer[0]": {
+                "later": "gate",
+                "unless_shared": true,
+                "why": "reviews test direct dependents, and every dependent when a shared file changed"
+            }
+        },
+        "diagnostics": [
+            {
+                "code": "deleted_under_unit",
+                "source": "apps/alpha/web/sub/old.py",
+                "targets": [
+                    "alpha",
+                    "beta",
+                    "delta",
+                    "gamma"
+                ],
+                "to_kind": "uncertain"
+            }
+        ],
+        "evidence": {
+            "chooser": {
+                "full_run": [],
+                "present": true,
+                "reason": "",
+                "sees_cascades": true,
+                "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
+                "status": "ok"
+            },
+            "imports": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "cd9b7b90fb568a2e9029e9dea88eb577ce2883b2627c8ebd4ae43ee91258058f"
+            },
+            "links": {
+                "present": true,
+                "reason": "",
+                "sha256": "584977a5d36ef1685d4c354c536544e0bfa07eb97e7a031e01e515ec5e992c89"
+            },
+            "schema": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "46e21a0c78efc42c7b3c11d3d11ec2d5e3162d4e476064e344cebf60dcde9c7b",
+                "triggered": true
+            }
+        },
+        "files": [
+            {
+                "admitted_by": null,
+                "matched_rules": [
+                    "unit:alpha",
+                    "tests_beside"
+                ],
+                "path": "apps/alpha/web/sub/old.py",
+                "targets": [
+                    "alpha",
+                    "beta",
+                    "delta",
+                    "gamma"
+                ]
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "reach:schema"
+                ],
+                "path": "shared/schema.json",
+                "targets": [
+                    "alpha",
+                    "beta",
+                    "delta"
+                ]
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:b276b6552b996a40cb28faf86652758d0cd6f82d2b61faa7b30df328d66bb772",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [
+            "alpha",
+            "beta"
+        ],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "dependent",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    },
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "apps/alpha/web/sub/old.py is deleted, so no import edge names its importers"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "beta": {
+                "decisions": [
+                    "review.defer[0]"
+                ],
+                "obligations": [
+                    {
+                        "kind": "transitive_dependent",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    },
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "apps/alpha/web/sub/old.py is deleted, so no import edge names its importers"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "core": {
+                "verdict": "unaffected"
+            },
+            "delta": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "reach",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    },
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "apps/alpha/web/sub/old.py is deleted, so no import edge names its importers"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "gamma": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "apps/alpha/web/sub/old.py is deleted, so no import edge names its importers"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            }
+        },
+        "testless": []
+    },
+    "reach_walks_importers_review": {
+        "admission": {
+            "ignored": [],
+            "started": true,
+            "uncertain": []
+        },
+        "decisions": {
+            "review.defer[0]": {
+                "later": "gate",
+                "unless_shared": true,
+                "why": "reviews test direct dependents, and every dependent when a shared file changed"
+            }
+        },
+        "diagnostics": [],
+        "evidence": {
+            "chooser": {
+                "full_run": [],
+                "present": true,
+                "reason": "",
+                "sees_cascades": true,
+                "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
+                "status": "ok"
+            },
+            "imports": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "cd9b7b90fb568a2e9029e9dea88eb577ce2883b2627c8ebd4ae43ee91258058f"
+            },
+            "links": {
+                "present": true,
+                "reason": "",
+                "sha256": "584977a5d36ef1685d4c354c536544e0bfa07eb97e7a031e01e515ec5e992c89"
+            },
+            "schema": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "46e21a0c78efc42c7b3c11d3d11ec2d5e3162d4e476064e344cebf60dcde9c7b",
+                "triggered": true
+            }
+        },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "reach:schema"
+                ],
+                "path": "shared/schema.json",
+                "targets": [
+                    "alpha",
+                    "beta",
+                    "delta",
+                    "gamma"
+                ]
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:69b3d7f2fa3630532aa13e7d02bc2101571f4f9373038e1ebc79a7f954679675",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [
+            "alpha",
+            "beta",
+            "gamma"
+        ],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "dependent",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "beta": {
+                "decisions": [
+                    "review.defer[0]"
+                ],
+                "later": [
+                    "gate"
+                ],
+                "obligations": [
+                    {
+                        "kind": "transitive_dependent",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    }
+                ],
+                "verdict": "deferred"
+            },
+            "core": {
+                "verdict": "unaffected"
+            },
+            "delta": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "reach",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "gamma": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "dependent",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            }
+        },
+        "testless": []
+    },
+    "reach_walks_importers_without_graph_review": {
+        "admission": {
+            "ignored": [],
+            "started": true,
+            "uncertain": []
+        },
+        "decisions": {},
+        "diagnostics": [
+            {
+                "code": "graph_unusable",
+                "source": "imports",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
+        "evidence": {
+            "chooser": {
+                "full_run": [],
+                "present": true,
+                "reason": "",
+                "sees_cascades": true,
+                "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
+                "status": "ok"
+            },
+            "imports": {
+                "complete": false,
+                "present": false,
+                "reason": "graph.json is missing"
+            },
+            "links": {
+                "present": true,
+                "reason": "",
+                "sha256": "584977a5d36ef1685d4c354c536544e0bfa07eb97e7a031e01e515ec5e992c89"
+            },
+            "schema": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "46e21a0c78efc42c7b3c11d3d11ec2d5e3162d4e476064e344cebf60dcde9c7b",
+                "triggered": true
+            }
+        },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "reach:schema"
+                ],
+                "path": "shared/schema.json",
+                "targets": "all"
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:b276b6552b996a40cb28faf86652758d0cd6f82d2b61faa7b30df328d66bb772",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "beta": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "core": {
+                "decisions": [],
+                "full": true,
+                "obligations": [
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    }
+                ],
+                "variants": {
+                    "fast": {
+                        "run": "full"
+                    },
+                    "slow": {
+                        "run": "full"
+                    }
+                },
+                "verdict": "run"
+            },
+            "delta": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "reach",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    },
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "gamma": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "shared/schema.json"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            }
+        },
+        "testless": []
+    },
     "run_all_local": {
         "admission": {
             "ignored": [],
