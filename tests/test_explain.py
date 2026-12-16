@@ -409,3 +409,6 @@ def test_a_plan_explains_its_tests_and_leaves_the_lanes_to_the_main_policy(
     assert explanation["lanes"] is None
     assert explanation["tests"]["independent_unit"] == "gamma"
     assert explained(tmp_path, capsys, "apps/gamma/api.py", edits)["tests"]["independent_unit"] is None
+    # A start-only file of the unit asks for nothing, so no unit runs for it.
+    code, out = explain(tmp_path, capsys, ["apps/gamma/notes.md"], ["--plan", "vendors"], edits)
+    assert code == 0 and "independent" not in out

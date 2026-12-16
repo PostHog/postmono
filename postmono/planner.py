@@ -1,5 +1,6 @@
 import json
 from dataclasses import dataclass, replace
+from pathlib import PurePosixPath
 from typing import Any
 
 from postmono.config import KINDS, UNITS_GROUP, Config, ConfigError, DeferRow, RowContext, Stage, Suite
@@ -155,6 +156,8 @@ class ObligationBuilder:
         # The changed files each unit reads through a `contract = true` [[inputs]] row, which count as its contract.
         self.contract_inputs: dict[str, list[str]] = {}
         self.importers_walked = False
+        self.unit_directories = frozenset(unit.directory for unit in inventory.units)
+        self.unit_glob_set = GlobSet(config.unit_globs)
 
     def build(self) -> Obligations:
         self.admitted = [file for file in self.changes.files if self.config.admits(file)]
@@ -221,9 +224,27 @@ class ObligationBuilder:
             return False
         return not (self.config.data.match(file) or self.config.tests_beside.match(file))
 
+    def _in_a_deleted_unit(self, file: str) -> bool:
+        """Whether the deepest directory above `file` that a unit glob matches is no unit any more, as when a change
+        deleted a unit nested in another. Its files would otherwise fall to the outer unit."""
+        directory = PurePosixPath(file).parent
+        while str(directory) != ".":
+            if self.unit_glob_set.match(str(directory)):
+                return str(directory) not in self.unit_directories
+            directory = directory.parent
+        return False
+
+    def _owner(self, file: str) -> str | None:
+        """The unit that owns a placed file. With independent units a deleted unit's file has none, so it is
+        unclaimed: nothing walks importers there, and a deleted unit may still be read by targets no rule names."""
+        owner = self.inventory.owner_of(file)
+        if owner is None or not self.config.independent or file not in self.changes.deleted:
+            return owner
+        return None if self._in_a_deleted_unit(file) else owner
+
     def _place(self, file: str, unit_files: dict[str, list[str]], shared_files: list[str], data_applies: bool) -> None:
         claimed = self._claim_by_rules(file)
-        owner = self.inventory.owner_of(file)
+        owner = self._owner(file)
         if owner is not None:
             claimed = True
             self.obligations.add(owner, "changed", [file])

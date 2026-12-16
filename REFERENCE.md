@@ -183,7 +183,8 @@ So a `!` pattern removes what earlier patterns matched, and a later pattern adds
 `[units] independent = true` declares that no unit imports another, such as a directory of vendor plugins that each stand alone.
 A placed file of a unit then gives that unit `changed` and nothing more: the plan reads no graph and walks no importers, so a test file cascades nowhere, and a deleted file inside a unit widens nothing.
 Files outside the units keep their rules: a `[run_all]`, `[[inputs]]` or reach rule claims them as usual, and an unclaimed admitted file is still `uncertain` for every target.
-A deleted unit directory is no unit, so its deleted files are unclaimed and `uncertain`.
+A suite gets nothing from a unit's change either, so a suite in such a policy runs only for what `[run_all]`, a reach source or `uncertain` gives it.
+A deleted unit directory is no unit, so its deleted files are unclaimed and `uncertain`, a unit nested in another one included: its files do not fall to the outer unit.
 The policy may not hold what would reach past a unit: a graph evidence source, `[shared]` paths, `[[imports]]` rows or a `contract = true` input.
 The key holds for every unit of the policy, so a repo whose other units import each other keeps the independent ones in a [plan](#plans) of their own.
 `lanes` does not read it: the lanes take a unit's reach from their own evidence.
@@ -221,7 +222,7 @@ A file that holds only plans is refused without `--plan`, and the error names it
 
 The plan's `inputs.config` digest hashes the plan's own table, as `{"plans": {"<id>": <table>}}` in sorted JSON, so an edit elsewhere in the file leaves it.
 An error in a plan names it first, as in `[plans.vendors] [units] glob names no unit directories`, and the labels of its glob lists read `[plans.<id>] <label>`, such as `[plans.vendors] [admit] paths`.
-`check` without `--plan` checks the main policy, its lanes and gates, and each plan that names no builder, since a gates coverage rule can name a plan's glob lists; `check --plan <id>` checks that plan alone.
+`check` without `--plan` checks the main policy, its lanes and gates, and each plan that names no builder, since a gates coverage rule can name a plan's glob lists; with `--root` it runs the repo checks for each of those plans too, and a finding names the plan first. `check --plan <id>` checks that plan alone.
 
 ## How a plan is made
 

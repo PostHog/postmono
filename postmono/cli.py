@@ -412,25 +412,37 @@ class Cli:
             return [f"could not list the files git tracks under {root}, so no glob was matched against them"]
         return checker.unmatched_globs(tracked)
 
+    def _check_root(self, config: Config, root: Path, where: str) -> None:
+        """The checks that need the repo: every unit a row names has a directory, and the globs match tracked files.
+        `where` names the plan first, as its parse errors do."""
+        checker = ConfigChecker(config)
+        inventory = Inventory.scan(root, config)
+        try:
+            checker.check_units(inventory.ids)
+            checker.check_unit_ids([unit.directory for unit in inventory.units])
+        except ConfigError as error:
+            raise ConfigError(f"{where}{error}") from error
+        for warning in self._glob_warnings(checker, root):
+            sys.stderr.write(f"postmono: warning: {where}{warning}\n")
+
     def _check(self, args: argparse.Namespace) -> int:
         config = self._config(args)
+        where = "" if args.plan is None else f"[plans.{args.plan}] "
+        plans: dict[str, Config] = {}
         # A plan holds neither lanes nor gates: those are the main policy's, which a run without --plan checks.
         if args.plan is None:
             # A broken [lanes] table makes `lanes` exit 2 and the merge queue claim every lane, so check refuses it.
             self._lane_model(args)
             # A broken [gates] table makes `gates` exit 2, so check refuses it too. Its labels name each plan's glob
-            # lists, so this reads every plan that names no builder of its own.
+            # lists, so this reads every plan that names no builder of its own, and checks those plans as well.
             policy = PolicyFile(self._policy_path(args), model=args.model is not None)
             policy.settings([label for label, _ in policy.path_globs(config)])
+            plans = policy.plans()
         if args.root is not None:
-            checker = ConfigChecker(config)
-            inventory = Inventory.scan(args.root, config)
-            checker.check_units(inventory.ids)
-            checker.check_unit_ids([unit.directory for unit in inventory.units])
-            for warning in self._glob_warnings(checker, args.root):
-                sys.stderr.write(f"postmono: warning: {warning}\n")
-        plan = "" if args.plan is None else f" [plans.{args.plan}]"
-        sys.stdout.write(f"{self._policy_path(args)}{plan}: ok\n")
+            self._check_root(config, args.root, where)
+            for plan_id, plan in plans.items():
+                self._check_root(plan, args.root, f"[plans.{plan_id}] ")
+        sys.stdout.write(f"{self._policy_path(args)} {where}".rstrip() + ": ok\n")
         return 0
 
     def _compare(self, args: argparse.Namespace) -> int:

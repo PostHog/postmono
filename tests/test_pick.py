@@ -1359,6 +1359,13 @@ def test_check_reads_one_plan_with_plan_and_every_plan_without(
     config = policy_with(tmp_path / "ok", BUILDER + VENDOR_PLAN)
     assert Cli().run(["check", "--root", str(MODEL_REPO), "--config", str(config), "--plan", "vendors"]) == 0
     assert capsys.readouterr().out == f"{config} [plans.vendors]: ok\n"
+    stale = policy_with(tmp_path / "stale", VENDOR_PLAN.replace('"**/*.md"', '"gone/*.md"'))
+    assert Cli().run(["check", "--root", str(MODEL_REPO), "--config", str(stale), "--plan", "vendors"]) == 0
+    assert "warning: [plans.vendors] [admit] start_only names 'gone/*.md'" in capsys.readouterr().err
+    ghost = VENDOR_PLAN + '\n[[plans.vendors.inputs]]\npath = "apps/alpha/data.json"\nunits = ["ghost"]\n'
+    ghost_config = policy_with(tmp_path / "ghost", ghost)
+    assert Cli().run(["check", "--root", str(MODEL_REPO), "--config", str(ghost_config)]) == EXIT_NO_PLAN
+    assert "[plans.vendors] [[inputs]] 'apps/alpha/data.json' names ghost" in capsys.readouterr().err
     broken = policy_with(tmp_path / "broken", VENDOR_PLAN.replace('"**/*.md"', '"/docs"'))
     assert Cli().run(["check", "--config", str(broken)]) == EXIT_NO_PLAN
     assert "[plans.vendors] [admit] start_only names '/docs'" in capsys.readouterr().err

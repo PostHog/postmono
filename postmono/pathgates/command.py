@@ -63,18 +63,21 @@ class PolicyFile:
         reader = ConfigReader(self.path)
         return reader.read_model() if self.model else reader.read()
 
-    def plan_globs(self) -> tuple[tuple[str, tuple[str, ...]], ...]:
-        """The glob lists of each plan, labeled `[plans.<id>] <label>`. A plan that names a `[model]` builder of its
-        own is left out: its derived lists exist only in the model built from it."""
+    def plans(self) -> dict[str, Config]:
+        """Each plan by its id. A plan that names a `[model]` builder of its own is left out: its derived lists exist
+        only in the model built from it."""
         reader = ConfigReader(self.path)
         data = self.data()
-        globs: list[tuple[str, tuple[str, ...]]] = []
+        plans: dict[str, Config] = {}
         for plan_id in reader.plan_ids(data):
             if "model" in data[PLANS][plan_id]:
                 continue
-            plan = reader.read_model(plan_id) if self.model else reader.read(plan_id)
-            globs += plan.path_globs
-        return tuple(globs)
+            plans[plan_id] = reader.read_model(plan_id) if self.model else reader.read(plan_id)
+        return plans
+
+    def plan_globs(self) -> tuple[tuple[str, tuple[str, ...]], ...]:
+        """The glob lists of each plan, labeled `[plans.<id>] <label>`."""
+        return tuple(labeled for plan in self.plans().values() for labeled in plan.path_globs)
 
     def path_globs(self, config: Config | None) -> tuple[tuple[str, tuple[str, ...]], ...]:
         """The glob lists of the main policy, of its `[lanes]` table and of its plans, each label once. A gates-only

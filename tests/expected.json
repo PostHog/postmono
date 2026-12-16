@@ -11284,6 +11284,148 @@
         },
         "testless": []
     },
+    "independent_nested_unit_deleted_review": {
+        "admission": {
+            "ignored": [],
+            "started": true,
+            "uncertain": [
+                "libs/delta/gone/api.py"
+            ]
+        },
+        "decisions": {},
+        "diagnostics": [
+            {
+                "code": "unclaimed_file",
+                "source": "libs/delta/gone/api.py",
+                "targets": "all",
+                "to_kind": "uncertain"
+            }
+        ],
+        "evidence": {
+            "chooser": {
+                "full_run": [],
+                "present": true,
+                "reason": "",
+                "sees_cascades": true,
+                "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
+                "status": "ok"
+            },
+            "links": {
+                "present": true,
+                "reason": "",
+                "sha256": "584977a5d36ef1685d4c354c536544e0bfa07eb97e7a031e01e515ec5e992c89"
+            },
+            "schema": {
+                "complete": false,
+                "present": false,
+                "reason": "not read: no trigger changed",
+                "triggered": false
+            }
+        },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:delta"
+                ],
+                "path": "libs/delta/gone/api.py",
+                "targets": "all"
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:6e5cd78bd63ddfaf300a8d2f40075a045c21edfb034f5ad00d5f05a0c6aea2a0",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "libs/delta/gone/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "beta": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "libs/delta/gone/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "core": {
+                "decisions": [],
+                "full": true,
+                "obligations": [
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "libs/delta/gone/api.py"
+                        ]
+                    }
+                ],
+                "variants": {
+                    "fast": {
+                        "run": "full"
+                    },
+                    "slow": {
+                        "run": "full"
+                    }
+                },
+                "verdict": "run"
+            },
+            "delta": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "libs/delta/gone/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "gamma": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "libs/delta/gone/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "plugin": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "uncertain",
+                        "witness": [
+                            "libs/delta/gone/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            }
+        },
+        "testless": []
+    },
     "independent_unit_code_review": {
         "admission": {
             "ignored": [],

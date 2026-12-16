@@ -1425,5 +1425,14 @@
         "policy_edits": [
             ["name = \"nightly\"\neverything = true\n", "name = \"nightly\"\neverything = true\n\n[plans.vendors.admit]\npaths = [\"**\"]\nstart_only = [\"**/*.md\"]\n\n[plans.vendors.units]\nglob = \"apps/*\"\nindependent = true\n\n[plans.vendors.run_all]\npaths = [\"**\", \"!apps/*/**\"]\n\n[[plans.vendors.stages]]\nname = \"review\"\n\n[[plans.vendors.stages]]\nname = \"nightly\"\neverything = true\n"]
         ]
+    },
+    "independent_nested_unit_deleted_review": {
+        "stage": "review",
+        "diff": ["D\tlibs/delta/gone/api.py"],
+        "policy_edits": [
+            ["glob = [\"apps/*\", \"libs/*\"]", "glob = [\"apps/*\", \"libs/*\", \"libs/delta/*\"]\nindependent = true"],
+            ["[shared]\npaths = [\"shared/**\", \"templates/**\"]\n\n", ""],
+            ["imports = { kind = \"graph\", file = \"graph.json\" }\n", ""]
+        ]
     }
 }
