@@ -125,8 +125,46 @@ def test_links_resolve_a_symlinked_directory_before_the_dots_after_it(tmp_path: 
 
     targets = LinkReader(tmp_path).run_paths("apps/a/rules.json")
 
-    # The text path names what git would see, and the real path is the file a change touches.
-    assert targets == ["rules.json", "shared/rules.json"]
+    # The text path names what git would see, the real path is the file a change touches, and retargeting `alias`
+    # moves where the `..` after it lands.
+    assert targets == ["alias", "rules.json", "shared/rules.json"]
+
+
+def test_links_leave_out_paths_outside_the_checkout(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside/data.json").write_text("{}")
+    (repo / "apps").mkdir(parents=True)
+    os.symlink("../../outside/data.json", repo / "apps/data.json")
+    subprocess.run(["git", "init", "--quiet"], cwd=repo, check=True, env=GIT_ENV)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, env=GIT_ENV)
+
+    assert LinkReader(repo).evidence(["apps/"]) == {"format": 1, "links": []}
+
+
+def test_links_refuse_a_link_to_the_checkout_root(tmp_path: Path) -> None:
+    (tmp_path / "apps").mkdir()
+    os.symlink("..", tmp_path / "apps/everything")
+    subprocess.run(["git", "init", "--quiet"], cwd=tmp_path, check=True, env=GIT_ENV)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True, env=GIT_ENV)
+
+    with pytest.raises(ReaderError):
+        LinkReader(tmp_path).evidence(["apps/"])
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
+def test_links_refuse_a_chain_through_an_unreadable_directory(tmp_path: Path) -> None:
+    (tmp_path / "locked/data").mkdir(parents=True)
+    (tmp_path / "apps").mkdir()
+    os.symlink("../locked/data/rules.json", tmp_path / "apps/rules.json")
+    subprocess.run(["git", "init", "--quiet"], cwd=tmp_path, check=True, env=GIT_ENV)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True, env=GIT_ENV)
+    (tmp_path / "locked").chmod(0)
+    try:
+        with pytest.raises(ReaderError):
+            LinkReader(tmp_path).evidence(["apps/"])
+    finally:
+        (tmp_path / "locked").chmod(0o755)
 
 
 def test_a_carriage_return_in_a_link_name_is_kept(tmp_path: Path) -> None:

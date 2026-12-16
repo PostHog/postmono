@@ -6,16 +6,32 @@ ends at. A change to any of them reaches the link, so the answer lists one pair 
 Links evidence in REFERENCE.md. It reads the head tree only, without revision stamps; `postmono.evidence.envelope` adds
 them.
 
-A failed `git ls-files` raises ReaderError and writes nothing, and `pick` widens the plan for missing evidence.
+A path outside the checkout is left out, since no change in the diff can touch it. A failed `git ls-files`, a link to
+the checkout root, which every change would reach, and a file system error other than a missing path raise
+ReaderError and write nothing, and `pick` widens the plan for missing evidence.
 """
 
 import os
+import errno
 from pathlib import Path
 
-from postmono.paths import is_under
-from postmono.readers.checkout import RepoSources
+from postmono.paths import is_repo_path, is_under
+from postmono.readers.checkout import ReaderError, RepoSources
 
 MAX_HOPS = 40
+# What a chain that ends nowhere raises: a missing path, a file on the way to a directory, or a loop.
+MISSING = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
+
+
+def real_path(full: str) -> str | None:
+    """The real path of `full`, or None when it ends nowhere. Any other error, such as an unreadable directory, raises
+    ReaderError: the answer would lack the paths behind it."""
+    try:
+        return os.path.realpath(full, strict=True)
+    except OSError as error:
+        if error.errno in MISSING:
+            return None
+        raise ReaderError(f"cannot resolve {full}: {error}") from error
 
 
 class LinkReader:
@@ -34,12 +50,31 @@ class LinkReader:
         ]
 
     def _real_location(self, full: str) -> str | None:
-        try:
-            directory = os.path.realpath(os.path.dirname(full), strict=True)
-        except OSError:
+        directory = real_path(os.path.dirname(full))
+        if directory is None:
             # A deleted directory has no real location, and its text path is already in the list.
             return None
         return os.path.relpath(os.path.join(directory, os.path.basename(full)), self.real_root)
+
+    def _links_left_by_dots(self, full: str) -> list[str]:
+        """The real location of each directory link that a `..` in `full` steps out of. The normalized path drops such
+        a link, but retargeting it moves where `full` ends."""
+        if not full.startswith(f"{self.root}/"):
+            return []
+        found: list[str] = []
+        prefix = self.root
+        for part in full.removeprefix(f"{self.root}/").split("/"):
+            if part == ".." and os.path.islink(prefix):
+                real = self._real_location(prefix)
+                if real is not None:
+                    found.append(real)
+            prefix = os.path.join(prefix, part)
+        return found
+
+    def _in_checkout(self, link: str, path: str) -> bool:
+        if path == ".":
+            raise ReaderError(f"{link} runs through the checkout root, which every change reaches")
+        return is_repo_path(path)
 
     def run_paths(self, link: str) -> list[str]:
         paths: list[str] = []
@@ -53,15 +88,15 @@ class LinkReader:
             # Joined unnormalized, so the file system resolves a symlinked directory before a `..` after it. The text
             # path is the normalized one, so a dangling chain still names its deleted file.
             current = os.path.join(os.path.dirname(current), os.readlink(current))
+            paths.extend(self._links_left_by_dots(current))
             paths.append(os.path.relpath(os.path.normpath(current), self.root))
             real = self._real_location(current)
             if real is not None:
                 paths.append(real)
-        try:
-            paths.append(os.path.relpath(os.path.realpath(current, strict=True), self.real_root))
-        except OSError:
-            pass
-        return [path for path in dict.fromkeys(paths) if path != link]
+        end = real_path(current)
+        if end is not None:
+            paths.append(os.path.relpath(end, self.real_root))
+        return [path for path in dict.fromkeys(paths) if path != link and self._in_checkout(link, path)]
 
     def evidence(self, under: list[str]) -> dict:
         # Every link counts, also one where no test runs. A link too many can only run more.
