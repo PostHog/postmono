@@ -114,6 +114,21 @@ def test_links_name_every_path_a_link_runs_through(tmp_path: Path) -> None:
     }
 
 
+def test_links_resolve_a_symlinked_directory_before_the_dots_after_it(tmp_path: Path) -> None:
+    (tmp_path / "shared/sub").mkdir(parents=True)
+    (tmp_path / "shared/rules.json").write_text("{}")
+    os.symlink("shared/sub", tmp_path / "alias")
+    (tmp_path / "apps/a").mkdir(parents=True)
+    os.symlink("../../alias/../rules.json", tmp_path / "apps/a/rules.json")
+    subprocess.run(["git", "init", "--quiet"], cwd=tmp_path, check=True, env=GIT_ENV)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True, env=GIT_ENV)
+
+    targets = LinkReader(tmp_path).run_paths("apps/a/rules.json")
+
+    # The text path names what git would see, and the real path is the file a change touches.
+    assert targets == ["rules.json", "shared/rules.json"]
+
+
 def test_a_carriage_return_in_a_link_name_is_kept(tmp_path: Path) -> None:
     make_links_repo(tmp_path)
     os.symlink("AGENTS.md", tmp_path / "apps/alpha/GUIDE\r.md")

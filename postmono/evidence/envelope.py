@@ -67,6 +67,9 @@ class StampedEvidenceWriter:
 class AnswerStamper:
     """Stamps every plain answer in one directory into the evidence directory, under the same file name.
 
+    It removes the evidence file of an answer it skips, but cannot know of an answer a producer never wrote, so the
+    evidence directory must be fresh for each run.
+
     An answer that cannot be stamped is skipped and leaves no evidence file. Missing evidence widens the plan, so a
     skip can only make the plan run more.
     """

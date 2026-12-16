@@ -50,9 +50,10 @@ class LinkReader:
         for _ in range(MAX_HOPS):
             if not os.path.islink(current):
                 break
-            # Resolved by text against the link's directory, so a dangling chain still names its deleted file.
-            current = os.path.normpath(os.path.join(os.path.dirname(current), os.readlink(current)))
-            paths.append(os.path.relpath(current, self.root))
+            # Joined unnormalized, so the file system resolves a symlinked directory before a `..` after it. The text
+            # path is the normalized one, so a dangling chain still names its deleted file.
+            current = os.path.join(os.path.dirname(current), os.readlink(current))
+            paths.append(os.path.relpath(os.path.normpath(current), self.root))
             real = self._real_location(current)
             if real is not None:
                 paths.append(real)
