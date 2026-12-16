@@ -951,9 +951,13 @@ def test_planner_never_imports_the_path_gates() -> None:
     for source in sorted(CORE.glob("*.py")):
         if source.name != "cli.py":
             assert "pathgates" not in source.read_text(), f"{source.name} imports the path gates"
-    code = "import sys, postmono.planner, postmono.lanes, postmono.explain; print(any('pathgates' in m for m in sys.modules))"
+    # PyYAML is for the path gates only, so the planner loads no third-party package.
+    code = (
+        "import sys, postmono.planner, postmono.lanes, postmono.explain; "
+        "print(sorted(m for m in sys.modules if 'pathgates' in m or m == 'yaml'))"
+    )
     loaded = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, cwd=CORE.parent)
-    assert loaded.stdout.strip() == "False"
+    assert loaded.stdout.strip() == "[]"
 
 
 def watched_answer(graph: dict[str, Any]) -> dict[str, Any]:

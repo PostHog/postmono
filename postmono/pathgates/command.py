@@ -1,17 +1,14 @@
 """`postmono gates`: reads the CI files, the policy and the manifests of a repo, runs the checks `[gates]` turns on,
 and prints the findings.
-
-CI files are YAML, which the standard library cannot read, so this command reads them with PyYAML, from the `gates`
-extra. It loads PyYAML only when it runs, so the planner and every other command stay on the standard library.
 """
 
 import re
 import json
 import tomllib
-import importlib
 from pathlib import Path
-from types import ModuleType
 from typing import Any, TextIO
+
+import yaml
 
 from postmono.config import TOP_LEVEL_KEYS, Config, ConfigError, ConfigReader
 from postmono.inputs import InputError, TrackedFiles
@@ -75,32 +72,24 @@ class PolicyFile:
 
 
 class YamlReader:
-    """Parses YAML with PyYAML, which the `gates` extra installs.
+    """Parses YAML with PyYAML.
 
-    PyYAML reads YAML 1.1, where a bare `on`, `off`, `yes` or `no` is a boolean. GitHub and the paths-filter actions
-    read them as strings, so a filter output named `off` or a path named `yes` keeps its name: only `true` and `false`
-    are booleans here.
+    PyYAML reads YAML 1.1, where a bare `on`, `off`, `yes` or `no` is a boolean. GitHub Actions, Depot CI and the
+    paths-filter actions read them as strings, so a filter output named `off` or a path named `yes` keeps its name: only
+    `true` and `false` are booleans here.
     """
 
     BOOL = "tag:yaml.org,2002:bool"
     YAML_1_2_BOOL = r"^(?:true|True|TRUE|false|False|FALSE)$"
 
     def __init__(self) -> None:
-        self.yaml = self._module()
         self.loader = self._loader()
 
-    @staticmethod
-    def _module() -> ModuleType:
-        try:
-            return importlib.import_module("yaml")
-        except ImportError as error:
-            raise InputError("postmono gates reads YAML with PyYAML; install postmono[gates]") from error
-
     def _loader(self) -> type:
-        loader = type("CiLoader", (self.yaml.SafeLoader,), {})
+        loader = type("CiLoader", (yaml.SafeLoader,), {})
         loader.yaml_implicit_resolvers = {
             first: [(tag, pattern) for tag, pattern in resolvers if tag != self.BOOL]
-            for first, resolvers in self.yaml.SafeLoader.yaml_implicit_resolvers.items()
+            for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
         }
         loader.add_implicit_resolver(self.BOOL, re.compile(self.YAML_1_2_BOOL), list("tTfF"))
         return loader
@@ -109,15 +98,15 @@ class YamlReader:
         """The parsed text of a `filters: |` block. A block that is no YAML would leave its step unchecked, so it is an
         error, as an unreadable file is."""
         try:
-            return self.yaml.load(text, Loader=self.loader)
-        except self.yaml.YAMLError as error:
+            return yaml.load(text, Loader=self.loader)
+        except yaml.YAMLError as error:
             first = text.strip().splitlines()[0] if text.strip() else ""
             raise InputError(f"cannot read the `filters` block that starts {first!r}: {error}") from error
 
     def file(self, path: Path) -> object:
         try:
-            return self.yaml.load(path.read_text(), Loader=self.loader)
-        except (OSError, UnicodeDecodeError, self.yaml.YAMLError) as error:
+            return yaml.load(path.read_text(), Loader=self.loader)
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
             raise InputError(f"cannot read {path}: {error}") from error
 
 
@@ -125,10 +114,10 @@ class RepoFiles:
     """Reads the tracked files of the repo under `root`. A file git tracks but the checkout lacks cannot be checked,
     so it is an error, not a file to skip."""
 
-    def __init__(self, root: Path, tracked: TrackedPaths, yaml: YamlReader) -> None:
+    def __init__(self, root: Path, tracked: TrackedPaths, yaml_reader: YamlReader) -> None:
         self.root = root
         self.tracked = tracked
-        self.yaml = yaml
+        self.yaml = yaml_reader
 
     def text(self, path: str) -> str:
         try:

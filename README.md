@@ -46,7 +46,7 @@ To check these filters, `postmono.toml` needs one empty table:
 Run the check:
 
 ```console
-$ uvx --from 'postmono[gates]' postmono gates --root .
+$ uvx postmono gates --root .
 .github/workflows/rust.yml: on.pull_request.paths: 'src/billing/**' anchors on 'src/billing', which is no tracked path; repoint it to where the code moved, or delete it
 .github/workflows/rust.yml: on.pull_request.paths: covers crates/app but not its dependency crates/util (crates/app -> crates/util via Cargo.toml); add 'crates/util/**' or a broader glob
 postmono gates: 2 findings (dead_globs 1, crate_closure 1)
@@ -89,11 +89,11 @@ With an import graph as evidence, it can leave out the units the change does not
 PostMono is on PyPI as `postmono`. A repo pins a released version, for example in a dependency group of its own:
 
 ```sh
-uv add --group postmono 'postmono[gates]==<version>'
+uv add --group postmono 'postmono==<version>'
 uv run --only-group postmono postmono check --root .
 ```
 
-The `gates` extra adds PyYAML, which only `postmono gates` needs. Without it, PostMono installs no other package.
+PostMono installs one other package, PyYAML, which `postmono gates` reads CI files with.
 To try a change that is not released yet, pin its commit instead: `uv add --group postmono git+https://github.com/PostHog/postmono --rev <commit>`.
 
 `python -m postmono` runs the same command line.
@@ -289,14 +289,13 @@ The command exits 1 on a finding. If `[gates] blocking` names some checks, only 
 ## Changing PostMono
 
 These rules hold for every change here.
-Three of them changed with the path gates. Each is marked **Proposed** until the maintainers accept it.
+One of them changed with the path gates and is marked **Proposed** until the maintainers accept it.
 
 - **A reader belongs here when many repos share the format, and in an adapter when one repo owns it.** What differs between two repos that share a format is a policy key here, such as how a copy of paths-filter combines its entries. It is never a branch on a repo's layout. When an adapter has to copy something PostMono already does, move it here.
 - **PostMono names no repo, CI system, merge queue or stage.** `tests/test_pick.py::test_core_names_no_repo_and_no_stage` checks the Python sources. A repo specific belongs in the repo's `postmono.toml`, its adapter or a producer.
   **Proposed:** `postmono/pathgates/` may name the CI system whose files it reads, and still names no repo.
-- **PostMono uses the standard library only.** A repo installs it next to its own pinned tools, so a dependency could clash with the repo's pins and would slow every CI job that installs PostMono.
-  **Proposed:** PyYAML is the one exception, as the optional `gates` extra. `postmono gates` reads YAML and loads PyYAML only when it runs.
-- **Proposed: the planner does not import `postmono/pathgates/`.** Neither `pick`, `lanes` nor `explain` may depend on how a CI system spells its files. Only `cli.py` names the package, to run `gates`. `tests/test_pick.py::test_planner_never_imports_the_path_gates` checks both.
+- **PyYAML is the one dependency, and only the path gates use it.** A repo installs PostMono next to its own pinned tools, so each dependency could clash with the repo's pins and slows every CI job that installs PostMono. `postmono gates` needs PyYAML to read YAML CI files. The planner modules import no third-party package.
+- **The planner does not import `postmono/pathgates/`.** Neither `pick`, `lanes` nor `explain` may depend on how a CI system spells its files. Only `cli.py` names the package, to run `gates`. `tests/test_pick.py::test_planner_never_imports_the_path_gates` checks both, and that the planner modules load no PyYAML.
 - **Code that decides is a functional core, and I/O stays in a thin shell.** The core decides: it plans, selects lanes, and parses the policy, evidence, facts and diffs. It takes values and returns values, with no git, disk, subprocess, network or environment access. The shell reads, calls the core, and writes. Tests call the core directly over many cases, such as property tests or differential runs against an oracle, and give the shell a few wiring tests. A core that plans in memory keeps the suite fast enough to check far more cases than a run that sets up a repo on disk. Apply it pragmatically:
   - It is for logic that decides something and needs checking against many cases. Thin glue, one-shot scripts and code that only moves bytes stay as they are.
   - A function that takes data and returns data is enough. Add no abstraction layer only to make code pure, and keep the shell boring.

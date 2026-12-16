@@ -111,7 +111,7 @@ Without `--evidence-dir`, every evidence source reads as missing, so the plan wi
 
 - `0`: `pick` wrote the plan, `explain` printed its answer, `check` found the policy valid, or `gates` found nothing, or ran with `--warn-only`.
 - `1`: a blocking check of `gates` found something, or `compare` found a plan that differs.
-- `2`: no plan was written. The policy, the facts or the diff could not be read, the facts name another head than `--head`, the facts carry no `head` under `--require-stamps`, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything. `explain` exits 2 for the same policy errors, and for a path that is no relative repo path or holds a control character. `gates` exits 2 for a policy without a `[gates]` table, a file it cannot read, or a run without PyYAML. `compare` exits 2 when git cannot list or diff the commits or lists none, or the policies' stages cannot be read or share none, since a comparison that plans nothing would pass.
+- `2`: no plan was written. The policy, the facts or the diff could not be read, the facts name another head than `--head`, the facts carry no `head` under `--require-stamps`, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything. `explain` exits 2 for the same policy errors, and for a path that is no relative repo path or holds a control character. `gates` exits 2 for a policy without a `[gates]` table, or a file it cannot read. `compare` exits 2 when git cannot list or diff the commits or lists none, or the policies' stages cannot be read or share none, since a comparison that plans nothing would pass.
 
 A diff line must have the status `A`, `M`, `D` or `T` and one path, relative and with no empty, `.` or `..` segment.
 So a rename line from a diff without `--no-renames` is refused, with exit 2.
@@ -565,8 +565,8 @@ It prints one line per finding, `<file>: <place>: <message>`, then a count, and 
 `--warn-only` prints the same and exits 0 whatever `blocking` says, so a repo can roll the checks out before they block.
 `--list-inputs` checks nothing and prints what the command reads, one per line, or `{"inputs": [...]}` with `--json`: the policy file, the `workflows` and `actions` globs, each filters file a step names, each `[[gates.globs]]` file, and `**/Cargo.toml` while `crate_closure` runs. A CI step that runs `gates` only for some changes can check its own trigger list against them. A filters file added later is named in a workflow, which a glob there already covers. The list is not the whole input, though: the checks also read which files git tracks, so a change that only adds or deletes files elsewhere can make a glob dead or leave a file uncovered. A step that starts only on these paths reports such a finding on the next change that does touch one.
 
-CI files are YAML, which the standard library cannot read, so `gates` reads them with PyYAML from the `gates` extra (`postmono[gates]`).
-It loads PyYAML only when it runs, so every other command stays on the standard library.
+CI files are YAML, which the standard library cannot read, so `gates` reads them with PyYAML, PostMono's one dependency.
+The planner modules do not import it.
 A tracked file it cannot read or parse exits 2, a `Cargo.toml` included while `crate_closure` runs, since a manifest it skipped would drop its crate's edges.
 It reads YAML as GitHub and the paths-filter actions do, where only `true` and `false` are booleans, so a filter output named `off` or a path named `yes` keeps its name.
 

@@ -481,19 +481,6 @@ def test_gates_and_check_refuse_a_policy_they_cannot_read(
     assert Cli().run(["check", "--config", str(root / "postmono.toml")]) == expected
 
 
-def test_gates_needs_pyyaml(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = gates_repo(tmp_path)
-
-    def no_yaml(name: str) -> object:
-        raise ImportError(name)
-
-    monkeypatch.setattr("postmono.pathgates.command.importlib.import_module", no_yaml)
-    assert run_gates(root) == EXIT_NO_PLAN
-    assert "install postmono[gates]" in capsys.readouterr().err
-
-
 def test_gates_reads_yaml_as_ci_does_and_each_filters_file_once(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

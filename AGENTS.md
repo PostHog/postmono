@@ -35,17 +35,16 @@ Every rule in [Changing PostMono](README.md#changing-postmono) holds. Tests chec
 - PostMono names no repo, CI system or stage: `tests/test_pick.py::test_core_names_no_repo_and_no_stage`.
 - The safety rule, that missing evidence runs more: `tests/test_properties.py`.
 - The reviewed plans: `tests/test_pick.py::test_case_matches_reviewed_plan`. After `POSTMONO_UPDATE_EXPECTED=1`, read the diff of `tests/expected.json` before you commit it.
+- The planner loads neither `postmono/pathgates/` nor PyYAML: `tests/test_pick.py::test_planner_never_imports_the_path_gates`. PyYAML is the one dependency, and only the path gates import it. `cli.py` is the one module outside `postmono/pathgates/` that imports it, to run `gates`.
 
 The rest are for review. Two that are easy to miss:
 
 - Code that decides is a functional core and I/O stays in a thin shell, applied pragmatically: the README rule says where it applies and where it does not.
 - A new policy key, command or helper names the caller that acts on its answer.
 
-**Proposed, until the maintainers accept them.** The code already follows them. Do not widen them:
+**Proposed, until the maintainers accept it.** The code already follows it. Do not widen it:
 
 - `postmono/pathgates/` may name the CI system whose files it reads, and still names no repo.
-- PyYAML is the one dependency, as the optional `gates` extra, loaded only when `postmono gates` runs. Everything else uses the standard library only.
-- The planner does not import `postmono/pathgates/`. `tests/test_pick.py::test_planner_never_imports_the_path_gates` checks it, and exempts only `cli.py`, which runs the command.
 
 ## Checks
 

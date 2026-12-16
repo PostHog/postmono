@@ -30,13 +30,17 @@ paths-filter outputs a `[[gates.coverage]]` rule names miss a file the policy ad
 copies of the paths-filter action, each with its quantifier (`some`, `every`, or `veto` for a copy whose `!` entries
 veto) and the inputs that name extra filters files; `dorny/paths-filter` is always known. `step_lists` names step keys
 that hold a list of steps. It prints one line per finding, or `--json`, exits 1 on a finding and 0 with `--warn-only`.
-CI files are YAML, so the command reads them with PyYAML from the new `postmono[gates]` extra, loaded only when it
-runs; the planner and every other command stay on the standard library. `postmono check` refuses a `[gates]` table
-the command would refuse. Each glob reads in the dialect CI runs it in: GitHub's for triggers, and picomatch 4 for
+CI files are YAML, so the command reads them with PyYAML (see the next entry). `postmono check` refuses a `[gates]`
+table the command would refuse. Each glob reads in the dialect CI runs it in: GitHub's for triggers, and picomatch 4 for
 paths-filter outputs, where the earlier copies did not match it (a class negates with `^` only, a bare `(a|b)` is a
 group, a backslash escapes, a trailing `/**` also matches its directory, a `**` inside a segment stays in one
 directory). `postmono.pathgates` keeps the dialects, the readers and each check public for an adapter. The planner
 does not read `[gates]`, so no plan or lane answer changes. See [Path gates](REFERENCE.md#path-gates).
+
+**PostMono depends on PyYAML.** `postmono gates` reads YAML CI files, and the standard library has no YAML reader.
+PyYAML is a regular dependency with a loose bound, `pyyaml>=6`, so it installs next to a repo's own pin of it. It is
+the only one: the planner modules import no third-party package, and a test checks that `pick`, `lanes` and `explain`
+load neither PyYAML nor the path gates.
 
 **`[[gates.coverage]]` can name a job output.** A job that later jobs start on often sets an output such as
 `backend: ${{ steps.filter.outputs.a == 'true' || steps.filter.outputs.b == 'true' }}`, and the later jobs start on
