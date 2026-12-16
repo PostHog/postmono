@@ -8,11 +8,11 @@ The names in `__all__` are public, as those of `postmono.adapters` are: a minor 
 answer. REFERENCE.md lists them under "Path gate helpers".
 """
 
-from postmono.pathgates.cargo import CargoManifests, ClosureGap, CrateClosure, CrateGraph
+from postmono.pathgates.cargo import ClosureGap, CrateClosure
 from postmono.pathgates.checks import Finding, GateChecks, GateInputs
 from postmono.pathgates.coverage import Coverage, FilterCoverage, MissedFile
 from postmono.pathgates.dead_globs import DeadGlob, DeadGlobs, UnreadableGlob
-from postmono.pathgates.dialects import Braces, GithubGlob, PicomatchGlob, RustGlob, anchor, is_negated, rebase
+from postmono.pathgates.dialects import Braces, GithubGlob, PicomatchGlob, RustGlob, anchor, is_negated
 from postmono.pathgates.expressions import ExpressionError, OutputExpression, StepOutput
 from postmono.pathgates.gates import (
     CHANGE_TYPES,
@@ -39,6 +39,8 @@ from postmono.pathgates.workflows import (
     GateSyntax,
     WorkflowReader,
 )
+from postmono.paths import rebase
+from postmono.readers.cargo import CargoManifests, CrateGraph
 
 __all__ = [
     "CHANGE_TYPES",

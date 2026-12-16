@@ -18,7 +18,6 @@ import re
 import math
 import itertools
 from functools import lru_cache
-from pathlib import PurePosixPath
 
 from postmono.inputs import InputError
 
@@ -48,19 +47,6 @@ def anchor(glob: str) -> str:
             break
         literal.append(segment)
     return "/".join(literal)
-
-
-def rebase(base: str, glob: str) -> str | None:
-    """`glob`, written relative to the directory `base`, as a repo path. None when it leaves the repo."""
-    parts: list[str] = []
-    for part in PurePosixPath(base, glob).parts:
-        if part == "..":
-            if not parts:
-                return None
-            parts.pop()
-        elif part != ".":
-            parts.append(part)
-    return "/".join(parts)
 
 
 class Braces:

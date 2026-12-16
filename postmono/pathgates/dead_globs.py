@@ -13,9 +13,10 @@ literally, so the glob matches no real path.
 
 from dataclasses import dataclass
 
-from postmono.pathgates.dialects import Braces, GithubGlob, anchor, is_negated, rebase
+from postmono.pathgates.dialects import Braces, GithubGlob, anchor, is_negated
 from postmono.pathgates.gates import PathGlob
 from postmono.pathgates.tracked import TrackedPaths
+from postmono.paths import rebase
 
 
 @dataclass(frozen=True)

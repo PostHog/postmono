@@ -1042,9 +1042,9 @@ def test_core_names_no_repo_and_no_stage() -> None:
         name = source.relative_to(CORE).as_posix()
         text = source.read_text()
         assert not forbidden.search(text), f"{name} names a repo or CI system"
-        # The path gates check CI files, so they name GitHub Actions and Depot CI, which run the syntax they read. The
-        # planner never imports them.
-        if not name.startswith("pathgates/"):
+        # The path gates check CI files, and the workflow reader reads them as text, so both name GitHub Actions and
+        # Depot CI, which run the syntax they read. The planner imports neither.
+        if not name.startswith("pathgates/") and name != "readers/workflows.py":
             assert not ci_system.search(text), f"{name} names a CI system"
         assert not stage_literal.search(text), f"{name} names a stage"
 
@@ -1056,8 +1056,10 @@ def test_planner_never_imports_the_path_gates() -> None:
             assert "pathgates" not in source.read_text(), f"{source.name} imports the path gates"
     # PyYAML is for the path gates only, so the planner loads neither them nor any other package outside the standard
     # library. Modules the interpreter loaded at startup, such as an editable install's finder, do not count.
+    # An adapter runs the readers and the evidence helpers next to its own pins, so they load no package either.
     code = (
         "import sys; before = set(sys.modules); import postmono.planner, postmono.lanes, postmono.explain; "
+        "import postmono.readers, postmono.evidence; "
         "tops = {m.split('.')[0] for m in set(sys.modules) - before}; "
         "print(sorted(m for m in set(sys.modules) - before if 'pathgates' in m) "
         "+ sorted(tops - set(sys.stdlib_module_names) - {'postmono'}))"

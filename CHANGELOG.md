@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+**`postmono.readers` reads the formats an adapter builds its policy from.** An adapter that builds the policy from the
+repo had to keep its own readers for formats many repos share, and PostHog's adapter kept copies of them: the
+checkout, pytest's config, the unit tree, Cargo builds, CI workflows as text and pnpm's lockfile. They now live here,
+one module per format family, with the names they had, and only the repo's own conventions stay in the
+adapter: which line a comment marks, which subtrees a conftest skips, which lockfile importer to read. A reader
+that cannot read its whole source raises `ReaderError`. The copies answered short for some valid layouts, which the
+readers now follow or refuse: the members of a Cargo workspace, a `[package] workspace` key, `.cargo` config
+overrides, commands in composite actions and on continued lines, Compose's default files, paths read from a step's
+`working-directory` or its `defaults.run`, and shell operators after a pytest command. `CargoBuild` takes the `.cargo` config texts in place of the tracked file
+list. `CargoBuild` shares `CargoManifests` with the gate checks, so the repo has one Cargo reader. No plan, lane or
+gate answer changes. See [Reader helpers](REFERENCE.md#reader-helpers).
+
+**`postmono.evidence` stamps evidence and writes the links answer.** The stamps and the links format are PostMono's,
+but each repo had to write its own stamp step and links producer. `StampedEvidenceWriter` and `AnswerStamper` write a
+stamped answer atomically, and `LinkReader` writes the links answer from git. See
+[Evidence helpers](REFERENCE.md#evidence-helpers).
+
 **`[units] independent` keeps a change inside a unit to that unit.** A job whose units are plugins that never import
 each other, such as a directory of warehouse vendors, could not narrow to the changed plugin without graph evidence:
 with no usable graph every unit change was `uncertain` for every target, and a graph made a deleted file widen the

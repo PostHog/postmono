@@ -292,7 +292,7 @@ These rules hold for every change here.
 
 - **A reader belongs here when many repos share the format, and in an adapter when one repo owns it.** What differs between two repos that share a format is a policy key here, such as how a copy of paths-filter combines its entries. It is never a branch on a repo's layout. When an adapter has to copy something PostMono already does, move it here.
 - **PostMono names no repo, CI system, merge queue or stage.** `tests/test_pick.py::test_core_names_no_repo_and_no_stage` checks the Python sources. A repo specific belongs in the repo's `postmono.toml`, its adapter or a producer.
-  The path gates name the formats they read, such as Cargo, and so `postmono/pathgates/` may name the CI systems whose workflows they read: GitHub Actions and Depot CI. It still names no repo.
+  The path gates name the formats they read, such as Cargo, and so `postmono/pathgates/` may name the CI systems whose workflows they read: GitHub Actions and Depot CI. `postmono/readers/workflows.py`, which reads the same files as text, may too. Neither names a repo.
 - **PyYAML is the one dependency, and only the path gates use it.** A repo installs PostMono next to its own pinned tools, so each dependency could clash with the repo's pins and slows every CI job that installs PostMono. `postmono gates` needs PyYAML to read YAML CI files. The planner modules import no third-party package.
 - **The planner does not import `postmono/pathgates/`.** Neither `pick`, `lanes` nor `explain` may depend on how a CI system spells its files. Only `cli.py` names the package, to run `gates`. `tests/test_pick.py::test_planner_never_imports_the_path_gates` checks both, and that the planner modules load no PyYAML.
 - **Code that decides is a functional core, and I/O stays in a thin shell.** The core decides: it plans, selects lanes, and parses the policy, evidence, facts and diffs. It takes values and returns values, with no git, disk, subprocess, network or environment access. The shell reads, calls the core, and writes. Tests call the core directly over many cases, such as property tests or differential runs against an oracle, and give the shell a few wiring tests. A core that plans in memory keeps the suite fast enough to check far more cases than a run that sets up a repo on disk. Apply it pragmatically:
@@ -329,6 +329,8 @@ The code, in `postmono/`:
 - `compare.py`: `postmono compare`, which plans recent commits with two engines and reports the plans that differ.
 - `globs.py`, `paths.py`: glob matching and repo path checks.
 - `adapters.py`: the checks and readers an adapter calls, so its answers match the core's.
+- `readers/`: the readers of formats many repos share that an adapter builds its policy from, one module per format family: the checkout, Python literals, pytest, the unit tree, Cargo, CI workflows as text and pnpm.
+- `evidence/`: what an evidence producer shares: the stamp envelope and the links answer.
 - `pathgates/`: `postmono gates`, with the `[gates]` table (`settings.py`), the CI file readers, the checks (`checks.py`) and the command shell (`command.py`).
 
 The tests, in `tests/`:
@@ -341,6 +343,8 @@ The tests, in `tests/`:
 - `test_compare.py`: `postmono compare`.
 - `test_pathgates.py`: the glob dialects, the gate readers and each check alone.
 - `test_gates.py`: the `[gates]` table, the checks together, and `postmono gates` on a small repo on disk.
+- `test_readers.py`: each reader of `postmono/readers/` on small repos on disk.
+- `test_evidence.py`: the stamp envelope and the links answer.
 
 ### A case in tests/cases.json
 
