@@ -3,7 +3,7 @@
 PostMono is the one place in a monorepo that knows which code affects which CI job.
 
 It reads that from the code, adds the few decisions only you can make, and answers every part of CI from the same facts: which tests a change runs, which merge-queue lanes it claims, and which paths start a job.
-It replaces the path lists and selection scripts that people keep by hand, one per job, and that go stale when code moves.
+It replaces the test selection scripts that people keep by hand, and checks the path lists they still write, one per job, which go stale when code moves.
 
 ## The problem
 
@@ -90,7 +90,7 @@ PostMono is on PyPI as `postmono`. A repo pins a released version, for example i
 
 ```sh
 uv add --group postmono 'postmono==<version>'
-uv run --only-group postmono postmono check --root .
+uv run --only-group postmono postmono gates --root .
 ```
 
 PostMono installs one other package, PyYAML, which `postmono gates` reads CI files with.

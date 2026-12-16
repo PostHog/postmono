@@ -31,7 +31,7 @@ tracked path), `crate_closure` (a gate that names a Cargo crate misses a local c
 `[[gates.filters]]` names the copies of the paths-filter action, each with its quantifier (`some`, `every`, or `veto`
 for a copy whose `!` entries veto) and the inputs that name extra filters files; `dorny/paths-filter` is always known.
 `step_lists` names step keys that hold a list of steps, `parallel` and Depot CI's `sequential` unless set. It prints one
-line per finding, or `--json`, exits 1 on a finding and 0 with `--warn-only`. CI files are YAML, so the command reads
+line per finding, or `--json`, exits 1 on a finding of a blocking check and 0 with `--warn-only`. CI files are YAML, so the command reads
 them with PyYAML (see the next entry). `postmono check` refuses a `[gates]` table the command would refuse. Each glob
 reads in the dialect CI runs it in: GitHub Actions' for triggers, which Depot CI runs too, and picomatch 4 for
 paths-filter outputs, where the earlier copies did not match it (a class negates with `^` only, a bare `(a|b)` is a

@@ -3,7 +3,7 @@
 The full reference for [PostMono](README.md): every term, command, format and rule.
 Start with the [README](README.md) to learn what PostMono does and why a change ran the tests it ran.
 
-All commands read one [policy file](#the-policy-file). Find the rest by what you work on:
+Every command but `compare` reads one [policy file](#the-policy-file); `compare` reads one for each engine. Find the rest by what you work on:
 
 - **Picking tests** (`pick`): [How a plan is made](#how-a-plan-is-made), then its inputs, [Evidence](#evidence) and [facts.json](#factsjson), its output, [plan.json](#planjson), and the [Edge cases](#edge-cases).
 - **Merge-queue lanes** (`lanes`): [Lanes](#lanes).
@@ -109,7 +109,7 @@ Without `--evidence-dir`, every evidence source reads as missing, so the plan wi
 
 **Exit codes.**
 
-- `0`: `pick` wrote the plan, `explain` printed its answer, `check` found the policy valid, or `gates` found nothing, or ran with `--warn-only`.
+- `0`: `pick` wrote the plan, `explain` printed its answer, `check` found the policy valid, or `gates` found nothing that blocks: no finding, findings of checks that `[gates] blocking` leaves out, or a run with `--warn-only`.
 - `1`: a blocking check of `gates` found something, or `compare` found a plan that differs.
 - `2`: no plan was written. The policy, the facts or the diff could not be read, the facts name another head than `--head`, the facts carry no `head` under `--require-stamps`, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything. `explain` exits 2 for the same policy errors, and for a path that is no relative repo path or holds a control character. `gates` exits 2 for a policy without a `[gates]` table, or a file it cannot read. `compare` exits 2 when git cannot list or diff the commits or lists none, or the policies' stages cannot be read or share none, since a comparison that plans nothing would pass.
 
