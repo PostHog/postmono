@@ -855,6 +855,7 @@ A minor release keeps these names and what they answer; any other module of the 
 Installing PostMono adds one package, PyYAML, and `postmono.adapters` imports no third-party package, so a script that otherwise runs on the standard library alone can depend on it.
 
 - **`is_repo_path(path)`.** Whether `path` is spelled as git spells a repo path: relative, with no empty, `.` or `..` segment. The policy refuses any other path, because it would match nothing.
+- **`is_under(path, directory)`.** Whether `path` is `directory` or a path inside it, compared as strings.
 - **`GlobOverlap(left, right).exists()`.** Whether one path can match both globs. `**` spans directories and a `[...]` class counts as any one character, so it can answer yes when no path fits both, never no when one does.
 - **`GlobContainment(outer, inner).holds()`.** Whether every path that `inner` matches, `outer` matches too, with `**` spanning directories as `GlobSet` reads it. It answers yes only when it can show it: a `[...]` class in `outer` or a `**` inside a name gives no, so the adapter falls back to checking files.
 - **`ImportGraph(imports).importers(units)`.** Each unit that imports one of `units`, directly or through other units, with its shortest hop count. `imports` maps each unit to the units it imports. The `units` themselves are left out, even on a cycle.

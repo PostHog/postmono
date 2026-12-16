@@ -13,7 +13,7 @@ from typing import Any
 
 from postmono.globs import GlobContainment, GlobOverlap
 from postmono.inputs import EvidenceReader, ImportGraph, Revisions, WatchedAnswerReader
-from postmono.paths import is_repo_path
+from postmono.paths import is_repo_path, is_under
 
 __all__ = [
     "GlobContainment",
@@ -25,6 +25,7 @@ __all__ = [
     "WatchedGraphError",
     "WatchedGraphReader",
     "is_repo_path",
+    "is_under",
 ]
 
 
