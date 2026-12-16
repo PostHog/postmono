@@ -39,9 +39,15 @@ class CrateClosure:
         self.tracked = tracked
         # Every directory with a tracked Cargo.toml. A crate's files stop at a crate nested in it, as Cargo packages
         # them, so a gate that starts only for the nested crate does not cover the outer one.
-        self.crate_directories = [
-            str(PurePosixPath(path).parent).removeprefix(".") for path in tracked.files_named(MANIFEST)
-        ]
+        self.crate_directories = [self._directory_of(path) for path in tracked.files_named(MANIFEST)]
+
+    @staticmethod
+    def _directory_of(manifest: str) -> str:
+        # PurePosixPath names the repo root ".", and the graph names it "". Other leading dots belong to the path.
+        directory = str(PurePosixPath(manifest).parent)
+        if directory == ".":
+            return ""
+        return directory
 
     def _own_files(self, directory: str) -> list[str]:
         prefix = f"{directory}/" if directory else ""
