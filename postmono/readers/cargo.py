@@ -174,15 +174,17 @@ class CargoBuild:
             raise ReaderError(f"cannot parse {path}")
         return self.manifests.manifests[path]
 
+    def _refuse_overrides(self, directory: str) -> None:
+        overrides = sorted(set(OVERRIDE_TABLES) & set(self._manifest(directory)))
+        if overrides:
+            raise ReaderError(f"{manifest_of(directory)} has [{overrides[0]}], which the reader does not follow")
+
     def _is_workspace_root(self, directory: str) -> bool:
         if not self._has_manifest(directory):
             return False
-        manifest = self._manifest(directory)
-        if "workspace" not in manifest:
+        if "workspace" not in self._manifest(directory):
             return False
-        overrides = sorted(set(OVERRIDE_TABLES) & set(manifest))
-        if overrides:
-            raise ReaderError(f"{manifest_of(directory)} has [{overrides[0]}], which the reader does not follow")
+        self._refuse_overrides(directory)
         return True
 
     def _workspace_root(self, crate: str) -> str:
@@ -225,6 +227,8 @@ class CargoBuild:
             if crate in found:
                 continue
             found.append(crate)
+            # A package outside any workspace is its own root, where Cargo applies its overrides too.
+            self._refuse_overrides(crate)
             pending.extend(self._path_dependencies(crate))
         return sorted(found)
 

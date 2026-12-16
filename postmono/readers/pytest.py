@@ -18,8 +18,10 @@ CONFIG_NAMES = ("pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml")
 ROOT_CONFTEST = "conftest.py"
 TEST_DIRECTORIES = ("test", "tests")
 IGNORE_FLAG = "--ignore="
-# A bash array assignment, `NAME=(word ...)`, on one line.
-SHELL_ARRAY = re.compile(r"^\s*([A-Z_]+)=\((.*)\)\s*$")
+# A bash array assignment, `NAME=(word ...)`, on one line, with an optional trailing comment.
+SHELL_ARRAY = re.compile(r"^\s*([A-Z_]+)=\(([^()#]*)\)\s*(?:#.*)?$")
+# The start of any array assignment, to forget an array whose assignment SHELL_ARRAY cannot read.
+ARRAY_START = re.compile(r"^\s*([A-Z_]+)=\(")
 # `"${NAME[@]}"` after shlex: the one indirection a pytest line may use, since the array's literal assignment names
 # exactly the words it expands to.
 ARRAY_EXPANSION = re.compile(r"^\$\{([A-Z_]+)\[@\]\}$")
@@ -45,8 +47,18 @@ VALUE_OPTIONS = frozenset(
         "--log-level",
         "--dist",
         "--reruns",
+        "--config-file",
+        "--junitxml",
+        "--junit-xml",
+        "--log-file",
+        "--log-cli-level",
+        "--override-ini",
+        "--import-mode",
+        "--capture",
     )
 )
+# After this word every word is an operand, an option-like one included.
+END_OF_OPTIONS = "--"
 # Characters that make a shell word expand to something other than its own text.
 EXPANDING = set("$`*?[{")
 
@@ -175,12 +187,15 @@ class TestlessUnits:
     def testless(
         self, parent: str, tracked: list[str], skipped: tuple[str, ...] = (), skipped_in_unit: tuple[str, ...] = ()
     ) -> list[str]:
-        """The units under `parent` with no test module that the run collects, from every tracked repo path.
+        """The units under `parent` with no test module that the run collects, from every tracked repo path. A
+        `python_files` pattern with a `/`, which pytest matches against the whole path, raises ReaderError.
 
         `skipped` lists subtrees, relative to `parent`, that the run does not collect, and `skipped_in_unit` names
         directories directly inside each unit that it does not collect. A unit with Python under a test directory but
         no test module raises ReaderError: a new naming layout would read as testless and drop the unit's job.
         """
+        if any("/" in pattern for pattern in self.python_files):
+            raise ReaderError(f"python_files {self.python_files} has a path pattern, which the reader does not match")
         files_by_unit: dict[str, list[PurePosixPath]] = {}
         for path in tracked:
             if not path.startswith(f"{parent}/"):
@@ -200,16 +215,32 @@ class TestlessUnits:
         return testless
 
 
-def operands(words: list[str]) -> list[str]:
-    """The words of a pytest command that are no option and no value of one."""
-    found: list[str] = []
-    for index, word in enumerate(words):
-        if word.startswith("-"):
-            continue
-        if index > 0 and words[index - 1] in VALUE_OPTIONS:
-            continue
-        found.append(word)
-    return found
+@dataclass(frozen=True)
+class Operands:
+    """The words of a pytest command that are no option and no value of one, and the words that follow an option
+    this reader does not know without `=`, which may be its value or an operand."""
+
+    known: tuple[str, ...]
+    ambiguous: tuple[str, ...]
+
+    @classmethod
+    def of(cls, words: list[str]) -> "Operands":
+        known: list[str] = []
+        ambiguous: list[str] = []
+        for index, word in enumerate(words):
+            if word == END_OF_OPTIONS:
+                known += words[index + 1 :]
+                break
+            if word.startswith("-"):
+                continue
+            previous = words[index - 1] if index > 0 else ""
+            if previous in VALUE_OPTIONS:
+                continue
+            if previous.startswith("-") and "=" not in previous:
+                ambiguous.append(word)
+                continue
+            known.append(word)
+        return cls(known=tuple(known), ambiguous=tuple(ambiguous))
 
 
 def normal_path(word: str) -> str:
@@ -222,7 +253,7 @@ def literal_words(text: str, where: str) -> list[str]:
     if EXPANDING & set(text):
         raise ReaderError(f"{where} is not a literal: {text!r}")
     try:
-        return shlex.split(text)
+        return shlex.split(text, comments=True)
     except ValueError as error:
         raise ReaderError(f"{where} does not split as shell words: {error}") from error
 
@@ -237,10 +268,14 @@ class PytestTargets:
     @classmethod
     def from_words(cls, runs: dict[str, list[str]], ignores: list[str], where: str) -> "PytestTargets":
         """Reads each run's arguments, whose operands are its targets, and the `--ignore=` arguments the runs share.
-        A run with no target, or a shared argument that is no `--ignore=`, raises ReaderError."""
+        A run with no target, a word that may be an option's value or a target, or a shared argument that is no
+        `--ignore=`, raises ReaderError."""
         targets: dict[str, tuple[str, ...]] = {}
         for run, words in runs.items():
-            targets[run] = tuple(normal_path(word) for word in operands(words))
+            found = Operands.of(words)
+            if found.ambiguous:
+                raise ReaderError(f"{where}: the {run} arguments hold {found.ambiguous[0]!r} after an unknown option")
+            targets[run] = tuple(normal_path(word) for word in found.known)
             if not targets[run]:
                 raise ReaderError(f"{where}: the {run} arguments name no target")
         ignored: list[str] = []
@@ -270,8 +305,9 @@ class PytestCommandLines:
     plus the literal words of a `NAME=(...)` array that such a line expands whole as `"${NAME[@]}"`, as its last
     assignment above the line sets it.
 
-    An array no pytest line expands proves nothing, and any other operand with a `$` counts as no target, so the list
-    can only be shorter than what runs, never longer.
+    An array no pytest line expands proves nothing, an array whose assignment it cannot read expands to nothing, a word
+    after an option it does not know may be that option's value and counts as no target, and so does any other operand
+    with a `$`, so the list can only be shorter than what runs, never longer.
     """
 
     def __init__(self, lines: list[str]) -> None:
@@ -280,7 +316,7 @@ class PytestCommandLines:
     @staticmethod
     def _words(text: str) -> list[str]:
         try:
-            return shlex.split(text)
+            return shlex.split(text, comments=True)
         except ValueError:
             return []
 
@@ -293,9 +329,13 @@ class PytestCommandLines:
             if array is not None:
                 arrays[array.group(1)] = self._words(array.group(2))
                 continue
+            start = ARRAY_START.match(stripped)
+            if start is not None:
+                arrays.pop(start.group(1), None)
+                continue
             if not stripped.startswith("pytest "):
                 continue
             for word in self._words(stripped.removeprefix("pytest ").rstrip("\\")):
                 expansion = ARRAY_EXPANSION.match(word)
                 words.extend(arrays.get(expansion.group(1), []) if expansion is not None else [word])
-        return [normal_path(word) for word in operands(words) if "$" not in word]
+        return [normal_path(word) for word in Operands.of(words).known if "$" not in word]

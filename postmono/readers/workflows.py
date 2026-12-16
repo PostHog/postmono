@@ -17,6 +17,17 @@ USES = re.compile(r"^\s*(?:-\s+)?uses:\s*['\"]?\./([^'\"\s#]+)")
 COMPOSE_FILE_ENV = re.compile(r"^\s*COMPOSE_FILE:\s*['\"]?([^'\"\s#]+)")
 COMPOSE_COMMAND = re.compile(r"\bdocker compose\s(.*)$")
 COMPOSE_FILE_OPTIONS = ("-f", "--file")
+# The other global options of `docker compose` that take a value as the next word.
+COMPOSE_VALUE_OPTIONS = (
+    "-p",
+    "--project-name",
+    "--profile",
+    "--env-file",
+    "--project-directory",
+    "--ansi",
+    "--progress",
+    "--parallel",
+)
 PIP_BUILD = re.compile(r"\bpip (?:install|wheel)\s(.*)$")
 NPM_CI = re.compile(r"\bnpm ci\s(.*)$")
 ACTION_FILES = ("action.yml", "action.yaml")
@@ -131,14 +142,27 @@ class WorkflowInputsReader:
             raise ReaderError(f"{where} has a build command that does not split as shell words: {error}") from error
 
     def _compose_file_options(self, where: str, text: str) -> list[str]:
-        """Every file a `docker compose` command names with `-f` or `--file`, each of which it merges."""
+        """Every file a `docker compose` command names with `-f` or `--file` before its subcommand, each of which it
+        merges. After the subcommand `-f` means something else, such as `logs -f`. A command that continues on the
+        next line before its subcommand raises, since a later file would be missed."""
         words = self._words(where, text)
         files: list[str] = []
-        for index, word in enumerate(words):
-            if word in COMPOSE_FILE_OPTIONS and index + 1 < len(words):
-                files.append(words[index + 1])
-            elif word.startswith("--file="):
+        index = 0
+        while index < len(words):
+            word = words[index]
+            if word.startswith("--file="):
                 files.append(word.removeprefix("--file="))
+            elif word in COMPOSE_FILE_OPTIONS or word in COMPOSE_VALUE_OPTIONS:
+                if index + 1 == len(words):
+                    raise ReaderError(f"{where} has a docker compose {word} with no value on its line")
+                if word in COMPOSE_FILE_OPTIONS:
+                    files.append(words[index + 1])
+                index += 1
+            elif not word.startswith("-"):
+                return files
+            index += 1
+        if text.rstrip().endswith("\\"):
+            raise ReaderError(f"{where} has a docker compose command whose options continue on the next line")
         return files
 
     def _compose_files(self, workflow: str, lines: list[str]) -> list[str]:
@@ -168,11 +192,14 @@ class WorkflowInputsReader:
         extended: list[str] = []
         for index, line in enumerate(lines):
             stripped = line.split("#")[0].strip()
-            if stripped.startswith("include:") and indent_of(line) == 0:
+            key, colon, value = stripped.partition(":")
+            # YAML may quote a key.
+            key = key.strip().strip("'\"")
+            if key == "include" and colon and indent_of(line) == 0:
                 raise ReaderError(f"{compose_file} includes other compose files, which the reader does not follow")
-            if not stripped.startswith("extends:"):
+            if key != "extends" or not colon:
                 continue
-            if stripped != "extends:":
+            if value.strip():
                 raise ReaderError(f"{compose_file} has an inline `extends:` on line {index + 1}, which is not read")
             for nested in nested_lines(lines, index):
                 key, _, value = nested.split("#")[0].strip().partition(":")

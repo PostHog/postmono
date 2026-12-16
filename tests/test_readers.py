@@ -120,6 +120,11 @@ def test_testless_units_refuse_a_test_directory_without_a_test_module() -> None:
         TestlessUnits(("test_*.py",)).testless("apps", tracked)
 
 
+def test_testless_units_refuse_a_python_files_path_pattern() -> None:
+    with pytest.raises(ReaderError, match="path pattern"):
+        TestlessUnits(("spec/*.py",)).testless("apps", ["apps/alpha/spec/check.py"])
+
+
 def test_pytest_targets_find_what_the_runs_leave_to_others() -> None:
     targets = PytestTargets.from_words(
         {"core": ["core", "./extra/", "-x", "-k", "slow", "--ignore", "core/slow"], "jobs": ["core/jobs"]},
@@ -130,10 +135,15 @@ def test_pytest_targets_find_what_the_runs_leave_to_others() -> None:
     assert targets.ignored_elsewhere() == ["core/slow"]
 
 
+def test_pytest_targets_read_every_word_after_the_end_of_options_as_a_target() -> None:
+    targets = PytestTargets.from_words({"core": ["core", "--junitxml", "out.xml", "--", "-k", "jobs"]}, [], "the job")
+    assert targets.targets == {"core": ("core", "-k", "jobs")}
+
+
 @pytest.mark.parametrize(
     "runs, ignores",
-    [({"core": ["-x"]}, []), ({"core": ["core"]}, ["core/slow"])],
-    ids=["run-without-target", "ignore-without-flag"],
+    [({"core": ["-x"]}, []), ({"core": ["core"]}, ["core/slow"]), ({"core": ["--some-plugin-option", "core"]}, [])],
+    ids=["run-without-target", "ignore-without-flag", "word-after-unknown-option"],
 )
 def test_pytest_targets_refuse_arguments_they_cannot_read(runs: dict[str, list[str]], ignores: list[str]) -> None:
     with pytest.raises(ReaderError):
@@ -150,6 +160,17 @@ def test_pytest_command_lines_expand_a_literal_array_and_skip_other_indirections
         "TEST_TARGETS=(later/targets)",
     ]
     assert PytestCommandLines(lines).targets() == ["jobs", "apps/*/jobs", "tools"]
+
+
+def test_pytest_command_lines_count_no_comment_and_no_value_of_an_unknown_option() -> None:
+    lines = [
+        "A=(old)",
+        "A=(new) # moved",
+        "B=(known)",
+        'B=("$(list_targets)")',
+        'pytest "${A[@]}" "${B[@]}" --plugin-option maybe/target ./core # ./jobs',
+    ]
+    assert PytestCommandLines(lines).targets() == ["new", "core"]
 
 
 # --- The unit tree ---
@@ -227,8 +248,9 @@ def test_cargo_build_reads_a_workspace_in_a_hidden_directory() -> None:
         ("rust/Cargo.toml", '[workspace]\n[patch.crates-io]\nb = { path = "b" }\n'),
         ("rust/a/Cargo.toml", "[dependencies]\nshared = { workspace = true }\n"),
         ("rust/b/Cargo.toml", '[dependencies]\nabsolute = { path = "/opt/crate" }\n'),
+        ("rust/a/py/Cargo.toml", '[package]\n[patch.crates-io]\nb = { path = "../../b" }\n'),
     ],
-    ids=["outside-the-repo", "no-manifest", "unparsable", "patch", "no-workspace-root", "absolute"],
+    ids=["outside-the-repo", "no-manifest", "unparsable", "patch", "no-workspace-root", "absolute", "standalone-patch"],
 )
 def test_cargo_build_refuses_what_it_cannot_follow(path: str, text: str) -> None:
     files = {**CRATES, path: text}
@@ -250,6 +272,8 @@ CI_WORKFLOW = """jobs:
                   python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheels" ./parser
                   npm ci --omit=dev --prefix web/builder
                   docker compose -f docker-compose.dev.yml --file=docker-compose.ci.yml -f docker-compose.extra.yml up
+                  docker compose -p ci --file docker-compose.dev.yml logs -f db \\
+                      --tail 20
 """
 CI_FILES = {
     ".depot/workflows/ci.yml": CI_WORKFLOW,
@@ -289,6 +313,8 @@ def test_workflow_inputs_follow_actions_compose_files_and_built_packages(tmp_pat
         ("docker-compose.dev.yml", "extends:\n            file: docker-compose.base.yml", "extends: { file: x.yml }"),
         ("docker-compose.base.yml", "services:", "include:\n    - other.yml\nservices:"),
         ("docker-compose.base.yml", "services:", "include: [other.yml]\nservices:"),
+        ("docker-compose.base.yml", "services:", '"include": [other.yml]\nservices:'),
+        (".depot/workflows/ci.yml", "-p ci --file", "-p ci \\\n                      --file"),
         (".depot/workflows/ci.yml", "./parser", "./$PARSER"),
         (".depot/workflows/ci.yml", "-f docker-compose.extra.yml", "-f gone.yml"),
     ],
@@ -297,6 +323,8 @@ def test_workflow_inputs_follow_actions_compose_files_and_built_packages(tmp_pat
         "inline-extends",
         "include",
         "inline-include",
+        "quoted-include",
+        "options-continue-on-the-next-line",
         "package-path-not-literal",
         "untracked-compose-file",
     ],

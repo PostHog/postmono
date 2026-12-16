@@ -156,7 +156,9 @@ def link_target(importer: str, version: str) -> str:
 
 
 def parse_workspace_globs(text: str) -> list[str]:
-    """The `packages:` list of a pnpm workspace file; any other shape yields no globs."""
+    """The `packages:` list of a pnpm workspace file, as a block sequence; any other shape, a flow sequence such as
+    `packages: [a/*]` included, yields no globs. A walk that then meets a linked directory no glob names cannot be
+    followed, so a reach answer reads as unknown."""
     globs = []
     in_packages = False
     for raw_line in text.split("\n"):
