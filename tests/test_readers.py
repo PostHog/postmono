@@ -378,6 +378,20 @@ def test_workflow_inputs_follow_actions_compose_files_and_built_packages(tmp_pat
     )
 
 
+def test_workflow_inputs_read_the_commands_of_actions_and_continued_lines(tmp_path: Path) -> None:
+    action = "runs:\n    steps:\n        - run: |\n              pip wheel \\\n                  ./tools\n"
+    action += "              npm ci --prefix=web/app\n"
+    files = {**CI_FILES, ".depot/actions/uv/action.yml": action, "tools/setup.py": "", "web/app/package.json": "{}"}
+    assert read_workflow_inputs(git_repo(tmp_path, files)).packages == ("parser", "tools", "web/app", "web/builder")
+
+
+def test_workflow_inputs_refuse_compose_without_a_named_file(tmp_path: Path) -> None:
+    workflow = "jobs:\n    test:\n        steps:\n            - run: docker compose up\n"
+    files = {".depot/workflows/ci.yml": workflow, "compose.yaml": "services: {}\n"}
+    with pytest.raises(ReaderError):
+        read_workflow_inputs(git_repo(tmp_path, files))
+
+
 @pytest.mark.parametrize(
     "path, old, new",
     [
@@ -389,6 +403,14 @@ def test_workflow_inputs_follow_actions_compose_files_and_built_packages(tmp_pat
         (".depot/workflows/ci.yml", "-p ci --file", "-p ci \\\n                      --file"),
         (".depot/workflows/ci.yml", "./parser", "./$PARSER"),
         (".depot/workflows/ci.yml", "-f docker-compose.extra.yml", "-f gone.yml"),
+        ("docker-compose.dev.yml", "file: docker-compose.base.yml", '"file": gone.yml'),
+        ("docker-compose.base.yml", "services:\n    db: {}", "  include:\n    - other.yml\n  services:\n    db: {}"),
+        ("docker-compose.base.yml", "services:\n    db: {}", "{include: [other.yml], services: {db: {}}}"),
+        (
+            ".depot/workflows/ci.yml",
+            "        steps:",
+            "        defaults:\n            run:\n                working-directory: sub\n        steps:",
+        ),
     ],
     ids=[
         "action-without-action-file",
@@ -399,6 +421,10 @@ def test_workflow_inputs_follow_actions_compose_files_and_built_packages(tmp_pat
         "options-continue-on-the-next-line",
         "package-path-not-literal",
         "untracked-compose-file",
+        "quoted-extends-file-key",
+        "indented-include",
+        "flow-mapping",
+        "working-directory",
     ],
 )
 def test_workflow_inputs_refuse_what_they_cannot_read_as_tracked_paths(
