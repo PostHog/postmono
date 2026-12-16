@@ -362,6 +362,17 @@ def test_unnormalized_link_path_widens_every_target(link: str, target: str, tmp_
     assert all(entry["verdict"] == "run" for entry in plan["targets"].values())
 
 
+def test_reach_evidence_is_read_for_a_trigger_a_link_runs_through(tmp_path: Path) -> None:
+    # shared/schema.json is a trigger of `schema`, and only the link names that path.
+    links = {"format": 1, "links": [{"link": "shared/schema.json", "target": "libs/delta/schema.json"}]}
+    reach = {"format": 1, "complete": True, "targets": ["delta"]}
+    evidence = {"links.json": links, "schema-reach.json": reach}
+    case = {"stage": "review", "diff": ["M\tlibs/delta/schema.json"], "evidence": evidence}
+    plan, _ = CaseRun(case, tmp_path / "run").plan()
+    assert plan["evidence"]["schema"]["present"] is True
+    assert not any(diagnostic["code"] == "reach_unknown" for diagnostic in plan["diagnostics"])
+
+
 def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
     parts: list[tuple[str, str | None]] = [(later, None) for later in target.get("later", [])]
     for variant, decision in target.get("variants", {}).items():

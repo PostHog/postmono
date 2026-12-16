@@ -44,7 +44,7 @@ Every command but `compare` reads one [policy file](#the-policy-file); `compare`
 | graph          | Evidence of kind `graph`: which units are isolated, their watched files, and which unit imports which.                                                                                                                                                 |
 | selector       | Evidence of kind `selector`: a tool's answer about which test files a change needs (its subset), whether it sees cascades, and whether it requests a full run. Only an `ok` answer is trusted.                                                         |
 | subset         | The test files that a trusted selector names, per variant. A suite can run its subset now and the rest at a later stage.                                                                                                                               |
-| reach          | Evidence of kind `reach`: the targets that a special kind of change reaches, for example a schema change. It is read only when one of its trigger files changed.                                                                                       |
+| reach          | Evidence of kind `reach`: the targets that a special kind of change reaches, for example a schema change. It is read only when one of its trigger files changed, or a link runs a change through one.                                                                                       |
 | links          | Evidence of kind `links`: the repo's symbolic links, so a change to a link target counts at the link's path too.                                                                                                                                       |
 | full pass      | A full run of every test already passed for this change. Stage rows under `after_full_pass` can then defer more.                                                                                                                                       |
 | verdict        | What the plan says for a target: `run`, `deferred` (waits for a later stage), `skipped` (an operator skip from the facts) or `unaffected` (nothing asks for it).                                                                                       |
@@ -352,7 +352,7 @@ The producer rules for `not_run`, and the reasons a selector file reads as unkno
 
 ### Reach evidence
 
-`kind = "reach"`, read only when a changed file matches its `triggers`:
+`kind = "reach"`, read only when a changed file, or a path a tracked link runs a changed file through, matches its `triggers`:
 
 ```json
 { "format": 1, "complete": true, "targets": ["core", "gamma"] }

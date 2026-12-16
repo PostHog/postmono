@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**A reach file is read when a link runs a change through one of its triggers.** The planner fires a reach trigger at
+the path a tracked link gives a changed file, but the evidence reader read the reach file only when a changed file
+itself matched a trigger. So a link onto a trigger, such as `shared/schema.json` linked to `libs/delta/schema.json`,
+found the answer unread and made every target `uncertain`, even with complete reach evidence. The reader now matches
+the link paths too, and the plan gets the answer's targets.
+
 **`postmono.adapters` exports `UvSources`.** An adapter that admits the local Python packages a project installs
 from the checkout has to read `[tool.uv.sources]` and the uv workspace, and PostHog's adapter kept its own reader.
 `UvSources(load, pyprojects).directories(project)` names each directory a `path` or `workspace = true` source installs,
