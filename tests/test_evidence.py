@@ -67,6 +67,9 @@ def test_the_stamper_stamps_each_answer_and_skips_one_it_cannot_stamp(tmp_path: 
     }
     for name, text in texts.items():
         (answers / name).write_text(text)
+    # Files an earlier run with the same stamps left behind, which must not read as this run's answers.
+    for name in ("stamped.json", "selection.json", "graph.json"):
+        (evidence / name).write_text("{}")
 
     written = AnswerStamper(StampedEvidenceWriter(BASE, HEAD), answers, evidence).stamp_all()
 

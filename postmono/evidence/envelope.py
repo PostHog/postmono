@@ -91,13 +91,17 @@ class AnswerStamper:
         """Returns the names of the evidence files it wrote."""
         written: list[str] = []
         for path in sorted(self.answers.glob("*.json")):
+            target = self.evidence / path.name
             data = self._read(path)
             if data is None:
+                target.unlink(missing_ok=True)
                 continue
             try:
-                self.writer.write(self.evidence / path.name, data)
+                self.writer.write(target, data)
             except EnvelopeError as error:
                 sys.stderr.write(f"stamp: skipping {path.name}: {error}\n")
+                # A file left from an earlier run with the same stamps would read as this run's answer.
+                target.unlink(missing_ok=True)
                 continue
             written.append(path.name)
         return written
