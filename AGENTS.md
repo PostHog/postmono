@@ -32,10 +32,10 @@ An adapter that copies something PostMono does is a sign that the code belongs h
 
 Every rule in [Changing PostMono](README.md#changing-postmono) holds. Tests check these:
 
-- PostMono names no repo, CI system or stage, except that `postmono/pathgates/` names GitHub Actions and Depot CI, whose files it reads: `tests/test_pick.py::test_core_names_no_repo_and_no_stage`.
+- PostMono names no repo, CI system or stage, except that `postmono/pathgates/` and `postmono/readers/workflows.py` name GitHub Actions and Depot CI, whose files they read: `tests/test_pick.py::test_core_names_no_repo_and_no_stage`.
 - The safety rule, that missing evidence runs more: `tests/test_properties.py`.
 - The reviewed plans: `tests/test_pick.py::test_case_matches_reviewed_plan`. After `POSTMONO_UPDATE_EXPECTED=1`, read the diff of `tests/expected.json` before you commit it.
-- The planner loads neither `postmono/pathgates/` nor PyYAML: `tests/test_pick.py::test_planner_never_imports_the_path_gates`. PyYAML is the one dependency, and only `postmono/pathgates/` imports it. `cli.py` is the one module outside that package that imports the path gates, for `gates` and for `check`, which refuses a `[gates]` table that `gates` would refuse.
+- The planner loads neither `postmono/pathgates/` nor PyYAML, and `postmono/readers/` and `postmono/evidence/` load no third-party package either: `tests/test_pick.py::test_planner_never_imports_the_path_gates`. PyYAML is the one dependency, and only `postmono/pathgates/` imports it. `cli.py` is the one module outside that package that imports the path gates, for `gates` and for `check`, which refuses a `[gates]` table that `gates` would refuse.
 
 The rest are for review. Two that are easy to miss:
 
