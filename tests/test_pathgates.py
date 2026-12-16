@@ -277,6 +277,23 @@ def test_workflow_reader_reads_filter_steps_in_step_lists_and_block_strings() ->
     ]
 
 
+@pytest.mark.parametrize(
+    ("with_", "refusal"),
+    [
+        ({"filters": {"a": ["a/**"]}, "predicate-quantifier": "evrey"}, "predicate-quantifier 'evrey'"),
+        ({"filters": {"a": ["a/**"]}, "predicate-quantifier": "Every"}, "predicate-quantifier 'Every'"),
+        ({"filters": {"a": ["a/**", 123]}}, "the entry 123"),
+        ({"filters": {"a": None}}, "the entry None"),
+        ({"filters": {"a": [{"added": ["a/**", 1]}]}}, "maps 'added' to 1"),
+    ],
+    ids=["misspelled-quantifier", "capitalized-quantifier", "number-entry", "empty-output", "number-glob"],
+)
+def test_workflow_reader_refuses_a_filter_step_the_action_fails(with_: dict[str, Any], refusal: str) -> None:
+    jobs = {"changes": {"steps": [{"uses": "dorny/paths-filter@v3", "with": with_}]}}
+    with pytest.raises(InputError, match=f"ci.yml job 'changes' step\\[0\\]: .*{refusal}"):
+        WorkflowReader("ci.yml", {"jobs": jobs}, SYNTAX).filter_steps()
+
+
 def test_without_step_lists_a_parallel_group_is_one_step_of_no_action() -> None:
     steps = [{"parallel": [{"uses": "dorny/paths-filter@v3", "with": {"filters": {"a": ["a/**"]}}}]}]
     action = {"runs": {"steps": steps}}

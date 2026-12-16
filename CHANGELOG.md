@@ -37,7 +37,9 @@ reads in the dialect CI runs it in: GitHub Actions' for triggers, which Depot CI
 paths-filter outputs, where the earlier copies did not match it (a class negates with `^` only, a bare `(a|b)` is a
 group, a backslash escapes, a trailing `/**` also matches its directory unless a `*` stands right before it, a `**`
 inside a segment or after a group's `|` stays in one directory, a brace group without a comma is literal text). A glob
-that has no regex, such as `src/[z-a]/**`, is an input error, since the action matches no path with it.
+that has no regex, such as `src/[z-a]/**`, is an input error, since the action matches no path with it, and so is a
+paths-filter step the action fails, one with a `predicate-quantifier` other than `some` or `every` or with an entry
+that is no glob, list or map of globs.
 `postmono.pathgates` keeps the dialects, the readers and each check public for an adapter. The planner does
 not read `[gates]`, so no plan or lane answer changes. See [Path gates](REFERENCE.md#path-gates).
 
