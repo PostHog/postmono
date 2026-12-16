@@ -5,8 +5,9 @@
 **`postmono.adapters` exports `UvSources`.** An adapter that admits the local Python packages a project installs
 from the checkout has to read `[tool.uv.sources]` and the uv workspace, and PostHog's adapter kept its own reader.
 `UvSources(load, pyprojects).directories(project)` names each directory a `path` or `workspace = true` source installs,
-`path` relative to its pyproject.toml, through local packages of local packages too, and raises `UvSourcesError` for
-an entry it cannot place. No plan or lane answer changes. See [Helpers for an adapter](REFERENCE.md#helpers-for-an-adapter).
+`path` relative to its pyproject.toml, through local packages of local packages too, reads a workspace member glob
+such as `packages/**/app` as uv does, and raises `UvSourcesError` for an entry it cannot place or a project path
+outside the repo. No plan or lane answer changes. See [Helpers for an adapter](REFERENCE.md#helpers-for-an-adapter).
 
 **`postmono.adapters` exports `GlobContainment`.** An adapter that checks a CI path filter against the policy needs to
 show that a filter glob starts every path a policy glob admits, so a file added under the glob later stays covered.

@@ -85,15 +85,22 @@ class UvSources:
     are skipped. Each directory found is read in turn, so a local package's own local packages count too, and a
     workspace member also gets its workspace root's sources, as uv applies them to every member.
 
-    `load` parses the pyproject.toml at a repo path, or returns None when the repo has none there. `pyprojects` lists
-    the repo's pyproject.toml paths, which a workspace member glob such as `packages/*` is matched against; without it,
-    a member glob is refused. Every entry counts, whether or not the project lists the dependency, since a caller that
+    `load` parses the pyproject.toml at a repo path, or returns None when the repo has none there; it is called once per
+    path. `pyprojects` lists the repo's pyproject.toml paths, which a workspace member glob such as `packages/*` or
+    `packages/**/app` is matched against; without it, a member glob is refused. Every entry counts, whether or not the project lists the dependency, since a caller that
     admits more paths never runs less.
     """
 
     def __init__(self, load: PyprojectLoader, pyprojects: Collection[str] = ()) -> None:
         self.load = load
         self.pyprojects = pyprojects
+        self._loaded: dict[str, Mapping[str, Any] | None] = {}
+
+    def _load(self, path: str) -> Mapping[str, Any] | None:
+        """The parsed pyproject.toml at `path`. Every project of a workspace reads every member, so each is parsed once."""
+        if path not in self._loaded:
+            self._loaded[path] = self.load(path)
+        return self._loaded[path]
 
     @staticmethod
     def _normalized(name: str) -> str:
@@ -143,11 +150,19 @@ class UvSources:
             if not any(self._segments_match(pattern, directory) for pattern in excluded)
         ]
 
-    @staticmethod
-    def _segments_match(pattern: str, directory: str) -> bool:
-        """Whether `directory` matches `pattern` as uv matches a member glob: one segment per `*`."""
-        parts, names = pattern.split("/"), directory.split("/")
-        return len(parts) == len(names) and all(fnmatchcase(name, part) for part, name in zip(parts, names))
+    @classmethod
+    def _parts_match(cls, parts: list[str], names: list[str]) -> bool:
+        if not parts:
+            return not names
+        if parts[0] == "**":
+            return any(cls._parts_match(parts[1:], names[index:]) for index in range(len(names) + 1))
+        return bool(names) and fnmatchcase(names[0], parts[0]) and cls._parts_match(parts[1:], names[1:])
+
+    @classmethod
+    def _segments_match(cls, pattern: str, directory: str) -> bool:
+        """Whether `directory` matches `pattern` as uv matches a member glob: one segment per `*`, and any number of
+        segments, none included, for a `**` segment."""
+        return cls._parts_match(pattern.split("/"), directory.split("/"))
 
     def _workspace(self, directory: str) -> tuple[str, dict[str, str]] | None:
         """The workspace that `directory` belongs to, as its root and its members by normalized project name, or None.
@@ -155,7 +170,7 @@ class UvSources:
         as uv reads it."""
         candidate = directory
         while True:
-            pyproject = self.load(self._file(candidate))
+            pyproject = self._load(self._file(candidate))
             workspace = self._uv(pyproject).get("workspace") if pyproject is not None else None
             if isinstance(workspace, Mapping):
                 directories = [candidate, *self._member_directories(candidate, workspace)]
@@ -163,7 +178,7 @@ class UvSources:
                     return None
                 members: dict[str, str] = {}
                 for member in directories:
-                    loaded = self.load(self._file(member))
+                    loaded = self._load(self._file(member))
                     project = loaded.get("project") if loaded is not None else None
                     name = project.get("name") if isinstance(project, Mapping) else None
                     if member != candidate and not isinstance(name, str):
@@ -193,14 +208,14 @@ class UvSources:
 
     def _sources(self, directory: str) -> list[str]:
         """The directories that the project in `directory` names in its sources, its workspace root's first."""
-        pyproject = self.load(self._file(directory))
+        pyproject = self._load(self._file(directory))
         if pyproject is None:
             return []
         workspace = self._workspace(directory)
         root, members = workspace if workspace is not None else (None, None)
         tables = [(directory, self._uv(pyproject).get("sources", {}))]
         if root is not None and root != directory:
-            root_pyproject = self.load(self._file(root)) or {}
+            root_pyproject = self._load(self._file(root)) or {}
             tables.insert(0, (root, self._uv(root_pyproject).get("sources", {})))
         found: list[str] = []
         for declared_in, table in tables:
@@ -216,6 +231,8 @@ class UvSources:
     def directories(self, project: str = "") -> list[str]:
         """Each repo directory, or file, that the project in the directory `project` installs from the checkout,
         directly or through another local package, once, in the order they are found. `""` is the repo root."""
+        if project and not is_repo_path(project):
+            raise UvSourcesError(f"{project!r} is no path inside the repo")
         found: list[str] = []
         queue = [project]
         seen = {project}
