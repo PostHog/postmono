@@ -738,8 +738,8 @@ class EvidenceReader:
     """Reads evidence from the bytes of its files. A missing or malformed file reads as unknown, which widens the plan.
 
     A file the mapping leaves out reads as missing. A reach file is read only when one of its triggers is among the
-    changed files, since nothing else uses it. Any changed file counts, because a joining file that is not admitted
-    fires its triggers too.
+    changed files, or the paths a tracked link runs them through, since nothing else uses it. Any changed file counts,
+    because a joining file that is not admitted fires its triggers too, and the planner fires a trigger at a link's path.
     """
 
     FORMAT = 1
@@ -759,14 +759,17 @@ class EvidenceReader:
             source.name: self._selector(source.file, self._variants_reading(config, source.name))
             for source in config.evidence_of_kind("selector")
         }
+        link_sources = config.evidence_of_kind("links")
+        links = self._links(link_sources[0].file) if link_sources else None
+        paths = list(changes.files)
+        if links is not None and links.present:
+            paths += [change.path for change in links.linked_changes(changes.files)]
         reach: dict[str, ReachEvidence] = {}
         for source in config.evidence_of_kind("reach"):
-            if any(source.triggers.match(file) for file in changes.files):
+            if any(source.triggers.match(path) for path in paths):
                 reach[source.name] = self._reach(source.file)
             else:
                 reach[source.name] = ReachEvidence(False, False, "not read: no trigger changed", frozenset())
-        link_sources = config.evidence_of_kind("links")
-        links = self._links(link_sources[0].file) if link_sources else None
         return EvidenceSet(graph=graph, selectors=selectors, reach=reach, links=links, digests=dict(self.digests))
 
     def _load(

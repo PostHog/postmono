@@ -27,11 +27,18 @@ hashes the plan's own table, so an edit elsewhere in the file leaves it. Its err
 `[admit] paths`. `check` without `--plan` now also refuses a broken plan. A policy without `[plans]` plans and checks
 what it did. See [Plans](REFERENCE.md#plans).
 
+**A reach file is read when a link runs a change through one of its triggers.** The planner fires a reach trigger at
+the path a tracked link gives a changed file, but the evidence reader read the reach file only when a changed file
+itself matched a trigger. So a link onto a trigger, such as `shared/schema.json` linked to `libs/delta/schema.json`,
+found the answer unread and made every target `uncertain`, even with complete reach evidence. The reader now matches
+the link paths too, and the plan gets the answer's targets.
+
 **`postmono.adapters` exports `UvSources`.** An adapter that admits the local Python packages a project installs
 from the checkout has to read `[tool.uv.sources]` and the uv workspace, and PostHog's adapter kept its own reader.
 `UvSources(load, pyprojects).directories(project)` names each directory a `path` or `workspace = true` source installs,
-`path` relative to its pyproject.toml, through local packages of local packages too, and raises `UvSourcesError` for
-an entry it cannot place. No plan or lane answer changes. See [Helpers for an adapter](REFERENCE.md#helpers-for-an-adapter).
+`path` relative to its pyproject.toml, through local packages of local packages too, reads a workspace member glob
+such as `packages/**/app` as uv does, and raises `UvSourcesError` for an entry it cannot place or a project path
+outside the repo. No plan or lane answer changes. See [Helpers for an adapter](REFERENCE.md#helpers-for-an-adapter).
 
 **`[units] ids` names a unit other than its directory.** A unit's id was always its directory's name, so two unit
 directories with one name, such as `a/core` and `b/core`, made `pick` and `lanes` refuse the policy, and evidence from
@@ -88,8 +95,12 @@ line per finding, or `--json`, exits 1 on a finding of a blocking check and 0 wi
 them with PyYAML (see the next entry). `postmono check` refuses a `[gates]` table the command would refuse. Each glob
 reads in the dialect CI runs it in: GitHub Actions' for triggers, which Depot CI runs too, and picomatch 4 for
 paths-filter outputs, where the earlier copies did not match it (a class negates with `^` only, a bare `(a|b)` is a
-group, a backslash escapes, a trailing `/**` also matches its directory, a `**` inside a segment stays in one
-directory). `postmono.pathgates` keeps the dialects, the readers and each check public for an adapter. The planner does
+group, a backslash escapes, a trailing `/**` also matches its directory unless a `*` stands right before it, a `**`
+inside a segment or after a group's `|` stays in one directory, a brace group without a comma is literal text). A glob
+that has no regex, such as `src/[z-a]/**`, is an input error, since the action matches no path with it, and so is a
+paths-filter step the action fails, one with a `predicate-quantifier` other than `some` or `every` or with an entry
+that is no glob, list or map of globs.
+`postmono.pathgates` keeps the dialects, the readers and each check public for an adapter. The planner does
 not read `[gates]`, so no plan or lane answer changes. See [Path gates](REFERENCE.md#path-gates).
 
 **PostMono depends on PyYAML.** `postmono gates` reads YAML CI files, and the standard library has no YAML reader.

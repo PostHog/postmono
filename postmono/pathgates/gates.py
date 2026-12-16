@@ -129,7 +129,8 @@ class FilterOutput:
     """One output of a paths-filter step, from its entries as a YAML parser gives them.
 
     An entry is a glob, a list of entries (a YAML alias nests one), or a map from change types, such as
-    `added|modified`, to a glob or a list of globs. Any other value adds nothing. `quantifier` is one of `QUANTIFIERS`.
+    `added|modified`, to a glob or a list of globs. `dorny/paths-filter` fails the step on any other value, so it
+    raises ValueError. `quantifier` is one of `QUANTIFIERS`.
     """
 
     def __init__(self, entries: object, quantifier: str) -> None:
@@ -145,18 +146,26 @@ class FilterOutput:
         return FilterRule(glob, False, change_types)
 
     @classmethod
+    def _globs(cls, value: object, key: object) -> list[str]:
+        """The globs a change type maps to: a glob, or a list of globs at any depth."""
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, list):
+            return [glob for item in value for glob in cls._globs(item, key)]
+        raise ValueError(f"maps {key!r} to {value!r}, which is no glob or list of globs")
+
+    @classmethod
     def _parse(cls, entries: object) -> list[FilterRule]:
         if isinstance(entries, list):
             return [rule for entry in entries for rule in cls._parse(entry)]
         if isinstance(entries, str):
             return [cls._rule(entries.strip(), None)]
         if not isinstance(entries, dict):
-            return []
+            raise ValueError(f"has the entry {entries!r}, which is no glob, list or map of globs")
         rules: list[FilterRule] = []
         for key, value in entries.items():
             change_types = frozenset(part.strip().lower() for part in str(key).split("|") if part.strip())
-            globs = value if isinstance(value, list) else [value]
-            rules.extend(cls._rule(glob.strip(), change_types) for glob in globs if isinstance(glob, str))
+            rules.extend(cls._rule(glob.strip(), change_types) for glob in cls._globs(value, key))
         return rules
 
     def includes(self) -> list[FilterRule]:

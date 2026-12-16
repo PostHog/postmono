@@ -1,7 +1,9 @@
 """Path globs in the dialects that CI path filters read them in, one class per dialect.
 
 - `PicomatchGlob`: picomatch with `dot: true`, which `dorny/paths-filter` and its copies run. `*`, `**`, `?`, `[...]`,
-  `{a,b}` and the extglob groups `!(...)`, `@(...)`, `?(...)`, `*(...)` and `+(...)`.
+  `{a,b}` and the extglob groups `!(...)`, `@(...)`, `?(...)`, `*(...)` and `+(...)`. A brace group without a comma,
+  such as `{app}`, is literal text. So is a range such as `{1..3}`, which picomatch reads as a class, so such a glob
+  matches less here than in the action.
 - `GithubGlob`: GitHub's filter pattern syntax for workflow trigger `paths` and `paths-ignore`. `*`, `**`, `[...]`, `?`
   and `+`, where `?` makes the character before it optional and `+` repeats it, and braces and parentheses are literal
   characters. So a trigger glob such as `a/{b,c}/**` matches no real path. See
@@ -17,6 +19,8 @@ import math
 import itertools
 from functools import lru_cache
 from pathlib import PurePosixPath
+
+from postmono.inputs import InputError
 
 # Characters that make a segment a wildcard in some dialect. `anchor` stops at any of them, so it never takes a
 # character that one dialect reads literally for part of a fixed path.
@@ -127,7 +131,8 @@ class _PicomatchTranslator:
         return index >= len(self.glob) or self.glob[index] == "/" or self.glob[index] in stop
 
     def _globstar(self, stop: str) -> str:
-        at_segment_start = self.pos == 0 or self.glob[self.pos - 1] in "/{,(|"
+        # Picomatch reads a `**` after the `|` of a group, as in `@(a|**)`, as a `*` that stays inside one directory.
+        at_segment_start = self.pos == 0 or self.glob[self.pos - 1] in "/{,("
         self.pos += 2
         # A `**` that is not a whole segment, as in `src/**.py`, stays inside one directory.
         if not at_segment_start or not self._ends_segment(self.pos, stop):
@@ -159,6 +164,10 @@ class _PicomatchTranslator:
             options.append(self.translate(stop=close_char + separator))
             if self.pos >= len(self.glob):
                 # No closing bracket, so the opening one was a literal character.
+                self.pos = start + 1
+                return re.escape(open_char)
+            if self.glob[self.pos] == close_char and open_char == "{" and len(options) == 1:
+                # Picomatch reads a brace group without a comma, such as `{app}`, as literal text.
                 self.pos = start + 1
                 return re.escape(open_char)
             if self.glob[self.pos] == close_char:
@@ -194,6 +203,7 @@ class _PicomatchTranslator:
 
     def translate(self, stop: str = "") -> str:
         out: list[str] = []
+        after_star = False
         while self.pos < len(self.glob):
             char = self.glob[self.pos]
             if char in stop:
@@ -201,8 +211,9 @@ class _PicomatchTranslator:
             next_char = self.glob[self.pos + 1] if self.pos + 1 < len(self.glob) else ""
             if char in EXTGLOB_PREFIXES and next_char == "(":
                 out.append(self._extglob(char))
-            elif char == "/" and not stop and self.glob[self.pos :] == "/**":
-                # A trailing `/**` also matches the directory it hangs from, as in picomatch.
+            elif char == "/" and not stop and self.glob[self.pos :] == "/**" and not after_star:
+                # A trailing `/**` also matches the directory it hangs from, as in picomatch, unless a `*` stands right
+                # before it: picomatch's `src/*/**` needs a file inside a directory of `src`.
                 out.append("(?:/.*)?")
                 self.pos += 3
             elif char == "*" and next_char == "*":
@@ -226,6 +237,7 @@ class _PicomatchTranslator:
             else:
                 out.append(re.escape(char))
                 self.pos += 1
+            after_star = char == "*" and next_char != "("
         return "".join(out)
 
 
@@ -324,19 +336,28 @@ class _RustTranslator:
         return "".join(out)
 
 
+def _compiled(glob: str, regex: str) -> re.Pattern[str]:
+    """The regex of `glob`. A glob such as `src/[z-a]/**`, whose class has no valid range, is an input error: the
+    action matches no path with it, so it would gate nothing."""
+    try:
+        return re.compile(regex)
+    except re.error as error:
+        raise InputError(f"cannot read the glob {glob!r}: {error}") from error
+
+
 @lru_cache(maxsize=4096)
 def _picomatch_regex(glob: str) -> re.Pattern[str]:
-    return re.compile(_PicomatchTranslator(glob).translate())
+    return _compiled(glob, _PicomatchTranslator(glob).translate())
 
 
 @lru_cache(maxsize=4096)
 def _github_regex(glob: str) -> re.Pattern[str]:
-    return re.compile(_GithubTranslator(glob).translate())
+    return _compiled(glob, _GithubTranslator(glob).translate())
 
 
 @lru_cache(maxsize=4096)
 def _rust_regex(glob: str) -> re.Pattern[str]:
-    return re.compile(_RustTranslator(glob).translate())
+    return _compiled(glob, _RustTranslator(glob).translate())
 
 
 class PicomatchGlob:
