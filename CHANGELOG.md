@@ -35,8 +35,10 @@ line per finding, or `--json`, exits 1 on a finding of a blocking check and 0 wi
 them with PyYAML (see the next entry). `postmono check` refuses a `[gates]` table the command would refuse. Each glob
 reads in the dialect CI runs it in: GitHub Actions' for triggers, which Depot CI runs too, and picomatch 4 for
 paths-filter outputs, where the earlier copies did not match it (a class negates with `^` only, a bare `(a|b)` is a
-group, a backslash escapes, a trailing `/**` also matches its directory, a `**` inside a segment stays in one
-directory). `postmono.pathgates` keeps the dialects, the readers and each check public for an adapter. The planner does
+group, a backslash escapes, a trailing `/**` also matches its directory unless a `*` stands right before it, a `**`
+inside a segment or after a group's `|` stays in one directory, a brace group without a comma is literal text). A glob
+that has no regex, such as `src/[z-a]/**`, is an input error, since the action matches no path with it.
+`postmono.pathgates` keeps the dialects, the readers and each check public for an adapter. The planner does
 not read `[gates]`, so no plan or lane answer changes. See [Path gates](REFERENCE.md#path-gates).
 
 **PostMono depends on PyYAML.** `postmono gates` reads YAML CI files, and the standard library has no YAML reader.

@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 
+from postmono.inputs import InputError
 from postmono.pathgates import (
     DORNY,
     EVERY,
@@ -78,10 +79,23 @@ COPY_SYNTAX = GateSyntax(json.loads, FILTER_FILES.get, (COPY, DORNY), ("parallel
         ("src/\\[id\\]/**", "src/i/page.ts", False),
         ("!lib/**", "lib/x.py", False),
         ("./lib/*.py", "lib/x.py", True),
+        ("src/*/**", "src/foo.py", False),
+        ("src/*/**", "src/a/foo.py", True),
+        ("src/a*/**", "src/ab", False),
+        ("src/?/**", "src/a", True),
+        ("src/@(a|**)/x", "src/a/b/x", False),
+        ("src/@(a|**)/x", "src/b/x", True),
+        ("src/{app}/**", "src/app/main.py", False),
+        ("src/{app}/**", "src/{app}/main.py", True),
     ],
 )
 def test_picomatch_glob(glob: str, path: str, expected: bool) -> None:
     assert PicomatchGlob(glob).match(path) is expected
+
+
+def test_a_glob_without_a_regex_is_an_input_error() -> None:
+    with pytest.raises(InputError, match=r"cannot read the glob 'src/\[z-a\]/\*\*'"):
+        PicomatchGlob("src/[z-a]/**").match("src/a/b")
 
 
 @pytest.mark.parametrize(
