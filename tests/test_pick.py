@@ -934,13 +934,14 @@ def test_the_policy_records_each_path_glob_list_it_reads_under_its_table_and_key
 
 def test_core_names_no_repo_and_no_stage() -> None:
     forbidden = re.compile(r"posthog|django|products|snob|trunk", re.IGNORECASE)
-    ci_system = re.compile(r"github", re.IGNORECASE)
+    ci_system = re.compile(r"github|depot", re.IGNORECASE)
     stage_literal = re.compile(r"[\"'](draft|ready|queue|recovery|unnarrowed|master|forced)[\"']")
     for source in sorted(CORE.rglob("*.py")):
         name = source.relative_to(CORE).as_posix()
         text = source.read_text()
         assert not forbidden.search(text), f"{name} names a repo or CI system"
-        # The path gates check CI files, so they name the CI syntax they read, and the planner never imports them.
+        # The path gates check CI files, so they name GitHub Actions and Depot CI, which run the syntax they read. The
+        # planner never imports them.
         if not name.startswith("pathgates/"):
             assert not ci_system.search(text), f"{name} names a CI system"
         assert not stage_literal.search(text), f"{name} names a stage"

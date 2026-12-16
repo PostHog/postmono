@@ -1,4 +1,5 @@
-"""Reads the path gates of a GitHub Actions workflow or composite action.
+"""Reads the path gates of a workflow or composite action in GitHub Actions syntax, as GitHub Actions and Depot CI run
+it.
 
 The caller parses the file and passes the mapping it got, with a `GateSyntax` that says how the repo's CI files spell
 what the readers look for: which actions run a paths filter, which step keys hold a list of steps, and how to load YAML

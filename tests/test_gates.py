@@ -22,12 +22,14 @@ def settings(gates: dict[str, Any]) -> GateSettings:
     return read
 
 
-def test_settings_default_to_every_check_over_the_github_workflows_and_dorny() -> None:
+def test_settings_default_to_every_check_over_the_github_and_depot_files_and_dorny() -> None:
     read = settings({})
     assert read.checks == CHECKS
     assert read.workflows.patterns == DEFAULT_WORKFLOWS
     assert read.workflows.match(".github/workflows/ci.yml") and read.actions.match(".github/actions/a/b/action.yml")
-    assert read.filter_actions == (DORNY,) and read.step_lists == () and read.coverage == ()
+    assert read.workflows.match(".depot/workflows/ci.yml") and read.actions.match(".depot/actions/a/action.yaml")
+    assert read.step_lists == ("parallel", "sequential") and settings({"step_lists": []}).step_lists == ()
+    assert read.filter_actions == (DORNY,) and read.coverage == ()
     assert GateSettingsReader(LABELS).read({}) is None
 
 
@@ -260,9 +262,8 @@ def test_filter_coverage_takes_globs_listed_in_the_rule() -> None:
     assert [finding.message.split(" is admitted")[0] for finding in findings] == ["rules.toml", "lib/api.py"]
 
 
-def test_without_the_step_list_setting_the_filter_step_is_not_read() -> None:
-    gates = {key: value for key, value in GATES.items() if key != "step_lists"}
-    findings = GateChecks(gate_inputs({**gates, "checks": ["filter_coverage"]})).findings()
+def test_with_no_step_lists_the_filter_step_is_not_read() -> None:
+    findings = GateChecks(gate_inputs({**GATES, "step_lists": [], "checks": ["filter_coverage"]})).findings()
     assert [finding.message for finding in findings] == ["names job 'changes', which has no paths-filter step"]
 
 
@@ -343,21 +344,32 @@ def run_gates(root: Path, *args: str) -> int:
     return Cli().run(["gates", "--root", str(root), *args])
 
 
-def test_gates_prints_each_finding_and_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert run_gates(gates_repo(tmp_path)) == EXIT_FINDINGS
+def moved_to(ci_dir: str, text: str) -> str:
+    """The text with each `.github/` path under `ci_dir` instead."""
+    return text.replace(".github/", f"{ci_dir}/")
+
+
+# GitHub Actions reads its workflows and local actions from .github, Depot CI from .depot, both in the same syntax.
+@pytest.mark.parametrize("ci_dir", [".github", ".depot"], ids=["github-actions", "depot-ci"])
+def test_gates_prints_each_finding_and_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str], ci_dir: str) -> None:
+    files = {moved_to(ci_dir, path): moved_to(ci_dir, text) for path, text in REPO_FILES.items()}
+    assert run_gates(gates_repo(tmp_path, gates=moved_to(ci_dir, REPO_GATES), files=files)) == EXIT_FINDINGS
     lines = capsys.readouterr().out.splitlines()
     assert lines == [
-        "ci/shared.yml: filters 'docs': 'docs/**' anchors on 'docs', which is no tracked path; repoint it to where "
-        "the code moved, or delete it",
-        ".github/workflows/ci.yml: on.pull_request.paths: covers crates/app but not its dependency crates/dep "
-        "(crates/app -> crates/dep via Cargo.toml); add 'crates/dep/**' or a broader glob",
-        ".github/workflows/ci.yml: job 'changes' outputs backend: crates/dep/Cargo.toml is admitted by [admit] paths "
-        "'crates/**', but no output starts for added|modified|deleted changes to it; add it to an output, or widen "
-        "a glob there",
-        ".github/workflows/ci.yml: job 'changes' outputs backend: crates/dep/src/lib.rs is admitted by [admit] paths "
-        "'crates/**', but no output starts for added|modified|deleted changes to it; add it to an output, or widen "
-        "a glob there",
-        "postmono gates: 4 findings (dead_globs 1, crate_closure 1, filter_coverage 2)",
+        moved_to(ci_dir, line)
+        for line in [
+            "ci/shared.yml: filters 'docs': 'docs/**' anchors on 'docs', which is no tracked path; repoint it to where "
+            "the code moved, or delete it",
+            ".github/workflows/ci.yml: on.pull_request.paths: covers crates/app but not its dependency crates/dep "
+            "(crates/app -> crates/dep via Cargo.toml); add 'crates/dep/**' or a broader glob",
+            ".github/workflows/ci.yml: job 'changes' outputs backend: crates/dep/Cargo.toml is admitted by [admit] paths "
+            "'crates/**', but no output starts for added|modified|deleted changes to it; add it to an output, or widen "
+            "a glob there",
+            ".github/workflows/ci.yml: job 'changes' outputs backend: crates/dep/src/lib.rs is admitted by [admit] paths "
+            "'crates/**', but no output starts for added|modified|deleted changes to it; add it to an output, or widen "
+            "a glob there",
+            "postmono gates: 4 findings (dead_globs 1, crate_closure 1, filter_coverage 2)",
+        ]
     ]
 
 
@@ -417,6 +429,64 @@ def test_gates_passes_on_a_repo_whose_gates_hold(tmp_path: Path, capsys: pytest.
     assert capsys.readouterr().out == "postmono gates: no findings (dead_globs, crate_closure, filter_coverage)\n"
 
 
+DEPOT_WORKFLOW = """
+    on: pull_request
+    jobs:
+      changes:
+        outputs:
+          backend: ${{ steps.filter.outputs.backend }}
+        steps:
+          - uses: ./.depot/actions/rust-changes
+          - parallel:
+              - run: echo lint
+              - sequential:
+                  - uses: actions/checkout@v4
+                  - uses: dorny/paths-filter@v3
+                    id: filter
+                    with:
+                      filters: |
+                        backend:
+                          - 'lib/**'
+                          - 'crates/**'
+"""
+DEPOT_ACTION = """
+    runs:
+      using: composite
+      steps:
+        - parallel:
+            - run: echo setup
+              shell: bash
+            - uses: dorny/paths-filter@v3
+              with:
+                filters: |
+                  rust:
+                    - 'crates/app/**'
+                    - 'gone/**'
+"""
+
+
+def test_gates_reads_depot_ci_steps_and_composite_actions_by_default(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The filter sits in a `sequential` group inside a `parallel` block, which a run without the default step lists
+    # would not find, so the coverage rule would name a job with no paths-filter step.
+    files = {
+        **{path: text for path, text in REPO_FILES.items() if not path.startswith((".github/", "ci/"))},
+        ".depot/workflows/ci.yml": DEPOT_WORKFLOW,
+        ".depot/actions/rust-changes/action.yml": DEPOT_ACTION,
+    }
+    gates = '[gates]\n\n[[gates.coverage]]\nworkflow = ".depot/workflows/ci.yml"\njob = "changes"\n'
+    gates += 'job_outputs = ["backend"]\ncovers = ["[admit] paths"]\n'
+    assert run_gates(gates_repo(tmp_path, gates=gates, files=files)) == EXIT_FINDINGS
+    assert capsys.readouterr().out.splitlines() == [
+        ".depot/actions/rust-changes/action.yml: step[1] filter 'rust': 'gone/**' anchors on 'gone', which is no "
+        "tracked path; repoint it to where the code moved, or delete it",
+        ".depot/actions/rust-changes/action.yml: step[1] filter 'rust': covers crates/app but not its dependency "
+        "crates/dep (crates/app -> crates/dep via Cargo.toml); add 'crates/dep/**' or a broader glob",
+        "postmono gates: 2 findings (dead_globs 1, crate_closure 1)",
+    ]
+
+
 def test_gates_lists_the_files_it_reads(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     gates = REPO_GATES + '\n[[gates.globs]]\nfile = "lib/rules.toml"\nkeys = ["globs"]\n'
     assert run_gates(gates_repo(tmp_path, gates=gates), "--list-inputs") == 0
@@ -424,8 +494,12 @@ def test_gates_lists_the_files_it_reads(tmp_path: Path, capsys: pytest.CaptureFi
         "postmono.toml",
         ".github/workflows/*.yml",
         ".github/workflows/*.yaml",
+        ".depot/workflows/*.yml",
+        ".depot/workflows/*.yaml",
         ".github/actions/**/action.yml",
         ".github/actions/**/action.yaml",
+        ".depot/actions/**/action.yml",
+        ".depot/actions/**/action.yaml",
         "ci/shared.yml",
         "lib/rules.toml",
         "**/Cargo.toml",

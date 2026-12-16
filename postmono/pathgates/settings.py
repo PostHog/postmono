@@ -19,8 +19,22 @@ DEAD_GLOBS = "dead_globs"
 CRATE_CLOSURE = "crate_closure"
 FILTER_COVERAGE = "filter_coverage"
 CHECKS = (DEAD_GLOBS, CRATE_CLOSURE, FILTER_COVERAGE)
-DEFAULT_WORKFLOWS = (".github/workflows/*.yml", ".github/workflows/*.yaml")
-DEFAULT_ACTIONS = (".github/actions/**/action.yml", ".github/actions/**/action.yaml")
+# GitHub Actions reads workflows and local actions from .github, Depot CI from .depot. Both run the same syntax.
+DEFAULT_WORKFLOWS = (
+    ".github/workflows/*.yml",
+    ".github/workflows/*.yaml",
+    ".depot/workflows/*.yml",
+    ".depot/workflows/*.yaml",
+)
+DEFAULT_ACTIONS = (
+    ".github/actions/**/action.yml",
+    ".github/actions/**/action.yaml",
+    ".depot/actions/**/action.yml",
+    ".depot/actions/**/action.yaml",
+)
+# A `parallel` step runs the steps it lists side by side, on GitHub Actions and Depot CI, and a Depot CI `sequential`
+# step inside it runs its own list in order.
+DEFAULT_STEP_LISTS = ("parallel", "sequential")
 GATES_KEYS = ("checks", "blocking", "workflows", "actions", "step_lists", "filters", "globs", "coverage")
 FILTER_KEYS = ("uses", "quantifier", "filter_files")
 GLOB_FILE_KEYS = ("file", "keys", "base")
@@ -118,6 +132,11 @@ class GateSettingsReader(TableReader):
             return GlobSet(tuple(default))
         return GlobSet(self._globs(table, key, "[gates]", from_root=False))
 
+    def _step_lists(self, gates: dict[str, Any]) -> tuple[str, ...]:
+        if "step_lists" not in gates:
+            return DEFAULT_STEP_LISTS
+        return tuple(self._strings(gates, "step_lists", "[gates]"))
+
     def _filter_action(self, index: int, table: dict[str, Any]) -> FilterAction:
         where = f"[[gates.filters]] {index}"
         self._keys(table, FILTER_KEYS, where)
@@ -189,7 +208,7 @@ class GateSettingsReader(TableReader):
             blocking=None if blocking is None else tuple(check for check in CHECKS if check in blocking),
             workflows=self._path_globs(gates, "workflows", DEFAULT_WORKFLOWS),
             actions=self._path_globs(gates, "actions", DEFAULT_ACTIONS),
-            step_lists=tuple(self._strings(gates, "step_lists", "[gates]")),
+            step_lists=self._step_lists(gates),
             filter_actions=self._filter_actions(gates),
             glob_files=tuple(
                 self._glob_file(index, row) for index, row in enumerate(self._rows(gates, "globs", "[[gates.globs]]"))

@@ -113,7 +113,7 @@ The facts must still be true: evidence that is complete and wrong, or a policy r
 
 PostMono is generic, and this repository names no repo that uses it. A fact reaches it in one of four ways:
 
-1. **PostMono reads it.** Formats that many repos share have a reader here: GitHub Actions workflows and composite actions, paths-filter steps (`dorny/paths-filter` and copies of it), Cargo manifests, the local packages a uv project installs, and TOML, JSON or YAML files of globs.
+1. **PostMono reads it.** Formats that many repos share have a reader here: workflows and composite actions in GitHub Actions syntax (as GitHub Actions and Depot CI run it), paths-filter steps (`dorny/paths-filter` and copies of it), Cargo manifests, the local packages a uv project installs, and TOML, JSON or YAML files of globs.
 2. **The policy states it.** `postmono.toml` holds the decisions, such as what may wait for the merge queue, and where this repo keeps its files.
 3. **Another tool writes it, as evidence.** PostMono does not parse application code. An import graph or a test selector's answer is a file that your own tool writes in a [documented format](REFERENCE.md#evidence).
 4. **An adapter reads it.** Where a source is one repo's own, that repo keeps a small reader for it, beside the wiring that calls PostMono in CI. [Writing an adapter](REFERENCE.md#writing-an-adapter) says what goes there.
@@ -124,7 +124,7 @@ A fact the code already states should not be a policy entry too, because the cop
 
 - **Your whole test suite is quick.** A policy is something to maintain. Running everything is simpler.
 - **You have no import graph or test selector, and want fewer tests.** Without evidence, most changes run everything. `gates` is still useful.
-- **Your CI is not GitHub Actions, and you want `gates`.** It reads that workflow syntax only. `pick` and `lanes` work with any CI.
+- **Your CI does not run GitHub Actions syntax, and you want `gates`.** It reads the workflows of GitHub Actions and Depot CI only. `pick` and `lanes` work with any CI.
 - **You want something that runs tests.** PostMono writes a plan. Your CI schedules and runs it.
 
 ## What is still to come
@@ -274,7 +274,7 @@ The rules sit in the policy's `[lanes]` table, and the same safety rule holds: a
 ## CI path gates
 
 A path gate is a path list that decides whether a CI job starts: the `paths` of a workflow trigger, or an output of a paths-filter step.
-`postmono gates` checks a repo's gates against the files git tracks:
+`postmono gates` reads workflows and composite actions in GitHub Actions syntax, as GitHub Actions and Depot CI run it, from `.github/` and `.depot/`, and checks their gates against the files git tracks:
 
 - `dead_globs`: a glob points at a path that no longer exists. This covers the CI files, the policy itself, and other files of globs that the policy names.
 - `crate_closure`: a gate names a Cargo crate and misses a local crate it depends on.
@@ -289,11 +289,10 @@ The command exits 1 on a finding. If `[gates] blocking` names some checks, only 
 ## Changing PostMono
 
 These rules hold for every change here.
-One of them changed with the path gates and is marked **Proposed** until the maintainers accept it.
 
 - **A reader belongs here when many repos share the format, and in an adapter when one repo owns it.** What differs between two repos that share a format is a policy key here, such as how a copy of paths-filter combines its entries. It is never a branch on a repo's layout. When an adapter has to copy something PostMono already does, move it here.
 - **PostMono names no repo, CI system, merge queue or stage.** `tests/test_pick.py::test_core_names_no_repo_and_no_stage` checks the Python sources. A repo specific belongs in the repo's `postmono.toml`, its adapter or a producer.
-  **Proposed:** `postmono/pathgates/` may name the CI system whose files it reads, and still names no repo.
+  The path gates name the formats they read, such as Cargo, and so `postmono/pathgates/` may name the CI systems whose workflows they read: GitHub Actions and Depot CI. It still names no repo.
 - **PyYAML is the one dependency, and only the path gates use it.** A repo installs PostMono next to its own pinned tools, so each dependency could clash with the repo's pins and slows every CI job that installs PostMono. `postmono gates` needs PyYAML to read YAML CI files. The planner modules import no third-party package.
 - **The planner does not import `postmono/pathgates/`.** Neither `pick`, `lanes` nor `explain` may depend on how a CI system spells its files. Only `cli.py` names the package, to run `gates`. `tests/test_pick.py::test_planner_never_imports_the_path_gates` checks both, and that the planner modules load no PyYAML.
 - **Code that decides is a functional core, and I/O stays in a thin shell.** The core decides: it plans, selects lanes, and parses the policy, evidence, facts and diffs. It takes values and returns values, with no git, disk, subprocess, network or environment access. The shell reads, calls the core, and writes. Tests call the core directly over many cases, such as property tests or differential runs against an oracle, and give the shell a few wiring tests. A core that plans in memory keeps the suite fast enough to check far more cases than a run that sets up a repo on disk. Apply it pragmatically:
