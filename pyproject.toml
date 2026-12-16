@@ -19,8 +19,8 @@ classifiers = [
     "Operating System :: OS Independent",
     "Topic :: Software Development :: Testing",
 ]
-# The core runs on the standard library alone, so a repo installs it next to its own pins without a conflict.
-dependencies = []
+# `postmono gates` reads CI files, which are YAML. A loose bound, so a repo installs it next to its own pins.
+dependencies = ["pyyaml>=6"]
 
 [project.scripts]
 postmono = "postmono.cli:main"

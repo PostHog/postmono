@@ -1,5 +1,99 @@
 # Changelog
 
+## Unreleased
+
+**A reach file is read when a link runs a change through one of its triggers.** The planner fires a reach trigger at
+the path a tracked link gives a changed file, but the evidence reader read the reach file only when a changed file
+itself matched a trigger. So a link onto a trigger, such as `shared/schema.json` linked to `libs/delta/schema.json`,
+found the answer unread and made every target `uncertain`, even with complete reach evidence. The reader now matches
+the link paths too, and the plan gets the answer's targets.
+
+**`postmono.adapters` exports `UvSources`.** An adapter that admits the local Python packages a project installs
+from the checkout has to read `[tool.uv.sources]` and the uv workspace, and PostHog's adapter kept its own reader.
+`UvSources(load, pyprojects).directories(project)` names each directory a `path` or `workspace = true` source installs,
+`path` relative to its pyproject.toml, through local packages of local packages too, reads a workspace member glob
+such as `packages/**/app` as uv does, and raises `UvSourcesError` for an entry it cannot place or a project path
+outside the repo. No plan or lane answer changes. See [Helpers for an adapter](REFERENCE.md#helpers-for-an-adapter).
+
+**`postmono.adapters` exports `GlobContainment`.** An adapter that checks a CI path filter against the policy needs to
+show that a filter glob starts every path a policy glob admits, so a file added under the glob later stays covered.
+PostHog's adapter kept its own copy of this check. `GlobContainment(outer, inner).holds()` reads `**` as `GlobSet`
+does and answers yes only when it can show it. No plan or lane answer changes. See
+[Helpers for an adapter](REFERENCE.md#helpers-for-an-adapter).
+
+**`GlobOverlap` reads a class that starts with `]` as `GlobSet` does.** In `[]a]` or `[!]a]` the first `]` is a
+member of the class, as in fnmatch, but the overlap check took it for the end of the class, so it could answer that no
+path fits two globs when one does. `postmono check` could then refuse a `[run_all]`, `[[inputs]]` or trigger glob
+that `[admit]` does admit, and a filter coverage proof could miss a veto. No plan or lane answer changes.
+
+**`postmono gates` checks CI path gates against the repo, from a `[gates]` table.** Workflow trigger paths and
+paths-filter outputs decide which CI jobs start, and nothing updates them when code moves, so a gate that names an old
+path stops starting its job with no error. PostHog's workflow lint and its adapter checked this with lint rules and glob
+matchers of their own; the new command does it from config, so a repo keeps a `[gates]` table and one CI call. It reads
+the repo's workflows and composite actions in GitHub Actions syntax, as GitHub Actions and Depot CI run it, from
+`.github/` and `.depot/` unless `workflows` and `actions` say otherwise, and runs three checks: `dead_globs` (a glob of
+the CI files, of the filters files their steps name, of the policy itself or of a `[[gates.globs]]` file anchors on no
+tracked path), `crate_closure` (a gate that names a Cargo crate misses a local crate it depends on) and
+`filter_coverage` (the paths-filter outputs a `[[gates.coverage]]` rule names miss a file the policy admits).
+`[[gates.filters]]` names the copies of the paths-filter action, each with its quantifier (`some`, `every`, or `veto`
+for a copy whose `!` entries veto) and the inputs that name extra filters files; `dorny/paths-filter` is always known.
+`step_lists` names step keys that hold a list of steps, `parallel` and Depot CI's `sequential` unless set. It prints one
+line per finding, or `--json`, exits 1 on a finding of a blocking check and 0 with `--warn-only`. CI files are YAML, so the command reads
+them with PyYAML (see the next entry). `postmono check` refuses a `[gates]` table the command would refuse. Each glob
+reads in the dialect CI runs it in: GitHub Actions' for triggers, which Depot CI runs too, and picomatch 4 for
+paths-filter outputs, where the earlier copies did not match it (a class negates with `^` only, a bare `(a|b)` is a
+group, a backslash escapes, a trailing `/**` also matches its directory unless a `*` stands right before it, a `**`
+inside a segment or after a group's `|` stays in one directory, a brace group without a comma is literal text). A glob
+that has no regex, such as `src/[z-a]/**`, is an input error, since the action matches no path with it, and so is a
+paths-filter step the action fails, one with a `predicate-quantifier` other than `some` or `every` or with an entry
+that is no glob, list or map of globs.
+`postmono.pathgates` keeps the dialects, the readers and each check public for an adapter. The planner does
+not read `[gates]`, so no plan or lane answer changes. See [Path gates](REFERENCE.md#path-gates).
+
+**PostMono depends on PyYAML.** `postmono gates` reads YAML CI files, and the standard library has no YAML reader.
+PyYAML is a regular dependency with a loose bound, `pyyaml>=6`, so it installs next to a repo's own pin of it. It is
+the only one: the planner modules import no third-party package, and a test checks that `pick`, `lanes` and `explain`
+load neither PyYAML nor the path gates.
+
+**`[[gates.coverage]]` can name a job output.** A job that later jobs start on often sets an output such as
+`backend: ${{ steps.filter.outputs.a == 'true' || steps.filter.outputs.b == 'true' }}`, and the later jobs start on
+that output, not on the filter outputs. A rule that named the filter outputs could pass while the expression dropped
+one, so PostHog's adapter checked the expression itself. `job_outputs` names such outputs, and each counts as the
+filter outputs its expression reads. The reader takes only a disjunction it can show starts the job, with a label
+override and an `&& 'true' || 'false'` wrapper, and a rule whose output it cannot read is a finding.
+`postmono.pathgates` exports it as `OutputExpression`, with `WorkflowReader.job_output_filters`. See
+[Path gates](REFERENCE.md#path-gates).
+
+**`postmono gates --list-inputs` prints the files the command reads.** A repo that runs `gates` only when its inputs
+change keeps a trigger list by hand, which misses a filters file or a glob file the policy names later. The flag
+prints the policy file, the workflow and action globs, each filters file a step names, each `[[gates.globs]]` file and
+`**/Cargo.toml` while `crate_closure` runs, so the repo can check its list against them. The checks also read which
+files git tracks, which no list of paths covers. `--json` prints `{"inputs": [...]}`. See [Path gates](REFERENCE.md#path-gates).
+
+**`postmono gates` runs on a policy that holds only `[gates]`.** A repo that wants the path gate checks without the
+planner had to write `[units]` and a stage it does not use. A policy file with `[gates]` and no planner table now reads
+as a gates-only policy: no policy glob lists, so coverage rules name `paths`. `pick` and `check` still refuse it, and a
+top-level key that is no policy table is refused. See [Path gates](REFERENCE.md#path-gates).
+
+**`[gates] blocking` names the checks that fail the run.** A repo moving its own gate checks to `postmono gates`
+could only make every check block or none, while it needs a check that already blocks there, such as filter
+coverage, to keep blocking next to new checks it has not cleared yet. `blocking` lists the checks whose findings exit
+1; the others print and only warn. Without it every check blocks, as before, and `--warn-only` still exits 0 for all.
+`--json` reports the blocking checks. See [Path gates](REFERENCE.md#path-gates).
+
+**`postmono compare` plans recent commits with two engines and reports what moved.** An engine upgrade moves the
+planner under every run, and PostHog's adapter carried its own replay to check a pin bump. The command replays a
+branch's last first-parent commits through an old and a new `postmono` executable, each with its own policy (a model or
+a policy file), at every stage both name, with and without a full pass, and exits 1 when any plan differs, a pick fails
+on either side, or a stage is in one policy only. The repo keeps only the part that knows which engines to compare. See
+[Comparing engines](REFERENCE.md#comparing-engines).
+
+**The parsed policy lists its path globs.** `Config.path_globs` and `LaneModel.path_globs` hold every list of repo path
+globs the policy readers read, labeled by table and key, such as `[admit] paths`, `[lanes.crates] root` or `[lanes]
+tripwires[2] paths`. A check over the policy's paths reads them instead of a list of keys kept by hand, which drifts:
+such a copy in an adapter already missed keys. `postmono gates` checks them for dead globs. No plan or lane answer
+changes.
+
 ## 0.4.0
 
 **One units inventory for `pick` and `lanes`, named by the families.** `lanes` used to take its units from a `units`

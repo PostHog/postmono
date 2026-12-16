@@ -5,7 +5,7 @@ import hashlib
 import tomllib
 import itertools
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -33,8 +33,9 @@ EVIDENCE_KINDS = ("graph", "selector", "reach", "links")
 FULL_PASS_FACT = "full_pass"
 ROW_NAME = re.compile(r"[a-z][a-z0-9_-]*")
 MODEL_KEYS = ("builder",)
-# [lanes] is LaneModelReader's, which checks it as strictly when `postmono lanes` reads it.
-TOP_LEVEL_KEYS = ("admit", "units", "suites", "shared", "run_all", "inputs", "evidence", "stages", "lanes")
+# [lanes] is LaneModelReader's, which checks it as strictly when `postmono lanes` reads it. [gates] is read as
+# strictly by `postmono gates`. `postmono check` checks both.
+TOP_LEVEL_KEYS = ("admit", "units", "suites", "shared", "run_all", "inputs", "evidence", "stages", "lanes", "gates")
 ADMIT_KEYS = ("paths", "start_only", "runtime", "joins")
 UNITS_KEYS = ("glob", "tests", "models", "data", "tests_beside", "subset_from", "testless")
 SUITE_KEYS = ("variants", "subset_from", "empty_ok", "empty_ok_beside", "subset_needs")
@@ -170,6 +171,8 @@ class Config:
     inputs: tuple[InputRule, ...]
     evidence: tuple[EvidenceSource, ...]
     stages: tuple[Stage, ...]
+    # Every list of repo path globs the policy holds, as `(label, patterns)`, in the order the reader read them.
+    path_globs: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def stage(self, name: str) -> Stage:
         for stage in self.stages:
@@ -232,7 +235,17 @@ class TableReader:
 
     A key the reader does not know, or a value of the wrong type, raises ConfigError: a misspelled key would read as
     absent, and an absent rule narrows what it guards.
+
+    `read_globs` records every list of repo paths and globs the reader read, labeled `<where> <key>`, so a check over
+    the policy's paths reads them from the parse instead of a list of keys kept by hand.
     """
+
+    def __init__(self) -> None:
+        self.read_globs: list[tuple[str, tuple[str, ...]]] = []
+
+    def _record(self, label: str, patterns: tuple[str, ...]) -> None:
+        if patterns:
+            self.read_globs.append((label, patterns))
 
     def _keys(self, table: dict[str, Any], known: tuple[str, ...], where: str) -> None:
         unknown = sorted(set(table) - set(known))
@@ -255,13 +268,16 @@ class TableReader:
         """A list of strings. Each reader says whether an empty string is one."""
         raise NotImplementedError
 
-    def _globs(self, table: dict[str, Any], key: str, where: str) -> tuple[str, ...]:
+    def _globs(self, table: dict[str, Any], key: str, where: str, from_root: bool = True) -> tuple[str, ...]:
         """A list of path globs. Each one, less a leading `!`, must stay inside the repo and be spelled as git spells
-        a path, so that it can match a changed file."""
+        a path, so that it can match a changed file. `from_root` false marks globs relative to some directory, such as
+        a unit's, which `read_globs` leaves out."""
         patterns = tuple(self._strings(table, key, where))
         for pattern in patterns:
             if not is_repo_path(pattern.removeprefix("!")):
                 raise ConfigError(f"{where} {key} names {pattern!r}, which is no relative path inside the repo")
+        if from_root:
+            self._record(f"{where} {key}", patterns)
         return patterns
 
     def _unit_globs(self, units: dict[str, Any]) -> tuple[str, ...]:
@@ -290,6 +306,7 @@ class ConfigReader(TableReader):
     """
 
     def __init__(self, path: Path) -> None:
+        super().__init__()
         self.path = path
 
     def _raw(self) -> bytes:
@@ -329,6 +346,7 @@ class ConfigReader(TableReader):
         return config
 
     def _build(self, data: dict[str, Any], digest: str) -> Config:
+        self.read_globs = []
         self._keys(data, TOP_LEVEL_KEYS, "the config")
         admit = self._table(data, "admit", "[admit]")
         self._keys(admit, ADMIT_KEYS, "[admit]")
@@ -340,7 +358,7 @@ class ConfigReader(TableReader):
         self._keys(run_all, PATHS_KEYS, "[run_all]")
         suites = self._table(data, "suites", "[suites]")
         evidence = self._table(data, "evidence", "[evidence]")
-        return Config(
+        config = Config(
             digest=digest,
             admit=GlobSet(self._globs(admit, "paths", "[admit]")),
             start_only=GlobSet(self._globs(admit, "start_only", "[admit]")),
@@ -360,6 +378,7 @@ class ConfigReader(TableReader):
             evidence=tuple(self._evidence(name, evidence[name]) for name in sorted(evidence)),
             stages=tuple(self._stage(table) for table in self._rows(data, "stages", "[[stages]]")),
         )
+        return replace(config, path_globs=tuple(self.read_globs))
 
     def _strings(self, table: dict[str, Any], key: str, where: str) -> list[str]:
         value = table.get(key, [])

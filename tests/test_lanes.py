@@ -113,6 +113,15 @@ def lane_model(directory: Path, text: str = POLICY) -> LaneModel:
     return LaneModelReader(policy_file(directory, text)).read()
 
 
+def test_the_lanes_table_records_its_repo_paths_and_not_the_paths_inside_a_unit(tmp_path: Path) -> None:
+    labels = dict(lane_model(tmp_path).path_globs)
+    assert labels["[lanes.aliases] 'mirror/'"] == ("mirror/", "ci/")
+    assert labels["[lanes.crates] root"] == ("crates",)
+    assert labels["[lanes] paths[2] fallback_paths"] == ("shared/queue-*/**",)
+    assert labels["[lanes.units] backend"] == ("apps/*/server/**", "apps/**/*.py")
+    assert not any("workspace_own_files" in label or "contract" in label for label in labels)
+
+
 def inventory(overrides: dict[str, Any]) -> Inventory:
     units = overrides.get(UNITS_KEY, UNITS)
     return Inventory.discover([f"apps/{unit}" for unit in units], None, frozenset())

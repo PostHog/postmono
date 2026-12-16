@@ -1,0 +1,607 @@
+import json
+import textwrap
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from postmono.cli import EXIT_NO_PLAN, Cli
+from postmono.config import ConfigError
+from postmono.pathgates import DORNY, VETO, FilterAction, GateSources, GateSyntax, TrackedPaths
+from postmono.pathgates.checks import Finding, GateChecks, GateInputs
+from postmono.pathgates.command import EXIT_FINDINGS, RepoFiles
+from postmono.pathgates.settings import CHECKS, DEFAULT_WORKFLOWS, FILTER_COVERAGE, GateSettings, GateSettingsReader
+from tests.helpers import git
+
+LABELS = ["[admit] paths", "[units] glob"]
+
+
+def settings(gates: dict[str, Any]) -> GateSettings:
+    read = GateSettingsReader(LABELS).read({"gates": gates})
+    assert read is not None
+    return read
+
+
+def test_settings_default_to_every_check_over_the_github_and_depot_files_and_dorny() -> None:
+    read = settings({})
+    assert read.checks == CHECKS
+    assert read.workflows.patterns == DEFAULT_WORKFLOWS
+    assert read.workflows.match(".github/workflows/ci.yml") and read.actions.match(".github/actions/a/b/action.yml")
+    assert read.workflows.match(".depot/workflows/ci.yml") and read.actions.match(".depot/actions/a/action.yaml")
+    assert read.step_lists == ("parallel", "sequential") and settings({"step_lists": []}).step_lists == ()
+    assert read.filter_actions == (DORNY,) and read.coverage == ()
+    assert GateSettingsReader(LABELS).read({}) is None
+
+
+def test_settings_keep_the_repo_filter_actions_first_and_add_dorny_once() -> None:
+    copy = {"uses": "./ci/paths-filter", "quantifier": "veto", "filter_files": {"shared": "filters"}}
+    read = settings({"filters": [copy], "checks": ["filter_coverage", "dead_globs"]})
+    assert read.filter_actions == (FilterAction("./ci/paths-filter", VETO, (("shared", "filters"),)), DORNY)
+    assert read.checks == ("dead_globs", "filter_coverage")
+    every = settings({"filters": [{"uses": "dorny/paths-filter", "quantifier": "every"}]})
+    assert [action.quantifier for action in every.filter_actions] == ["every"]
+
+
+COVERAGE_ROW = {"workflow": "ci.yml", "job": "changes", "outputs": ["backend"], "covers": ["[admit] paths"]}
+
+
+@pytest.mark.parametrize(
+    ("gates", "error"),
+    [
+        ({"check": ["dead_globs"]}, "[gates] has unknown keys check"),
+        ({"checks": ["contracts"]}, "[gates] checks names contracts"),
+        ({"checks": ["dead_globs"], "blocking": ["filter_coverage"]}, "blocking names filter_coverage, which"),
+        ({"workflows": ["../ci/*.yml"]}, "no relative path inside the repo"),
+        ({"step_lists": "parallel"}, "step_lists must be a list"),
+        ({"filters": [{"quantifier": "veto"}]}, "needs uses"),
+        ({"filters": [{"uses": "x", "quantifier": "any"}]}, "quantifier must be one of"),
+        ({"filters": [{"uses": "x", "filter_files": {"policy": 1}}]}, "filter_files must map"),
+        ({"globs": [{"file": "rules.toml"}]}, "keys names no key"),
+        ({"globs": [{"file": "/rules.toml", "keys": ["a"]}]}, "file must be a relative path"),
+        ({"coverage": [{**COVERAGE_ROW, "covers": ["[admit] path"]}]}, "covers '[admit] path', which the policy"),
+        ({"coverage": [{**COVERAGE_ROW, "covers": []}]}, "names neither covers nor paths"),
+        ({"coverage": [{**COVERAGE_ROW, "outputs": []}]}, "names no output in outputs or job_outputs"),
+        ({"coverage": [{**COVERAGE_ROW, "output": ["x"]}]}, "has unknown keys output"),
+    ],
+    ids=[
+        "misspelled-key",
+        "unknown-check",
+        "blocking-check-that-does-not-run",
+        "workflow-glob-leaves-the-repo",
+        "step-lists-not-a-list",
+        "filter-without-uses",
+        "unknown-quantifier",
+        "filter-file-key-not-a-string",
+        "glob-file-without-keys",
+        "glob-file-absolute",
+        "covers-an-unknown-list",
+        "coverage-checks-nothing",
+        "coverage-without-outputs",
+        "coverage-misspelled-key",
+    ],
+)
+def test_settings_refuse_what_they_cannot_honor(gates: dict[str, Any], error: str) -> None:
+    with pytest.raises(ConfigError, match=None) as raised:
+        GateSettingsReader(LABELS).read({"gates": gates})
+    assert error in str(raised.value)
+
+
+CI = ".github/workflows/ci.yml"
+COPY = "./.github/actions/paths-filter"
+TRACKED = [
+    CI,
+    "ci/shared.json",
+    "rules.toml",
+    "lib/api.py",
+    "lib/README.md",
+    "apps/alpha/main.py",
+    "crates/app/Cargo.toml",
+    "crates/app/src/main.rs",
+    "crates/dep/Cargo.toml",
+    "crates/dep/src/lib.rs",
+]
+MANIFESTS = {
+    "crates/app/Cargo.toml": '[package]\nname = "app"\n[dependencies]\ndep = { path = "../dep" }\n',
+    "crates/dep/Cargo.toml": '[package]\nname = "dep"\n',
+}
+WORKFLOW = {
+    True: {"pull_request": {"paths": ["lib/**", "gone/**", "docs/{a,b}.md"]}},
+    "jobs": {
+        "changes": {
+            "steps": [
+                {
+                    "parallel": [
+                        {
+                            "uses": COPY,
+                            "id": "filter",
+                            "with": {
+                                "shared": "ci/shared.json",
+                                "filters": '{"backend": ["lib/**", "!lib/api.py"], "rust": ["crates/app/**"]}',
+                            },
+                        }
+                    ]
+                }
+            ]
+        }
+    },
+}
+FILES: dict[str, object] = {"ci/shared.json": {"filters": {"docs": ["docs/**"]}}}
+RULES = {"path-rule": [{"globs": ["../lib/**"]}, {"globs": ["../moved/**", "*.md"]}]}
+POLICY_GLOBS = (("[admit] paths", ("lib/**", "apps/**", "!**/*.md")), ("[units] glob", ("apps/*", "old/*")))
+GATES = {
+    "workflows": [".github/workflows/*.yml"],
+    "step_lists": ["parallel"],
+    "filters": [{"uses": COPY, "quantifier": "veto", "filter_files": {"shared": "filters"}}],
+    "globs": [{"file": "rules.toml", "keys": ["path-rule.globs", "rule.paths"], "base": "ci"}],
+    "coverage": [{**COVERAGE_ROW, "workflow": CI, "outputs": ["backend", "docs"]}],
+}
+
+
+def gate_inputs(gates: dict[str, Any] = GATES, workflow: object = WORKFLOW) -> GateInputs:
+    read = settings(gates)
+    syntax = read.syntax(json.loads, FILES.get)
+    return GateInputs(
+        settings=read,
+        tracked=TrackedPaths(TRACKED),
+        sources=GateSources({CI: workflow}, {}, syntax),
+        policy_source="postmono.toml",
+        policy_globs=POLICY_GLOBS,
+        glob_files={"rules.toml": RULES},
+        manifests=MANIFESTS,
+    )
+
+
+def test_gate_checks_report_each_finding_where_it_is_written() -> None:
+    found = [(finding.check, finding.source, finding.location) for finding in GateChecks(gate_inputs()).findings()]
+    assert found == [
+        ("dead_globs", CI, "on.pull_request.paths"),
+        ("dead_globs", CI, "on.pull_request.paths"),
+        ("dead_globs", "ci/shared.json", "filters 'docs'"),
+        ("dead_globs", "postmono.toml", "[units] glob"),
+        ("dead_globs", "rules.toml", "path-rule[1].globs[0]"),
+        ("dead_globs", "rules.toml", "rule.paths"),
+        ("crate_closure", CI, "job 'changes' step id 'filter' filter 'rust'"),
+        ("filter_coverage", CI, "job 'changes' outputs backend, docs"),
+        ("filter_coverage", CI, "job 'changes' outputs backend, docs"),
+    ]
+    messages = [finding.message for finding in GateChecks(gate_inputs()).findings()]
+    assert "'gone/**' anchors on 'gone'" in messages[0]
+    assert "do not expand braces" in messages[1]
+    assert "'old/*' anchors on 'old'" in messages[3]
+    assert "'../moved/**' anchors on 'moved'" in messages[4]
+    assert "holds no glob" in messages[5]
+    assert "covers crates/app but not its dependency crates/dep" in messages[6]
+    assert messages[7].startswith("lib/api.py is admitted by [admit] paths 'lib/**'")
+    assert messages[8].startswith("apps/alpha/main.py is admitted by [admit] paths 'apps/**'")
+
+
+def test_dead_globs_need_a_filters_file_to_be_a_file() -> None:
+    step = {"uses": "dorny/paths-filter@v3", "with": {"filters": "lib"}}
+    workflow = {"on": "pull_request", "jobs": {"changes": {"steps": [step]}}}
+    findings = GateChecks(gate_inputs({"checks": ["dead_globs"]}, workflow)).findings()
+    assert [(finding.location, finding.message) for finding in findings if finding.source == CI] == [
+        (
+            "job 'changes' step[0] input 'filters'",
+            "names the filters file 'lib', which is no tracked file; point it at the file, or drop it",
+        )
+    ]
+
+
+def test_gate_checks_run_only_the_checks_turned_on() -> None:
+    inputs = gate_inputs({**GATES, "checks": ["crate_closure"]})
+    assert {finding.check for finding in GateChecks(inputs).findings()} == {"crate_closure"}
+
+
+@pytest.mark.parametrize(
+    ("row", "problem"),
+    [
+        ({"workflow": ".github/workflows/gone.yml"}, "names no workflow that [gates] workflows reads"),
+        ({"job": "build"}, "names job 'build', which has no paths-filter step"),
+        (
+            {"outputs": ["backend", "frontend"]},
+            "names output 'frontend', which no paths-filter step of job 'changes' has",
+        ),
+    ],
+    ids=["workflow-gone", "job-without-filter", "output-gone"],
+)
+def test_filter_coverage_reports_a_rule_that_names_no_output(row: dict[str, Any], problem: str) -> None:
+    gates = {**GATES, "checks": ["filter_coverage"], "coverage": [{**GATES["coverage"][0], **row}]}
+    findings = GateChecks(gate_inputs(gates)).findings()
+    assert [finding.message for finding in findings] == [problem]
+
+
+def workflow_with_output(expression: str) -> dict[Any, Any]:
+    changes = {**WORKFLOW["jobs"]["changes"], "outputs": {"run": expression}}
+    return {**WORKFLOW, "jobs": {"changes": changes}}
+
+
+def test_filter_coverage_reads_a_job_output_as_the_filter_outputs_it_reads() -> None:
+    gates = {**GATES, "checks": ["filter_coverage"]}
+    by_outputs = [finding.message for finding in GateChecks(gate_inputs(gates)).findings()]
+    row = {**COVERAGE_ROW, "workflow": CI, "outputs": [], "job_outputs": ["run"]}
+    expression = (
+        "${{ contains(github.event.pull_request.labels.*.name, 'run-all') && 'true' || "
+        "((steps.filter.outputs.backend || 'true') == 'true' || steps.filter.outputs.docs == 'true') "
+        "&& 'true' || 'false' }}"
+    )
+    findings = GateChecks(gate_inputs({**gates, "coverage": [row]}, workflow_with_output(expression))).findings()
+    assert [finding.message for finding in findings] == by_outputs
+    assert {finding.location for finding in findings} == {"job 'changes' job outputs run"}
+
+
+@pytest.mark.parametrize(
+    ("expression", "problem"),
+    [
+        (None, "names job output 'run', which is no output of job 'changes'"),
+        (
+            "${{ steps.filter.outputs.backend == 'true' && steps.filter.outputs.docs == 'true' }}",
+            "names job output 'run', which has \"steps.filter.outputs.backend == 'true' && steps.filter.outputs.docs "
+            "== 'true'\", which is a conjunction that can end the expression with a value other than 'true'",
+        ),
+        (
+            "${{ steps.build.outputs.backend == 'true' }}",
+            "names job output 'run', which reads step 'build', which is no paths-filter step of job 'changes'",
+        ),
+        (
+            "${{ steps.filter.outputs.frontend == 'true' }}",
+            "names job output 'run', which reads output 'frontend', which step 'filter' does not have",
+        ),
+    ],
+    ids=["no-such-output", "unreadable", "not-a-filter-step", "no-such-filter-output"],
+)
+def test_filter_coverage_reports_a_job_output_it_cannot_read(expression: str | None, problem: str) -> None:
+    row = {**COVERAGE_ROW, "workflow": CI, "outputs": [], "job_outputs": ["run"]}
+    gates = {**GATES, "checks": ["filter_coverage"], "coverage": [row]}
+    workflow = WORKFLOW if expression is None else workflow_with_output(expression)
+    assert [finding.message for finding in GateChecks(gate_inputs(gates, workflow)).findings()] == [problem]
+
+
+def test_filter_coverage_takes_globs_listed_in_the_rule() -> None:
+    row = {**COVERAGE_ROW, "workflow": CI, "covers": [], "paths": ["rules.toml", "lib/**"]}
+    findings = GateChecks(gate_inputs({**GATES, "checks": ["filter_coverage"], "coverage": [row]})).findings()
+    assert [finding.message.split(" is admitted")[0] for finding in findings] == ["rules.toml", "lib/api.py"]
+
+
+def test_with_no_step_lists_the_filter_step_is_not_read() -> None:
+    findings = GateChecks(gate_inputs({**GATES, "step_lists": [], "checks": ["filter_coverage"]})).findings()
+    assert [finding.message for finding in findings] == ["names job 'changes', which has no paths-filter step"]
+
+
+def test_a_finding_reads_as_one_line_and_as_json() -> None:
+    finding = Finding(FILTER_COVERAGE, CI, "job 'x'", "message")
+    assert finding.line() == f"{CI}: job 'x': message"
+    assert finding.as_dict() == {"check": FILTER_COVERAGE, "source": CI, "location": "job 'x'", "message": "message"}
+
+
+def test_gate_syntax_refuses_an_unknown_quantifier() -> None:
+    with pytest.raises(ValueError, match="unknown quantifier"):
+        GateSyntax(json.loads, actions=(FilterAction("x", "all"),))
+
+
+# The command line, on a small repo on disk.
+
+POLICY = """
+[admit]
+paths = ["lib/**", "crates/**"]
+
+[units]
+glob = "apps/*"
+
+[[stages]]
+name = "review"
+"""
+
+REPO_FILES = {
+    ".github/workflows/ci.yml": """
+        on:
+          pull_request:
+            paths: ["lib/**", "crates/app/**"]
+        jobs:
+          changes:
+            runs-on: ubuntu-latest
+            steps:
+              - uses: ./.github/actions/paths-filter
+                id: filter
+                with:
+                  shared: ci/shared.yml
+                  filters: |
+                    backend:
+                      - 'lib/**'
+                      - 'crates/**'
+                      - '!crates/dep/**'
+    """,
+    ".github/actions/paths-filter/action.yml": "runs:\n  using: node20\n  main: index.js\n",
+    "ci/shared.yml": "filters:\n  docs:\n    - 'docs/**'\n",
+    "lib/api.py": "",
+    "apps/alpha/main.py": "",
+    "crates/app/Cargo.toml": MANIFESTS["crates/app/Cargo.toml"],
+    "crates/app/src/main.rs": "",
+    "crates/dep/Cargo.toml": MANIFESTS["crates/dep/Cargo.toml"],
+    "crates/dep/src/lib.rs": "",
+}
+REPO_GATES = """
+[gates]
+filters = [{ uses = "./.github/actions/paths-filter", quantifier = "veto", filter_files = { shared = "filters" } }]
+
+[[gates.coverage]]
+workflow = ".github/workflows/ci.yml"
+job = "changes"
+outputs = ["backend"]
+covers = ["[admit] paths"]
+"""
+
+
+def gates_repo(root: Path, gates: str = REPO_GATES, files: dict[str, str] = REPO_FILES) -> Path:
+    for path, text in {**files, "postmono.toml": POLICY + gates}.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(textwrap.dedent(text))
+    git(root, "init", "-q")
+    git(root, "add", ".")
+    return root
+
+
+def run_gates(root: Path, *args: str) -> int:
+    return Cli().run(["gates", "--root", str(root), *args])
+
+
+def moved_to(ci_dir: str, text: str) -> str:
+    """The text with each `.github/` path under `ci_dir` instead."""
+    return text.replace(".github/", f"{ci_dir}/")
+
+
+# GitHub Actions reads its workflows and local actions from .github, Depot CI from .depot, both in the same syntax.
+@pytest.mark.parametrize("ci_dir", [".github", ".depot"], ids=["github-actions", "depot-ci"])
+def test_gates_prints_each_finding_and_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str], ci_dir: str) -> None:
+    files = {moved_to(ci_dir, path): moved_to(ci_dir, text) for path, text in REPO_FILES.items()}
+    assert run_gates(gates_repo(tmp_path, gates=moved_to(ci_dir, REPO_GATES), files=files)) == EXIT_FINDINGS
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == [
+        moved_to(ci_dir, line)
+        for line in [
+            "ci/shared.yml: filters 'docs': 'docs/**' anchors on 'docs', which is no tracked path; repoint it to where "
+            "the code moved, or delete it",
+            ".github/workflows/ci.yml: on.pull_request.paths: covers crates/app but not its dependency crates/dep "
+            "(crates/app -> crates/dep via Cargo.toml); add 'crates/dep/**' or a broader glob",
+            ".github/workflows/ci.yml: job 'changes' outputs backend: crates/dep/Cargo.toml is admitted by [admit] paths "
+            "'crates/**', but no output starts for added|modified|deleted changes to it; add it to an output, or widen "
+            "a glob there",
+            ".github/workflows/ci.yml: job 'changes' outputs backend: crates/dep/src/lib.rs is admitted by [admit] paths "
+            "'crates/**', but no output starts for added|modified|deleted changes to it; add it to an output, or widen "
+            "a glob there",
+            "postmono gates: 4 findings (dead_globs 1, crate_closure 1, filter_coverage 2)",
+        ]
+    ]
+
+
+def test_gates_writes_json_and_a_warn_only_run_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run_gates(gates_repo(tmp_path), "--json", "--warn-only") == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["checks"] == list(CHECKS) and report["warn_only"] is True
+    assert [finding["check"] for finding in report["findings"]] == [
+        "dead_globs",
+        "crate_closure",
+        "filter_coverage",
+        "filter_coverage",
+    ]
+    assert set(report["findings"][0]) == {"check", "source", "location", "message"}
+
+
+@pytest.mark.parametrize(
+    ("settings", "code", "summary"),
+    [
+        ('blocking = ["filter_coverage"]', EXIT_FINDINGS, "dead_globs, crate_closure only warn"),
+        (
+            'checks = ["dead_globs", "crate_closure"]\nblocking = ["crate_closure"]',
+            EXIT_FINDINGS,
+            "(dead_globs 1, crate_closure 1); dead_globs only warn",
+        ),
+        (
+            'checks = ["dead_globs", "crate_closure"]\nblocking = []',
+            0,
+            "dead_globs, crate_closure only warn, so the exit code is 0",
+        ),
+    ],
+    ids=["coverage-blocks", "closure-blocks", "nothing-blocks"],
+)
+def test_gates_fails_only_on_the_blocking_checks(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], settings: str, code: int, summary: str
+) -> None:
+    gates = REPO_GATES.replace("[gates]\n", f"[gates]\n{settings}\n")
+    assert run_gates(gates_repo(tmp_path, gates=gates)) == code
+    assert summary in capsys.readouterr().out.splitlines()[-1]
+    assert run_gates(tmp_path, "--warn-only", "--json") == 0
+    assert json.loads(capsys.readouterr().out)["blocking"] == []
+
+
+def test_gates_passes_when_only_warning_checks_find_something(tmp_path: Path) -> None:
+    gates = REPO_GATES.replace(
+        "[gates]\n", '[gates]\nchecks = ["dead_globs", "filter_coverage"]\nblocking = ["filter_coverage"]\n'
+    )
+    gates = gates.replace('covers = ["[admit] paths"]', 'paths = ["lib/**"]')
+    assert run_gates(gates_repo(tmp_path, gates=gates)) == 0
+
+
+def test_gates_passes_on_a_repo_whose_gates_hold(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    files = {**REPO_FILES, "docs/index.md": ""}
+    files[".github/workflows/ci.yml"] = files[".github/workflows/ci.yml"].replace("crates/app/**", "crates/**")
+    files[".github/workflows/ci.yml"] = files[".github/workflows/ci.yml"].replace("- '!crates/dep/**'", "")
+    assert run_gates(gates_repo(tmp_path, files=files)) == 0
+    assert capsys.readouterr().out == "postmono gates: no findings (dead_globs, crate_closure, filter_coverage)\n"
+
+
+DEPOT_WORKFLOW = """
+    on: pull_request
+    jobs:
+      changes:
+        outputs:
+          backend: ${{ steps.filter.outputs.backend }}
+        steps:
+          - uses: ./.depot/actions/rust-changes
+          - parallel:
+              - run: echo lint
+              - sequential:
+                  - uses: actions/checkout@v4
+                  - uses: dorny/paths-filter@v3
+                    id: filter
+                    with:
+                      filters: |
+                        backend:
+                          - 'lib/**'
+                          - 'crates/**'
+"""
+DEPOT_ACTION = """
+    runs:
+      using: composite
+      steps:
+        - parallel:
+            - run: echo setup
+              shell: bash
+            - uses: dorny/paths-filter@v3
+              with:
+                filters: |
+                  rust:
+                    - 'crates/app/**'
+                    - 'gone/**'
+"""
+
+
+def test_gates_reads_depot_ci_steps_and_composite_actions_by_default(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The filter sits in a `sequential` group inside a `parallel` block, which a run without the default step lists
+    # would not find, so the coverage rule would name a job with no paths-filter step.
+    files = {
+        **{path: text for path, text in REPO_FILES.items() if not path.startswith((".github/", "ci/"))},
+        ".depot/workflows/ci.yml": DEPOT_WORKFLOW,
+        ".depot/actions/rust-changes/action.yml": DEPOT_ACTION,
+    }
+    gates = '[gates]\n\n[[gates.coverage]]\nworkflow = ".depot/workflows/ci.yml"\njob = "changes"\n'
+    gates += 'job_outputs = ["backend"]\ncovers = ["[admit] paths"]\n'
+    assert run_gates(gates_repo(tmp_path, gates=gates, files=files)) == EXIT_FINDINGS
+    assert capsys.readouterr().out.splitlines() == [
+        ".depot/actions/rust-changes/action.yml: step[1] filter 'rust': 'gone/**' anchors on 'gone', which is no "
+        "tracked path; repoint it to where the code moved, or delete it",
+        ".depot/actions/rust-changes/action.yml: step[1] filter 'rust': covers crates/app but not its dependency "
+        "crates/dep (crates/app -> crates/dep via Cargo.toml); add 'crates/dep/**' or a broader glob",
+        "postmono gates: 2 findings (dead_globs 1, crate_closure 1)",
+    ]
+
+
+def test_gates_lists_the_files_it_reads(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    gates = REPO_GATES + '\n[[gates.globs]]\nfile = "lib/rules.toml"\nkeys = ["globs"]\n'
+    assert run_gates(gates_repo(tmp_path, gates=gates), "--list-inputs") == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "postmono.toml",
+        ".github/workflows/*.yml",
+        ".github/workflows/*.yaml",
+        ".depot/workflows/*.yml",
+        ".depot/workflows/*.yaml",
+        ".github/actions/**/action.yml",
+        ".github/actions/**/action.yaml",
+        ".depot/actions/**/action.yml",
+        ".depot/actions/**/action.yaml",
+        "ci/shared.yml",
+        "lib/rules.toml",
+        "**/Cargo.toml",
+    ]
+    gates = gates.replace("[gates]\n", '[gates]\nchecks = ["dead_globs"]\n')
+    assert run_gates(gates_repo(tmp_path / "dead", gates=gates), "--list-inputs", "--json") == 0
+    assert "**/Cargo.toml" not in json.loads(capsys.readouterr().out)["inputs"]
+
+
+def test_gates_reads_a_policy_that_adopts_only_the_gates(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    gates = REPO_GATES.replace('covers = ["[admit] paths"]', 'paths = ["lib/**", "crates/**"]')
+    root = gates_repo(tmp_path, gates=gates)
+    (root / "postmono.toml").write_text(gates)
+    assert run_gates(root, "--json") == EXIT_FINDINGS
+    assert len(json.loads(capsys.readouterr().out)["findings"]) == 4
+    # The planner still needs its tables, so `check` refuses the same file.
+    assert Cli().run(["check", "--root", str(root)]) == EXIT_NO_PLAN
+    (root / "postmono.toml").write_text(gates + "\n[gatez]\n")
+    assert run_gates(root) == EXIT_NO_PLAN
+    assert "unknown keys gatez" in capsys.readouterr().err
+
+
+def test_gates_reads_a_built_model(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = gates_repo(tmp_path / "repo", gates='[gates]\nchecks = ["dead_globs"]\nworkflows = []\n')
+    model = {
+        "admit": {"paths": ["lib/**", "gone/**"]},
+        "units": {"glob": ["apps/*"]},
+        "stages": [{"name": "review"}],
+        "gates": {"checks": ["dead_globs"], "workflows": []},
+    }
+    (tmp_path / "model.json").write_text(json.dumps(model))
+    assert run_gates(root, "--model", str(tmp_path / "model.json")) == EXIT_FINDINGS
+    first = capsys.readouterr().out.splitlines()[0]
+    # The model is a build output, so a finding names the policy file it was built from.
+    assert first.startswith("postmono.toml: [admit] paths: 'gone/**' anchors on 'gone'")
+
+
+@pytest.mark.parametrize(
+    ("gates", "error"),
+    [
+        ("", "has no [gates] table"),
+        ('[gates]\nchecks = ["contracts"]\n', "[gates] checks names contracts"),
+    ],
+    ids=["no-table", "bad-table"],
+)
+def test_gates_and_check_refuse_a_policy_they_cannot_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], gates: str, error: str
+) -> None:
+    root = gates_repo(tmp_path, gates=gates)
+    assert run_gates(root) == EXIT_NO_PLAN
+    assert error in capsys.readouterr().err
+    expected = 0 if not gates else EXIT_NO_PLAN
+    assert Cli().run(["check", "--config", str(root / "postmono.toml")]) == expected
+
+
+def test_gates_reads_yaml_as_ci_does_and_each_filters_file_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workflow = """
+        on:
+          pull_request:
+            paths: [no, lib/**]
+        jobs:
+          changes:
+            steps:
+              - uses: dorny/paths-filter@v3
+                with:
+                  filters: ci/shared.yml
+              - uses: dorny/paths-filter@v3
+                with:
+                  filters: |
+                    ci/shared.yml
+    """
+    files = {**REPO_FILES, ".github/workflows/ci.yml": workflow, "ci/shared.yml": "off: [lib/**, crates/**]\n"}
+    coverage = '[[gates.coverage]]\nworkflow = ".github/workflows/ci.yml"\njob = "changes"\noutputs = ["off"]\n'
+    coverage += 'covers = ["[admit] paths"]\n'
+    root = gates_repo(tmp_path, gates='[gates]\nchecks = ["dead_globs", "filter_coverage"]\n' + coverage, files=files)
+    read: list[str] = []
+    parsed = RepoFiles.parsed
+
+    def counted(self: RepoFiles, path: str) -> object:
+        read.append(path)
+        return parsed(self, path)
+
+    monkeypatch.setattr(RepoFiles, "parsed", counted)
+    assert run_gates(root) == EXIT_FINDINGS
+    assert capsys.readouterr().out.splitlines() == [
+        ".github/workflows/ci.yml: on.pull_request.paths: 'no' anchors on 'no', which is no tracked path; repoint it "
+        "to where the code moved, or delete it",
+        "postmono gates: 1 finding (dead_globs 1)",
+    ]
+    assert read.count("ci/shared.yml") == 1
+
+
+def test_gates_refuses_a_filters_block_it_cannot_parse(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    files = dict(REPO_FILES)
+    files[".github/workflows/ci.yml"] = files[".github/workflows/ci.yml"].replace("- 'lib/**'", "- ['lib/**'")
+    assert run_gates(gates_repo(tmp_path, files=files)) == EXIT_NO_PLAN
+    assert "cannot read the `filters` block that starts 'backend:'" in capsys.readouterr().err
+
+
+def test_gates_refuses_a_cargo_manifest_it_cannot_parse(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = gates_repo(tmp_path, files={**REPO_FILES, "crates/dep/Cargo.toml": "[package\n"})
+    assert run_gates(root) == EXIT_NO_PLAN
+    assert "cannot parse crates/dep/Cargo.toml" in capsys.readouterr().err

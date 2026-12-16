@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 import json
 import shutil
 import hashlib
@@ -359,6 +360,17 @@ def test_unnormalized_link_path_widens_every_target(link: str, target: str, tmp_
     plan, _ = CaseRun(case, tmp_path / "run").plan()
     assert plan["evidence"]["links"]["present"] is False
     assert all(entry["verdict"] == "run" for entry in plan["targets"].values())
+
+
+def test_reach_evidence_is_read_for_a_trigger_a_link_runs_through(tmp_path: Path) -> None:
+    # shared/schema.json is a trigger of `schema`, and only the link names that path.
+    links = {"format": 1, "links": [{"link": "shared/schema.json", "target": "libs/delta/schema.json"}]}
+    reach = {"format": 1, "complete": True, "targets": ["delta"]}
+    evidence = {"links.json": links, "schema-reach.json": reach}
+    case = {"stage": "review", "diff": ["M\tlibs/delta/schema.json"], "evidence": evidence}
+    plan, _ = CaseRun(case, tmp_path / "run").plan()
+    assert plan["evidence"]["schema"]["present"] is True
+    assert not any(diagnostic["code"] == "reach_unknown" for diagnostic in plan["diagnostics"])
 
 
 def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
@@ -920,13 +932,47 @@ def test_check_with_root_warns_about_a_glob_that_matches_no_tracked_file(
     assert "[run_all] paths names 'build.lock'" not in warnings
 
 
+def test_the_policy_records_each_path_glob_list_it_reads_under_its_table_and_key() -> None:
+    config = ConfigReader(MODEL_REPO / "postmono.toml").read()
+    labels = dict(config.path_globs)
+    assert labels["[units] glob"] == ("apps/*", "libs/*")
+    assert labels["[admit] paths"] == config.admit.patterns
+    assert labels["[[inputs]] 'apps/alpha/catalog/**' path"] == ("apps/alpha/catalog/**",)
+    assert labels["evidence 'schema' triggers"] == ("shared/schema.json", "apps/*/vendor/fixtures/schema.json")
+    # A key that holds no glob in this policy records nothing.
+    assert "[admit] start_only" in labels and "suite 'core' subset_needs" not in labels
+
+
 def test_core_names_no_repo_and_no_stage() -> None:
-    forbidden = re.compile(r"posthog|django|products|snob|trunk|github|GITHUB_", re.IGNORECASE)
+    forbidden = re.compile(r"posthog|django|products|snob|trunk", re.IGNORECASE)
+    ci_system = re.compile(r"github|depot", re.IGNORECASE)
     stage_literal = re.compile(r"[\"'](draft|ready|queue|recovery|unnarrowed|master|forced)[\"']")
-    for source in sorted(CORE.glob("*.py")):
+    for source in sorted(CORE.rglob("*.py")):
+        name = source.relative_to(CORE).as_posix()
         text = source.read_text()
-        assert not forbidden.search(text), f"{source.name} names a repo or CI system"
-        assert not stage_literal.search(text), f"{source.name} names a stage"
+        assert not forbidden.search(text), f"{name} names a repo or CI system"
+        # The path gates check CI files, so they name GitHub Actions and Depot CI, which run the syntax they read. The
+        # planner never imports them.
+        if not name.startswith("pathgates/"):
+            assert not ci_system.search(text), f"{name} names a CI system"
+        assert not stage_literal.search(text), f"{name} names a stage"
+
+
+def test_planner_never_imports_the_path_gates() -> None:
+    # The command line runs `postmono gates` too, so it is the one module outside the package that names it.
+    for source in sorted(CORE.glob("*.py")):
+        if source.name != "cli.py":
+            assert "pathgates" not in source.read_text(), f"{source.name} imports the path gates"
+    # PyYAML is for the path gates only, so the planner loads neither them nor any other package outside the standard
+    # library. Modules the interpreter loaded at startup, such as an editable install's finder, do not count.
+    code = (
+        "import sys; before = set(sys.modules); import postmono.planner, postmono.lanes, postmono.explain; "
+        "tops = {m.split('.')[0] for m in set(sys.modules) - before}; "
+        "print(sorted(m for m in set(sys.modules) - before if 'pathgates' in m) "
+        "+ sorted(tops - set(sys.stdlib_module_names) - {'postmono'}))"
+    )
+    loaded = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, cwd=CORE.parent)
+    assert loaded.stdout.strip() == "[]"
 
 
 def watched_answer(graph: dict[str, Any]) -> dict[str, Any]:
