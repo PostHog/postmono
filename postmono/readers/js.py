@@ -7,11 +7,7 @@ regular expression keeps JavaScript's meaning: `\\s` is JavaScript's whitespace 
 and `\\w` are ASCII. Patterns are compiled with re.ASCII and spell the Unicode parts out.
 """
 
-import os
 import re
-import json
-from pathlib import Path
-from typing import Any
 
 # JavaScript's WhiteSpace and LineTerminator code points, which `\s`, trim() and trimEnd() use.
 JS_SPACE_CHARS = "\t\n\v\f\r    -     　﻿"
@@ -20,17 +16,12 @@ NOT_WS = f"[^{JS_SPACE_CHARS}]"
 LINE_TERMINATORS = "\n\r  "
 # `.` without the s flag.
 DOT = f"[^{LINE_TERMINATORS}]"
-# `^` and `$` under the m flag.
-LINE_START = f"(?:\\A|(?<=[{LINE_TERMINATORS}]))"
 
 # The same set as single characters, with the U+2000 to U+200A range spelled out, for str.strip. A regex trim
 # retries the trailing whitespace run from every space in it, which is quadratic on long interior padding.
 JS_SPACE_SET = (
     "\t\n\v\f\r \u00a0\u1680" + "".join(map(chr, range(0x2000, 0x200B))) + "\u2028\u2029\u202f\u205f\u3000\ufeff"
 )
-# A canonical JavaScript array index: ASCII digits without a leading zero. str.isdigit also takes digits such as
-# "²", which int() refuses.
-_ARRAY_INDEX = re.compile(r"0|[1-9][0-9]*", re.ASCII)
 _GLOB_ESCAPE = re.compile(r"[.+^${}()|[\]\\]")
 _GLOBSTAR_SLASH = "\0"
 _GLOBSTAR = "\1"
@@ -42,17 +33,6 @@ def js_regex(pattern: str) -> re.Pattern[str]:
 
 TRAILING_COMMENT = js_regex(rf"#{DOT}*\Z")
 EDGE_QUOTES = js_regex(r"\A['\"]|['\"]\Z")
-
-
-def entries(directory: Path) -> list[os.DirEntry[str]]:
-    """readdirSync's order: libuv sorts entries by their bytes."""
-    with os.scandir(directory) as scan:
-        return sorted(scan, key=lambda entry: entry.name.encode())
-
-
-def read_text(path: Path) -> str:
-    """readFileSync(path, "utf8"): invalid bytes read as U+FFFD instead of failing."""
-    return path.read_bytes().decode("utf-8", errors="replace")
 
 
 def trim(text: str) -> str:
@@ -68,10 +48,6 @@ def sort_key(text: str) -> bytes:
     return text.encode("utf-16-be", "surrogatepass")
 
 
-def js_sorted(values: object) -> list[str]:
-    return sorted(values, key=sort_key)  # type: ignore[call-overload]
-
-
 def glob_regex(glob: str) -> re.Pattern[str]:
     """A workspace glob as a regex: `**/`, `**` and `*` are wildcards, and every other regex metacharacter but `?` is
     escaped. `?` keeps its regex meaning, because escaping it would change which paths the existing globs match."""
@@ -82,7 +58,7 @@ def glob_regex(glob: str) -> re.Pattern[str]:
 
 
 class NodePath:
-    """node:path's posix normalize, join and dirname, which differ from posixpath on trailing slashes and `//`."""
+    """node:path's posix normalize and join, which differ from posixpath on trailing slashes and `//`."""
 
     @staticmethod
     def _normalize_string(path: str, allow_above_root: bool) -> str:
@@ -154,37 +130,3 @@ class NodePath:
     def join(cls, *parts: str) -> str:
         joined = "/".join(part for part in parts if part)
         return cls.normalize(joined) if joined else "."
-
-    @staticmethod
-    def dirname(path: str) -> str:
-        if path == "":
-            return "."
-        has_root = path.startswith("/")
-        end = -1
-        matched_slash = True
-        for index in range(len(path) - 1, 0, -1):
-            if path[index] == "/":
-                if not matched_slash:
-                    end = index
-                    break
-            else:
-                matched_slash = False
-        if end == -1:
-            return "/" if has_root else "."
-        if has_root and end == 1:
-            return "//"
-        return path[:end]
-
-
-def js_object(mapping: dict[str, Any]) -> dict[str, Any]:
-    """A dict in the key order JSON.stringify writes a JavaScript object: array-index keys first, ascending."""
-    index_keys = sorted((key for key in mapping if _ARRAY_INDEX.fullmatch(key) and int(key) < 2**32 - 1), key=int)
-    return {
-        **{key: mapping[key] for key in index_keys},
-        **{key: value for key, value in mapping.items() if key not in index_keys},
-    }
-
-
-def stringify(value: Any) -> str:
-    """JSON.stringify's bytes: no spaces, non-ASCII characters as they are."""
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)

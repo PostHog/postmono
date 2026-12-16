@@ -23,6 +23,30 @@ SHELL_ARRAY = re.compile(r"^\s*([A-Z_]+)=\((.*)\)\s*$")
 # `"${NAME[@]}"` after shlex: the one indirection a pytest line may use, since the array's literal assignment names
 # exactly the words it expands to.
 ARRAY_EXPANSION = re.compile(r"^\$\{([A-Z_]+)\[@\]\}$")
+# pytest options whose value is the next word when written without `=`, so that word is no target.
+VALUE_OPTIONS = frozenset(
+    (
+        "-k",
+        "-m",
+        "-p",
+        "-n",
+        "-c",
+        "-o",
+        "-W",
+        "--ignore",
+        "--ignore-glob",
+        "--deselect",
+        "--rootdir",
+        "--confcutdir",
+        "--basetemp",
+        "--durations",
+        "--maxfail",
+        "--tb",
+        "--log-level",
+        "--dist",
+        "--reruns",
+    )
+)
 # Characters that make a shell word expand to something other than its own text.
 EXPANDING = set("$`*?[{")
 
@@ -176,6 +200,18 @@ class TestlessUnits:
         return testless
 
 
+def operands(words: list[str]) -> list[str]:
+    """The words of a pytest command that are no option and no value of one."""
+    found: list[str] = []
+    for index, word in enumerate(words):
+        if word.startswith("-"):
+            continue
+        if index > 0 and words[index - 1] in VALUE_OPTIONS:
+            continue
+        found.append(word)
+    return found
+
+
 def normal_path(word: str) -> str:
     """A path operand as a repo path: no `./` and no trailing slash."""
     return PurePosixPath(word).as_posix().removeprefix("./")
@@ -204,7 +240,7 @@ class PytestTargets:
         A run with no target, or a shared argument that is no `--ignore=`, raises ReaderError."""
         targets: dict[str, tuple[str, ...]] = {}
         for run, words in runs.items():
-            targets[run] = tuple(normal_path(word) for word in words if not word.startswith("-"))
+            targets[run] = tuple(normal_path(word) for word in operands(words))
             if not targets[run]:
                 raise ReaderError(f"{where}: the {run} arguments name no target")
         ignored: list[str] = []
@@ -231,7 +267,8 @@ class PytestTargets:
 
 class PytestCommandLines:
     """The paths that lines of shell pass to pytest: the literal operands of each line that starts with `pytest `,
-    plus the literal words of a `NAME=(...)` array that such a line expands whole as `"${NAME[@]}"`.
+    plus the literal words of a `NAME=(...)` array that such a line expands whole as `"${NAME[@]}"`, as its last
+    assignment above the line sets it.
 
     An array no pytest line expands proves nothing, and any other operand with a `$` counts as no target, so the list
     can only be shorter than what runs, never longer.
@@ -249,19 +286,16 @@ class PytestCommandLines:
 
     def targets(self) -> list[str]:
         arrays: dict[str, list[str]] = {}
-        pytest_words: list[str] = []
+        words: list[str] = []
         for line in self.lines:
             stripped = line.strip()
             array = SHELL_ARRAY.match(stripped)
             if array is not None:
-                arrays.setdefault(array.group(1), []).extend(self._words(array.group(2)))
-            elif stripped.startswith("pytest "):
-                pytest_words.extend(self._words(stripped.removeprefix("pytest ").rstrip("\\")))
-        operands: list[str] = []
-        for word in pytest_words:
-            expansion = ARRAY_EXPANSION.match(word)
-            if expansion is not None:
-                operands.extend(arrays.get(expansion.group(1), []))
-            else:
-                operands.append(word)
-        return [normal_path(word) for word in operands if not word.startswith("-") and "$" not in word]
+                arrays[array.group(1)] = self._words(array.group(2))
+                continue
+            if not stripped.startswith("pytest "):
+                continue
+            for word in self._words(stripped.removeprefix("pytest ").rstrip("\\")):
+                expansion = ARRAY_EXPANSION.match(word)
+                words.extend(arrays.get(expansion.group(1), []) if expansion is not None else [word])
+        return [normal_path(word) for word in operands(words) if "$" not in word]

@@ -15,7 +15,8 @@ from postmono.readers.checkout import ReaderError, RepoSources
 
 USES = re.compile(r"^\s*(?:-\s+)?uses:\s*['\"]?\./([^'\"\s#]+)")
 COMPOSE_FILE_ENV = re.compile(r"^\s*COMPOSE_FILE:\s*['\"]?([^'\"\s#]+)")
-COMPOSE_FILE_FLAG = re.compile(r"\bdocker compose -f\s+(\S+)")
+COMPOSE_COMMAND = re.compile(r"\bdocker compose\s(.*)$")
+COMPOSE_FILE_OPTIONS = ("-f", "--file")
 PIP_BUILD = re.compile(r"\bpip (?:install|wheel)\s(.*)$")
 NPM_CI = re.compile(r"\bnpm ci\s(.*)$")
 ACTION_FILES = ("action.yml", "action.yaml")
@@ -58,7 +59,8 @@ class WorkflowText:
         if "jobs:" not in self.lines:
             raise ReaderError(f"{self.path} has no top-level jobs")
         jobs_at = self.lines.index("jobs:")
-        children = [index for index in range(jobs_at + 1, len(self.lines)) if is_content(self.lines[index])]
+        block_end = jobs_at + 1 + len(nested_lines(self.lines, jobs_at))
+        children = [index for index in range(jobs_at + 1, block_end) if is_content(self.lines[index])]
         if not children:
             raise ReaderError(f"{self.path} has no jobs")
         job_indent = indent_of(self.lines[children[0]])
@@ -122,13 +124,32 @@ class WorkflowInputsReader:
             raise ReaderError(f"{where} names {path}, which is no tracked file")
         return path
 
+    def _words(self, where: str, text: str) -> list[str]:
+        try:
+            return shlex.split(text.rstrip("\\"))
+        except ValueError as error:
+            raise ReaderError(f"{where} has a build command that does not split as shell words: {error}") from error
+
+    def _compose_file_options(self, where: str, text: str) -> list[str]:
+        """Every file a `docker compose` command names with `-f` or `--file`, each of which it merges."""
+        words = self._words(where, text)
+        files: list[str] = []
+        for index, word in enumerate(words):
+            if word in COMPOSE_FILE_OPTIONS and index + 1 < len(words):
+                files.append(words[index + 1])
+            elif word.startswith("--file="):
+                files.append(word.removeprefix("--file="))
+        return files
+
     def _compose_files(self, workflow: str, lines: list[str]) -> list[str]:
         named: list[str] = []
         for line in lines:
             env = COMPOSE_FILE_ENV.match(line)
             if env is not None:
                 named.extend(env.group(1).split(":"))
-            named.extend(match.group(1) for match in COMPOSE_FILE_FLAG.finditer(line))
+            command = COMPOSE_COMMAND.search(line)
+            if command is not None:
+                named.extend(self._compose_file_options(workflow, command.group(1)))
         pending = [self._tracked_file(workflow, path.removeprefix("./")) for path in named]
         found: list[str] = []
         while pending:
@@ -147,7 +168,7 @@ class WorkflowInputsReader:
         extended: list[str] = []
         for index, line in enumerate(lines):
             stripped = line.split("#")[0].strip()
-            if stripped == "include:" and indent_of(line) == 0:
+            if stripped.startswith("include:") and indent_of(line) == 0:
                 raise ReaderError(f"{compose_file} includes other compose files, which the reader does not follow")
             if not stripped.startswith("extends:"):
                 continue
@@ -159,12 +180,6 @@ class WorkflowInputsReader:
                     path = (directory / value.strip().strip("'\"")).as_posix()
                     extended.append(self._tracked_file(compose_file, path))
         return extended
-
-    def _words(self, where: str, text: str) -> list[str]:
-        try:
-            return shlex.split(text.rstrip("\\"))
-        except ValueError as error:
-            raise ReaderError(f"{where} has a build command that does not split as shell words: {error}") from error
 
     def _package_directory(self, where: str, word: str) -> str:
         directory = PurePosixPath(word).as_posix().removeprefix("./")

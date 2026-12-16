@@ -144,7 +144,8 @@ OVERRIDE_TABLES = ("patch", "replace")
 
 def ancestors(directory: str) -> list[str]:
     """`directory` and each directory above it, the repo root as `""` last."""
-    return [directory, *(parent.as_posix().removeprefix(".") for parent in PurePosixPath(directory).parents)]
+    parents = PurePosixPath(directory).parents
+    return [directory, *("" if parent == PurePosixPath(".") else parent.as_posix() for parent in parents)]
 
 
 class CargoBuild:
@@ -215,7 +216,9 @@ class CargoBuild:
         return dependencies
 
     def _crates(self, packages: list[str]) -> list[str]:
-        pending = [package for package in packages if self._has_manifest(package)]
+        # A workflow spells the repo root `.`, and a uv project `""`.
+        directories = ["" if package == "." else package for package in packages]
+        pending = [directory for directory in directories if self._has_manifest(directory)]
         found: list[str] = []
         while pending:
             crate = pending.pop(0)

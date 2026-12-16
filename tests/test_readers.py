@@ -122,7 +122,7 @@ def test_testless_units_refuse_a_test_directory_without_a_test_module() -> None:
 
 def test_pytest_targets_find_what_the_runs_leave_to_others() -> None:
     targets = PytestTargets.from_words(
-        {"core": ["core", "./extra/", "-x"], "jobs": ["core/jobs"]},
+        {"core": ["core", "./extra/", "-x", "-k", "slow", "--ignore", "core/slow"], "jobs": ["core/jobs"]},
         ["--ignore=core/jobs", "--ignore=core/slow"],
         "the test job",
     )
@@ -142,10 +142,12 @@ def test_pytest_targets_refuse_arguments_they_cannot_read(runs: dict[str, list[s
 
 def test_pytest_command_lines_expand_a_literal_array_and_skip_other_indirections() -> None:
     lines = [
+        "TEST_TARGETS=(old/targets)",
         "TEST_TARGETS=(jobs apps/*/jobs)",
         "OTHER=(never/run)",
-        'pytest "${TEST_TARGETS[@]}" ./tools $EXTRA --reuse-db \\',
+        'pytest "${TEST_TARGETS[@]}" ./tools $EXTRA --ignore jobs/slow --reuse-db \\',
         "echo pytest everything",
+        "TEST_TARGETS=(later/targets)",
     ]
     assert PytestCommandLines(lines).targets() == ["jobs", "apps/*/jobs", "tools"]
 
@@ -191,14 +193,29 @@ def cargo_build(files: dict[str, str]) -> CargoBuild:
 
 
 def test_cargo_build_follows_path_and_workspace_dependencies_to_the_workspace_root() -> None:
-    assert cargo_build(CRATES).paths(["rust/a/py", "web"]) == [
+    files = {**CRATES, "Cargo.toml": "[package]\n", ".cargo/config": ""}
+    # Cargo reads every .cargo config above the crate, but no manifest above its workspace root.
+    assert cargo_build(files).paths(["rust/a/py", "web"]) == [
         "rust/a/**",
         "rust/a/py/**",
         "rust/b/**",
         "rust/shared/**",
+        ".cargo/config",
         "rust/.cargo/config.toml",
         "rust/Cargo.toml",
     ]
+
+
+@pytest.mark.parametrize("root", [".", ""])
+def test_cargo_build_reads_a_crate_at_the_repo_root(root: str) -> None:
+    files = {"Cargo.toml": '[package]\n[dependencies]\nb = { path = "b" }\n', "b/Cargo.toml": ""}
+    # b has no workspace root, so Cargo reads every manifest above it, the root crate's included.
+    assert cargo_build(files).paths([root]) == ["**", "b/**", "Cargo.toml"]
+
+
+def test_cargo_build_reads_a_workspace_in_a_hidden_directory() -> None:
+    files = {".ws/Cargo.toml": "[workspace]\n", ".ws/.cargo/config": "", ".ws/a/Cargo.toml": "[package]\n"}
+    assert cargo_build(files).paths([".ws/a"]) == [".ws/a/**", ".ws/.cargo/config", ".ws/Cargo.toml"]
 
 
 @pytest.mark.parametrize(
@@ -209,8 +226,9 @@ def test_cargo_build_follows_path_and_workspace_dependencies_to_the_workspace_ro
         ("rust/b/Cargo.toml", "[dependencies\n"),
         ("rust/Cargo.toml", '[workspace]\n[patch.crates-io]\nb = { path = "b" }\n'),
         ("rust/a/Cargo.toml", "[dependencies]\nshared = { workspace = true }\n"),
+        ("rust/b/Cargo.toml", '[dependencies]\nabsolute = { path = "/opt/crate" }\n'),
     ],
-    ids=["outside-the-repo", "no-manifest", "unparsable", "patch", "no-workspace-root"],
+    ids=["outside-the-repo", "no-manifest", "unparsable", "patch", "no-workspace-root", "absolute"],
 )
 def test_cargo_build_refuses_what_it_cannot_follow(path: str, text: str) -> None:
     files = {**CRATES, path: text}
@@ -231,6 +249,7 @@ CI_WORKFLOW = """jobs:
             - run: |
                   python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheels" ./parser
                   npm ci --omit=dev --prefix web/builder
+                  docker compose -f docker-compose.dev.yml --file=docker-compose.ci.yml -f docker-compose.extra.yml up
 """
 CI_FILES = {
     ".depot/workflows/ci.yml": CI_WORKFLOW,
@@ -238,6 +257,8 @@ CI_FILES = {
     ".depot/actions/uv/action.yml": "runs: {}\n",
     "docker-compose.dev.yml": "services:\n    db:\n        extends:\n            file: docker-compose.base.yml\n",
     "docker-compose.base.yml": "services:\n    db: {}\n",
+    "docker-compose.ci.yml": "services: {}\n",
+    "docker-compose.extra.yml": "services: {}\n",
     "parser/setup.py": "",
     "web/builder/package.json": "{}",
 }
@@ -251,7 +272,12 @@ def read_workflow_inputs(root: Path) -> WorkflowInputs:
 def test_workflow_inputs_follow_actions_compose_files_and_built_packages(tmp_path: Path) -> None:
     assert read_workflow_inputs(git_repo(tmp_path, CI_FILES)) == WorkflowInputs(
         actions=(".depot/actions/setup", ".depot/actions/uv"),
-        compose_files=("docker-compose.base.yml", "docker-compose.dev.yml"),
+        compose_files=(
+            "docker-compose.base.yml",
+            "docker-compose.ci.yml",
+            "docker-compose.dev.yml",
+            "docker-compose.extra.yml",
+        ),
         packages=("parser", "web/builder"),
     )
 
@@ -262,9 +288,18 @@ def test_workflow_inputs_follow_actions_compose_files_and_built_packages(tmp_pat
         (".depot/actions/setup/action.yml", "./.github/actions/uv", "./.github/actions/gone"),
         ("docker-compose.dev.yml", "extends:\n            file: docker-compose.base.yml", "extends: { file: x.yml }"),
         ("docker-compose.base.yml", "services:", "include:\n    - other.yml\nservices:"),
+        ("docker-compose.base.yml", "services:", "include: [other.yml]\nservices:"),
         (".depot/workflows/ci.yml", "./parser", "./$PARSER"),
+        (".depot/workflows/ci.yml", "-f docker-compose.extra.yml", "-f gone.yml"),
     ],
-    ids=["action-without-action-file", "inline-extends", "include", "package-path-not-literal"],
+    ids=[
+        "action-without-action-file",
+        "inline-extends",
+        "include",
+        "inline-include",
+        "package-path-not-literal",
+        "untracked-compose-file",
+    ],
 )
 def test_workflow_inputs_refuse_what_they_cannot_read_as_tracked_paths(
     tmp_path: Path, path: str, old: str, new: str
@@ -275,10 +310,13 @@ def test_workflow_inputs_refuse_what_they_cannot_read_as_tracked_paths(
 
 
 def test_workflow_text_keeps_a_job_with_its_comments_and_refuses_an_ambiguous_one() -> None:
-    text = "jobs:\n    a:\n        # marker\n        steps: []\n    b:\n        steps: []\n"
+    text = "jobs:\n    a:\n        # marker\n        steps: []\n    b:\n        steps: []\non:\n    push:\n"
     assert WorkflowText("ci.yml", text).job("a") == ["    a:", "        # marker", "        steps: []"]
-    with pytest.raises(ReaderError, match="0 jobs named 'c'"):
-        WorkflowText("ci.yml", text).job("c")
+    # A key of the same name outside the jobs block is no job.
+    with pytest.raises(ReaderError, match="0 jobs named 'push'"):
+        WorkflowText("ci.yml", text).job("push")
+    with pytest.raises(ReaderError, match="2 jobs named 'a'"):
+        WorkflowText("ci.yml", text.replace("    b:", "    a:")).job("a")
 
 
 # --- pnpm ---
