@@ -10,6 +10,7 @@ The names in `__all__` are public, as those of `postmono.adapters` are: a minor 
 answer. REFERENCE.md lists them under "Reader helpers".
 """
 
+from postmono.readers.cargo import CargoBuild, CargoManifests, CrateGraph
 from postmono.readers.checkout import ReaderError, RepoSources
 from postmono.readers.pytest import (
     PytestCommandLines,
@@ -25,6 +26,9 @@ from postmono.readers.units import UnitTree, UnitTreeReader
 
 __all__ = [
     "NOT_ASSIGNED",
+    "CargoBuild",
+    "CargoManifests",
+    "CrateGraph",
     "PytestCommandLines",
     "PytestConfig",
     "PytestConfigReader",

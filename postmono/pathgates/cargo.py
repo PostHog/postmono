@@ -12,136 +12,13 @@ through every crate they reach. A dependency counts as covered when the gate sta
 not those of a crate nested in it, for every change type that starts it for the crate's Cargo.toml.
 """
 
-import tomllib
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Any
 
 from postmono.pathgates.dialects import anchor
 from postmono.pathgates.gates import CHANGE_TYPES, PathGate
 from postmono.pathgates.tracked import TrackedPaths
-from postmono.paths import rebase
-
-MANIFEST = "Cargo.toml"
-
-
-def manifest_of(directory: str) -> str:
-    """The `Cargo.toml` of a crate directory, where `""` is the repo root."""
-    return f"{directory}/{MANIFEST}" if directory else MANIFEST
-
-
-DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
-
-
-class CrateGraph:
-    """Local crate directories, and the local crate directories each one depends on."""
-
-    def __init__(self) -> None:
-        self.edges: dict[str, list[str]] = {}
-
-    def add(self, directory: str, dependencies: list[str]) -> None:
-        known = self.edges.setdefault(directory, [])
-        known.extend(dependency for dependency in dependencies if dependency not in known and dependency != directory)
-
-    def closure(self, root: str) -> dict[str, list[str]]:
-        """Every crate `root` reaches, each with the shortest chain of crates from `root` to it."""
-        chains: dict[str, list[str]] = {root: [root]}
-        queue = [root]
-        while queue:
-            current = queue.pop(0)
-            for dependency in self.edges.get(current, []):
-                if dependency in chains:
-                    continue
-                chains[dependency] = [*chains[current], dependency]
-                queue.append(dependency)
-        del chains[root]
-        return chains
-
-
-class CargoManifests:
-    """A repo's Cargo.toml files, from their text by repo path.
-
-    A manifest that does not parse reads as empty, and `unreadable` names it: the graph then lacks its edges, so a
-    caller that must not pass a gate it could not check refuses to go on.
-    """
-
-    def __init__(self, texts: Mapping[str, str]) -> None:
-        self.unreadable: list[str] = []
-        self.manifests = {path: self._parse(path, text) for path, text in texts.items()}
-
-    def _parse(self, path: str, text: str) -> dict[str, Any]:
-        try:
-            return tomllib.loads(text)
-        except tomllib.TOMLDecodeError:
-            self.unreadable.append(path)
-            return {}
-
-    @staticmethod
-    def _dependency_tables(data: dict[str, Any]) -> list[dict[str, Any]]:
-        tables = [data.get(name) for name in DEPENDENCY_TABLES]
-        targets = data.get("target")
-        if isinstance(targets, dict):
-            for target in targets.values():
-                if isinstance(target, dict):
-                    tables.extend(target.get(name) for name in DEPENDENCY_TABLES)
-        return [table for table in tables if isinstance(table, dict)]
-
-    def _declared_dependencies(self, workspace: str) -> dict[str, Any]:
-        settings = self.manifests.get(manifest_of(workspace), {}).get("workspace")
-        dependencies = settings.get("dependencies") if isinstance(settings, dict) else None
-        return dependencies if isinstance(dependencies, dict) else {}
-
-    def _workspace_dependencies(self, directory: str) -> tuple[str, dict[str, Any]]:
-        """The directory and the `[workspace.dependencies]` of the crate's workspace: the one its `[package]
-        workspace` names, as Cargo reads it, or else the closest at or above `directory`."""
-        package = self.manifests.get(manifest_of(directory), {}).get("package")
-        explicit = package.get("workspace") if isinstance(package, dict) else None
-        if isinstance(explicit, str):
-            workspace = rebase(directory, explicit)
-            return ("", {}) if workspace is None else (workspace, self._declared_dependencies(workspace))
-        candidate = PurePosixPath(directory)
-        while True:
-            workspace = self.manifests.get((candidate / MANIFEST).as_posix(), {}).get("workspace")
-            if isinstance(workspace, dict):
-                dependencies = workspace.get("dependencies")
-                return candidate.as_posix(), dependencies if isinstance(dependencies, dict) else {}
-            if candidate == candidate.parent:
-                return "", {}
-            candidate = candidate.parent
-
-    def _dependency(self, directory: str, name: str, spec: object) -> str | None:
-        """The crate directory of one dependency, or None when it is no local crate or leaves the repo."""
-        if not isinstance(spec, dict):
-            return None
-        if isinstance(spec.get("path"), str):
-            return rebase(directory, spec["path"])
-        if spec.get("workspace") is not True:
-            return None
-        workspace, workspace_dependencies = self._workspace_dependencies(directory)
-        workspace_spec = workspace_dependencies.get(name)
-        if not isinstance(workspace_spec, dict) or not isinstance(workspace_spec.get("path"), str):
-            return None
-        return rebase(workspace, workspace_spec["path"])
-
-    def _dependencies(self, directory: str, data: dict[str, Any]) -> list[str]:
-        dependencies: list[str] = []
-        for table in self._dependency_tables(data):
-            for name, spec in table.items():
-                dependency = self._dependency(directory, name, spec)
-                if dependency is not None:
-                    dependencies.append(dependency)
-        return dependencies
-
-    def graph(self) -> CrateGraph:
-        """The local dependencies of every crate, by crate directory."""
-        graph = CrateGraph()
-        for path, data in sorted(self.manifests.items()):
-            if PurePosixPath(path).name != MANIFEST or "package" not in data:
-                continue
-            directory = path.removesuffix(MANIFEST).rstrip("/")
-            graph.add(directory, self._dependencies(directory, data))
-        return graph
+from postmono.readers.cargo import MANIFEST, CrateGraph, manifest_of
 
 
 @dataclass(frozen=True)

@@ -6,6 +6,8 @@ import pytest
 
 from postmono.readers import (
     NOT_ASSIGNED,
+    CargoBuild,
+    CargoManifests,
     PytestCommandLines,
     PytestConfigReader,
     PytestTargets,
@@ -157,3 +159,53 @@ def test_unit_tree_refuses_what_it_cannot_place(tmp_path: Path, glob: str, links
     root = git_repo(tmp_path, {"apps/alpha/a.py": ""}, links=links)
     with pytest.raises(ReaderError):
         UnitTreeReader(RepoSources(root)).read(glob)
+
+
+# --- Cargo ---
+
+CRATES = {
+    "rust/Cargo.toml": '[workspace]\nmembers = ["a", "b"]\n[workspace.dependencies]\nshared = { path = "shared" }\n',
+    "rust/.cargo/config.toml": "",
+    "rust/a/Cargo.toml": '[dependencies]\nb = { path = "../b" }\nshared = { workspace = true }\n'
+    '[dev-dependencies]\ntesting = { path = "../testing" }\n',
+    "rust/a/py/Cargo.toml": '[package]\nname = "py"\n[workspace]\n[dependencies]\na = { path = ".." }\n',
+    "rust/b/Cargo.toml": "[dependencies]\n",
+    "rust/shared/Cargo.toml": "",
+    "rust/testing/Cargo.toml": "",
+    "rust/unused/Cargo.toml": "",
+}
+
+
+def cargo_build(files: dict[str, str]) -> CargoBuild:
+    manifests = {path: text for path, text in files.items() if path.endswith("Cargo.toml")}
+    return CargoBuild(CargoManifests(manifests), set(files))
+
+
+def test_cargo_build_follows_path_and_workspace_dependencies_to_the_workspace_root() -> None:
+    assert cargo_build(CRATES).paths(["rust/a/py", "web"]) == [
+        "rust/a/**",
+        "rust/a/py/**",
+        "rust/b/**",
+        "rust/shared/**",
+        "rust/.cargo/config.toml",
+        "rust/Cargo.toml",
+    ]
+
+
+@pytest.mark.parametrize(
+    "path, text",
+    [
+        ("rust/b/Cargo.toml", '[dependencies]\nfar = { path = "../../../far" }\n'),
+        ("rust/b/Cargo.toml", '[dependencies]\ngone = { path = "../gone" }\n'),
+        ("rust/b/Cargo.toml", "[dependencies\n"),
+        ("rust/Cargo.toml", '[workspace]\n[patch.crates-io]\nb = { path = "b" }\n'),
+        ("rust/a/Cargo.toml", "[dependencies]\nshared = { workspace = true }\n"),
+    ],
+    ids=["outside-the-repo", "no-manifest", "unparsable", "patch", "no-workspace-root"],
+)
+def test_cargo_build_refuses_what_it_cannot_follow(path: str, text: str) -> None:
+    files = {**CRATES, path: text}
+    if path == "rust/a/Cargo.toml":
+        del files["rust/Cargo.toml"]
+    with pytest.raises(ReaderError):
+        cargo_build(files).paths(["rust/a/py"])

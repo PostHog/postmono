@@ -8,7 +8,7 @@
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 
-from postmono.pathgates.cargo import CargoManifests, ClosureGap, CrateClosure
+from postmono.pathgates.cargo import ClosureGap, CrateClosure
 from postmono.pathgates.coverage import FilterCoverage
 from postmono.pathgates.dead_globs import DeadGlob, DeadGlobs, UnreadableGlob
 from postmono.pathgates.expressions import ExpressionError
@@ -16,6 +16,7 @@ from postmono.pathgates.gates import CHANGE_TYPES, FilterOutput, PathGlob
 from postmono.pathgates.settings import CRATE_CLOSURE, DEAD_GLOBS, FILTER_COVERAGE, CoverageRule, GateSettings, GlobFile
 from postmono.pathgates.sources import GateSources
 from postmono.pathgates.tracked import TrackedPaths
+from postmono.readers.cargo import CargoManifests
 
 
 @dataclass(frozen=True)

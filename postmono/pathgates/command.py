@@ -13,11 +13,11 @@ import yaml
 from postmono.config import TOP_LEVEL_KEYS, Config, ConfigError, ConfigReader
 from postmono.inputs import InputError, TrackedFiles
 from postmono.lanes_model import LaneModelReader
-from postmono.pathgates.cargo import CargoManifests
 from postmono.pathgates.checks import Finding, GateChecks, GateInputs
 from postmono.pathgates.settings import CRATE_CLOSURE, GateSettings, GateSettingsReader
 from postmono.pathgates.sources import GateSources
 from postmono.pathgates.tracked import TrackedPaths
+from postmono.readers.cargo import CargoManifests
 
 EXIT_FINDINGS = 1
 MANIFEST = "Cargo.toml"
