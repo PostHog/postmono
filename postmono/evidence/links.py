@@ -1,8 +1,9 @@
 """The links answer: every tracked symlink under some directories and the repo paths it runs through.
 
 For each link it lists each repo path the link runs through: each hop of the chain, the real location of the link and
-of each hop (a symlinked directory on the way names a path that is not the link's own), and the real path the chain
-ends at. A change to any of them reaches the link, so the answer lists one pair per link and path, in the format of
+of each hop (a symlinked directory on the way names a path that is not the link's own), every directory link the file
+system resolves on the way to a hop that the hop's path does not already run through, and the real path the chain ends
+at. A change to any of them reaches the link, so the answer lists one pair per link and path, in the format of
 Links evidence in REFERENCE.md. It reads the head tree only, without revision stamps; `postmono.evidence.envelope` adds
 them.
 
@@ -12,6 +13,7 @@ ReaderError and write nothing, and `pick` widens the plan for missing evidence.
 """
 
 import os
+import stat
 import errno
 from pathlib import Path
 
@@ -19,6 +21,8 @@ from postmono.paths import is_repo_path, is_under
 from postmono.readers.checkout import ReaderError, RepoSources
 
 MAX_HOPS = 40
+# How many symlinks one path may resolve through, the Linux limit. Past it the path ends nowhere, as with ELOOP.
+MAX_LINKS = 40
 # What a chain that ends nowhere raises: a missing path, a file on the way to a directory, or a loop.
 MISSING = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
 
@@ -56,19 +60,38 @@ class LinkReader:
             return None
         return os.path.relpath(os.path.join(directory, os.path.basename(full)), self.real_root)
 
-    def _links_left_by_dots(self, full: str) -> list[str]:
-        """The real location of each directory link that a `..` in `full` steps out of. The normalized path drops such
-        a link, but retargeting it moves where `full` ends."""
-        if not full.startswith(f"{self.root}/"):
-            return []
+    def _directory_links(self, directory: str) -> list[str]:
+        """The real location of every symlink the file system resolves on the way to `directory`, in the order it
+        resolves them. That holds a link inside the target of another link, and one that a later `..` steps out of:
+        the normalized path names neither, but retargeting either moves where the path ends. The walk stops where the
+        path ends nowhere, as `real_path` does."""
+        if directory.startswith(f"{self.root}/"):
+            resolved, rest = self.real_root, directory.removeprefix(f"{self.root}/")
+        else:
+            resolved, rest = "/", directory
+        pending = list(reversed(rest.split("/")))
         found: list[str] = []
-        prefix = self.root
-        for part in full.removeprefix(f"{self.root}/").split("/"):
-            if part == ".." and os.path.islink(prefix):
-                real = self._real_location(prefix)
-                if real is not None:
-                    found.append(real)
-            prefix = os.path.join(prefix, part)
+        while pending and len(found) < MAX_LINKS:
+            part = pending.pop()
+            if part in ("", "."):
+                continue
+            if part == "..":
+                resolved = os.path.dirname(resolved)
+                continue
+            candidate = os.path.join(resolved, part)
+            try:
+                if not stat.S_ISLNK(os.lstat(candidate).st_mode):
+                    resolved = candidate
+                    continue
+                target = os.readlink(candidate)
+            except OSError as error:
+                if error.errno in MISSING:
+                    return found
+                raise ReaderError(f"cannot resolve {directory}: {error}") from error
+            found.append(os.path.relpath(candidate, self.real_root))
+            if target.startswith("/"):
+                resolved = "/"
+            pending.extend(reversed(target.split("/")))
         return found
 
     def _in_checkout(self, link: str, path: str) -> bool:
@@ -88,8 +111,14 @@ class LinkReader:
             # Joined unnormalized, so the file system resolves a symlinked directory before a `..` after it. The text
             # path is the normalized one, so a dangling chain still names its deleted file.
             current = os.path.join(os.path.dirname(current), os.readlink(current))
-            paths.extend(self._links_left_by_dots(current))
-            paths.append(os.path.relpath(os.path.normpath(current), self.root))
+            text = os.path.relpath(os.path.normpath(current), self.root)
+            # A directory link the text path runs through is already covered: a change to it is above that path.
+            paths.extend(
+                directory_link
+                for directory_link in self._directory_links(os.path.dirname(current))
+                if not is_under(text, directory_link)
+            )
+            paths.append(text)
             real = self._real_location(current)
             if real is not None:
                 paths.append(real)

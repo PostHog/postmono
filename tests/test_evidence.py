@@ -130,6 +130,22 @@ def test_links_resolve_a_symlinked_directory_before_the_dots_after_it(tmp_path: 
     assert targets == ["alias", "rules.json", "shared/rules.json"]
 
 
+def test_links_name_a_directory_link_inside_the_target_of_another(tmp_path: Path) -> None:
+    (tmp_path / "shared/sub").mkdir(parents=True)
+    (tmp_path / "shared/sub/rules.json").write_text("{}")
+    os.symlink("shared", tmp_path / "middle")
+    os.symlink("middle/sub", tmp_path / "alias")
+    (tmp_path / "apps/a").mkdir(parents=True)
+    os.symlink("../../alias/rules.json", tmp_path / "apps/a/rules.json")
+    subprocess.run(["git", "init", "--quiet"], cwd=tmp_path, check=True, env=GIT_ENV)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True, env=GIT_ENV)
+
+    targets = LinkReader(tmp_path).run_paths("apps/a/rules.json")
+
+    # Neither path names `middle`, but retargeting it moves where `alias` and so the link land.
+    assert targets == ["middle", "alias/rules.json", "shared/sub/rules.json"]
+
+
 def test_links_leave_out_paths_outside_the_checkout(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     (tmp_path / "outside").mkdir()
