@@ -9,8 +9,8 @@ one module per format family, with the names they had, and only the repo's own c
 adapter: which line a comment marks, which subtrees a conftest skips, which lockfile importer to read. A reader
 that cannot read its whole source raises `ReaderError`. The copies answered short for some valid layouts, which the
 readers now follow or refuse: the members of a Cargo workspace, a `[package] workspace` key, `.cargo` config
-overrides, commands in composite actions and on continued lines, Compose's default files, a `working-directory`, and
-shell operators after a pytest command. `CargoBuild` takes the `.cargo` config texts in place of the tracked file
+overrides, commands in composite actions and on continued lines, Compose's default files, paths read from a step's
+`working-directory` or its `defaults.run`, and shell operators after a pytest command. `CargoBuild` takes the `.cargo` config texts in place of the tracked file
 list. `CargoBuild` shares `CargoManifests` with the gate checks, so the repo has one Cargo reader. No plan, lane or
 gate answer changes. See [Reader helpers](REFERENCE.md#reader-helpers).
 

@@ -404,6 +404,61 @@ def test_workflow_inputs_refuse_compose_without_a_named_file(tmp_path: Path) -> 
         read_workflow_inputs(git_repo(tmp_path, files))
 
 
+WORKING_DIRECTORY_FILES = {
+    "parser/setup.py": "",
+    "sub/parser/setup.py": "",
+    "docker-compose.dev.yml": "services: {}\n",
+    "rust/docker-compose.yml": "services: {}\n",
+}
+
+
+@pytest.mark.parametrize(
+    "workflow, packages, compose_files",
+    [
+        (
+            "jobs:\n    build:\n        steps:\n            - run: pip wheel ./parser\n"
+            "    other:\n        defaults:\n            run:\n                working-directory: upstream-master\n"
+            "        steps:\n            - working-directory: elsewhere\n              run: echo hi\n",
+            ("parser",),
+            (),
+        ),
+        (
+            "jobs:\n    build:\n        steps:\n            - working-directory: sub\n              run: pip wheel ./parser\n"
+            "            - run: pip wheel ./parser\n",
+            ("parser", "sub/parser"),
+            (),
+        ),
+        (
+            "jobs:\n    build:\n        defaults:\n            run:\n                working-directory: rust # tests\n"
+            "        steps:\n            - run: docker compose -f ../docker-compose.dev.yml -f docker-compose.yml up\n",
+            (),
+            ("docker-compose.dev.yml", "rust/docker-compose.yml"),
+        ),
+        (
+            "defaults:\n    run:\n        working-directory: 'sub'\njobs:\n    build:\n        steps:\n"
+            "        - run: pip wheel ./parser\n        - working-directory: ${{ github.workspace }}\n"
+            "          run: pip wheel ./parser\n",
+            ("parser", "sub/parser"),
+            (),
+        ),
+    ],
+    ids=["unrelated-job", "step", "job-defaults", "workflow-defaults-and-workspace"],
+)
+def test_workflow_inputs_read_paths_from_the_working_directory_of_their_step(
+    tmp_path: Path, workflow: str, packages: tuple[str, ...], compose_files: tuple[str, ...]
+) -> None:
+    files = {".depot/workflows/ci.yml": workflow, **WORKING_DIRECTORY_FILES}
+    inputs = read_workflow_inputs(git_repo(tmp_path, files))
+    assert (inputs.packages, inputs.compose_files) == (packages, compose_files)
+
+
+def test_workflow_inputs_ignore_an_action_input_named_working_directory(tmp_path: Path) -> None:
+    action = "inputs:\n    working-directory:\n        description: where\nruns:\n    steps:\n"
+    action += "        - run: pip wheel ./parser\n"
+    files = {**CI_FILES, ".depot/actions/uv/action.yml": action}
+    assert read_workflow_inputs(git_repo(tmp_path, files)).packages == ("parser", "web/builder")
+
+
 @pytest.mark.parametrize(
     "path, old, new",
     [
@@ -418,6 +473,16 @@ def test_workflow_inputs_refuse_compose_without_a_named_file(tmp_path: Path) -> 
         ("docker-compose.dev.yml", "file: docker-compose.base.yml", '"file": gone.yml'),
         ("docker-compose.base.yml", "services:\n    db: {}", "  include:\n    - other.yml\n  services:\n    db: {}"),
         ("docker-compose.base.yml", "services:\n    db: {}", "{include: [other.yml], services: {db: {}}}"),
+        (
+            ".depot/workflows/ci.yml",
+            "            - run: |",
+            "            - working-directory: ${{ matrix.dir }}\n              run: |",
+        ),
+        (
+            ".depot/workflows/ci.yml",
+            "            - run: |",
+            "            - working-directory: ../outside\n              run: |",
+        ),
         (
             ".depot/workflows/ci.yml",
             "        steps:",
@@ -436,7 +501,9 @@ def test_workflow_inputs_refuse_compose_without_a_named_file(tmp_path: Path) -> 
         "quoted-extends-file-key",
         "indented-include",
         "flow-mapping",
-        "working-directory",
+        "working-directory-expression",
+        "working-directory-outside-the-repo",
+        "working-directory-without-the-package",
     ],
 )
 def test_workflow_inputs_refuse_what_they_cannot_read_as_tracked_paths(

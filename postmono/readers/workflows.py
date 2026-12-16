@@ -8,6 +8,7 @@ return less. The path gates read the same files parsed, in `postmono.pathgates.w
 
 import re
 import shlex
+import posixpath
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
@@ -15,7 +16,6 @@ from postmono.readers.checkout import ReaderError, RepoSources
 
 USES = re.compile(r"^\s*(?:-\s+)?uses:\s*['\"]?\./([^'\"\s#]+)")
 COMPOSE_FILE_ENV = re.compile(r"^\s*COMPOSE_FILE:\s*['\"]?([^'\"\s#]+)")
-WORKING_DIRECTORY = re.compile(r"^\s*(?:-\s+)?working-directory:\s*['\"]?([^'\"\s#]*)")
 COMPOSE_COMMAND = re.compile(r"\bdocker compose\s(.*)$")
 COMPOSE_FILE_OPTIONS = ("-f", "--file")
 # The other global options of `docker compose` that take a value as the next word.
@@ -37,6 +37,8 @@ ACTION_FILES = ("action.yml", "action.yaml")
 DEPOT_WORKFLOWS = ".depot/"
 GITHUB_ACTIONS = ".github/actions/"
 DEPOT_ACTIONS = ".depot/actions/"
+# The one expression a working directory may hold: it names the checkout root, the default.
+WORKSPACE = "${{ github.workspace }}"
 
 
 def indent_of(line: str) -> int:
@@ -48,18 +50,22 @@ def is_content(line: str) -> bool:
     return bool(stripped) and not stripped.startswith("#")
 
 
-def joined_lines(lines: list[str]) -> list[str]:
-    """The lines with each shell continuation, a line that ends in `\\`, joined to the line after it."""
-    joined: list[str] = []
+def joined_lines(lines: list[str]) -> list[tuple[int, str]]:
+    """The lines with each shell continuation, a line that ends in `\\`, joined to the line after it, each with the
+    index of its first line."""
+    joined: list[tuple[int, str]] = []
     pending = ""
-    for line in lines:
+    start = 0
+    for index, line in enumerate(lines):
+        if not pending:
+            start = index
         if line.rstrip().endswith("\\"):
             pending += line.rstrip().removesuffix("\\") + " "
             continue
-        joined.append(pending + line)
+        joined.append((start, pending + line))
         pending = ""
     if pending:
-        joined.append(pending)
+        joined.append((start, pending))
     return joined
 
 
@@ -72,6 +78,73 @@ def nested_lines(lines: list[str], start: int) -> list[str]:
             break
         block.append(line)
     return block
+
+
+def is_item(line: str) -> bool:
+    """Whether the line starts a YAML list item, such as a step."""
+    stripped = line.lstrip()
+    return stripped == "-" or stripped.startswith("- ")
+
+
+def key_of(line: str) -> str:
+    """The YAML key the line sets, without a list dash or quotes, or `""` for a line that sets none."""
+    text = line.strip()
+    if is_item(line):
+        text = text[1:].strip()
+    key, colon, _ = text.partition(":")
+    return key.strip().strip("'\"") if colon else ""
+
+
+class YamlLines:
+    """The content lines of one YAML file, walked by their indentation."""
+
+    def __init__(self, lines: list[str]) -> None:
+        self.lines = lines
+
+    def parent(self, index: int) -> int | None:
+        """The line that holds `lines[index]`. A list item's holder may sit at the item's own indent, as in
+        `steps:` followed by `- run: x` at the same column."""
+        indent = indent_of(self.lines[index])
+        item = is_item(self.lines[index])
+        for back in range(index - 1, -1, -1):
+            other = self.lines[back]
+            if indent_of(other) < indent or (item and indent_of(other) == indent and not is_item(other)):
+                return back
+        return None
+
+    def chain(self, index: int) -> list[int]:
+        """`index` and every line that holds it, innermost first."""
+        chain = [index]
+        parent = self.parent(index)
+        while parent is not None:
+            chain.append(parent)
+            parent = self.parent(parent)
+        return chain
+
+    def child(self, index: int, key: str) -> int | None:
+        """The line of the key `key` directly under `lines[index]`, or None. A list item's own first key counts."""
+        line = self.lines[index]
+        nested = range(index + 1, index + 1 + len(nested_lines(self.lines, index)))
+        candidates = [index] if is_item(line) else []
+        if is_item(line):
+            after_dash = line.lstrip()[1:]
+            column = indent_of(line) + 1 + len(after_dash) - len(after_dash.lstrip(" "))
+        elif nested:
+            column = indent_of(self.lines[nested[0]])
+        else:
+            return None
+        candidates += [child for child in nested if indent_of(self.lines[child]) == column]
+        return next((child for child in candidates if key_of(self.lines[child]) == key), None)
+
+
+@dataclass(frozen=True)
+class CommandFile:
+    """A file whose steps run commands: a workflow, whose jobs and top level may set `defaults.run`, or a composite
+    action, where only a step sets its working directory."""
+
+    path: str
+    lines: list[str]
+    workflow: bool
 
 
 class WorkflowText:
@@ -147,6 +220,57 @@ class WorkflowInputsReader:
             pending.extend((action, match.group(1)) for line in nested if (match := USES.match(line)))
         return sorted(found)
 
+    def _literal_directory(self, where: str, line: str) -> str:
+        """The repo directory a `working-directory:` line names, `""` for the checkout root. A block value, an
+        expression or a path outside the repo cannot be read as a literal path, so it raises."""
+        value = line.split(" #")[0].partition(":")[2].strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if value == WORKSPACE:
+            return ""
+        refusal = ReaderError(f"{where} runs a command in working-directory {value!r}, which is no literal repo path")
+        if not value or value[0] in "|>" or "$" in value:
+            raise refusal
+        directory = posixpath.normpath(value)
+        if directory.startswith("..") or directory.startswith("/"):
+            raise refusal
+        return "" if directory == "." else directory
+
+    def _default_directory(self, yaml: YamlLines, defaults: int | None) -> int | None:
+        """The `working-directory:` line of a `defaults:` block's `run:`, or None."""
+        run = yaml.child(defaults, "run") if defaults is not None else None
+        return yaml.child(run, "working-directory") if run is not None else None
+
+    def _working_directory(self, file: CommandFile, index: int) -> str:
+        """The directory the step that holds `file.lines[index]` runs in: the step's `working-directory`, else its
+        job's `defaults.run`, else the workflow's. A composite action takes no defaults."""
+        yaml = YamlLines(file.lines)
+        chain = yaml.chain(index)
+        parents = list(zip(chain, chain[1:]))
+        step = next((line for line, holder in parents if key_of(file.lines[holder]) == "steps"), None)
+        found = yaml.child(step, "working-directory") if step is not None else None
+        if found is not None:
+            return self._literal_directory(file.path, file.lines[found])
+        if not file.workflow:
+            return ""
+        job = next((line for line, holder in parents if indent_of(file.lines[holder]) == 0), None)
+        job_defaults = yaml.child(job, "defaults") if job is not None else None
+        top_level = [
+            line for line, text in enumerate(file.lines) if indent_of(text) == 0 and key_of(text) == "defaults"
+        ]
+        for defaults in (job_defaults, *top_level):
+            found = self._default_directory(yaml, defaults)
+            if found is not None:
+                return self._literal_directory(file.path, file.lines[found])
+        return ""
+
+    def _resolve(self, where: str, directory: str, path: str) -> str:
+        """`path` as a command run in `directory` reads it, as a repo path."""
+        resolved = posixpath.normpath(posixpath.join(directory, path))
+        if resolved.startswith("..") or resolved.startswith("/"):
+            raise ReaderError(f"{where} names {path} from {directory or 'the checkout root'}, which is no repo path")
+        return resolved
+
     def _tracked_file(self, where: str, path: str) -> str:
         if "$" in path or path not in self.sources.tracked_set():
             raise ReaderError(f"{where} names {path}, which is no tracked file")
@@ -182,27 +306,33 @@ class WorkflowInputsReader:
             raise ReaderError(f"{where} has a docker compose command whose options continue on the next line")
         return files
 
-    def _compose_files(self, workflow: str, lines: list[str]) -> list[str]:
-        """The compose files that the `COMPOSE_FILE` variable and each command's file options name. A command with
-        neither reads Compose's default files, found from its working directory, which this reader does not
-        follow, so it raises."""
-        named: list[str] = []
-        for line in lines:
-            env = COMPOSE_FILE_ENV.match(line)
-            if env is not None:
-                named.extend(env.group(1).split(":"))
+    def _compose_files(self, files: list[CommandFile]) -> list[str]:
+        """The compose files that the `COMPOSE_FILE` variable and each command's file options name, from the working
+        directory of the step that sets or runs them. A command with neither reads Compose's default files, found from
+        its working directory, which this reader does not follow, so it raises."""
+        named: list[tuple[str, str]] = []
+        for file in files:
+            for index, line in enumerate(file.lines):
+                env = COMPOSE_FILE_ENV.match(line)
+                if env is not None:
+                    directory = self._working_directory(file, index)
+                    named += [
+                        (file.path, self._resolve(file.path, directory, path)) for path in env.group(1).split(":")
+                    ]
         from_env = bool(named)
-        for line in lines:
-            command = COMPOSE_COMMAND.search(line)
-            if command is None:
-                continue
-            files = self._compose_file_options(workflow, command.group(1))
-            if not files and not from_env:
-                raise ReaderError(
-                    f"{workflow} runs docker compose without a compose file, which the reader does not find"
-                )
-            named.extend(files)
-        pending = [self._tracked_file(workflow, path.removeprefix("./")) for path in named]
+        for file in files:
+            for index, line in enumerate(file.lines):
+                command = COMPOSE_COMMAND.search(line)
+                if command is None:
+                    continue
+                options = self._compose_file_options(file.path, command.group(1))
+                if not options and not from_env:
+                    raise ReaderError(
+                        f"{file.path} runs docker compose without a compose file, which the reader does not find"
+                    )
+                directory = self._working_directory(file, index) if options else ""
+                named += [(file.path, self._resolve(file.path, directory, path)) for path in options]
+        pending = [self._tracked_file(where, path) for where, path in named]
         found: list[str] = []
         while pending:
             path = pending.pop(0)
@@ -249,8 +379,8 @@ class WorkflowInputsReader:
                     extended.append(self._tracked_file(compose_file, path))
         return extended
 
-    def _package_directory(self, where: str, word: str) -> str:
-        directory = PurePosixPath(word).as_posix().removeprefix("./")
+    def _package_directory(self, where: str, working_directory: str, word: str) -> str:
+        directory = self._resolve(where, working_directory, word)
         if "$" in directory or not any(path.startswith(f"{directory}/") for path in self.sources.tracked()):
             raise ReaderError(f"{where} builds a package from {word}, which is no tracked directory")
         return directory
@@ -260,40 +390,33 @@ class WorkflowInputsReader:
         prefixes.extend(word.removeprefix(f"{NPM_PREFIX}=") for word in words if word.startswith(f"{NPM_PREFIX}="))
         return prefixes
 
-    def _packages(self, workflow: str, lines: list[str]) -> list[str]:
-        """A pip operand that starts with `./` is a local package, as is the `--prefix` directory of `npm ci`. A
-        command that continues on the next line is read whole."""
+    def _packages(self, files: list[CommandFile]) -> list[str]:
+        """A pip operand that starts with `./` is a local package, as is the `--prefix` directory of `npm ci`, each
+        from the working directory of its step. A command that continues on the next line is read whole."""
         found: set[str] = set()
-        for line in joined_lines(lines):
-            pip = PIP_BUILD.search(line)
-            if pip is not None:
-                words = [word for word in self._words(workflow, pip.group(1)) if word.startswith("./")]
-                found.update(self._package_directory(workflow, word) for word in words)
-            npm = NPM_CI.search(line)
-            if npm is not None:
-                prefixes = self._npm_prefixes(self._words(workflow, npm.group(1)))
-                found.update(self._package_directory(workflow, word) for word in prefixes)
+        for file in files:
+            for index, line in joined_lines(file.lines):
+                pip = PIP_BUILD.search(line)
+                npm = NPM_CI.search(line)
+                if pip is None and npm is None:
+                    continue
+                words = [word for word in self._words(file.path, pip.group(1)) if word.startswith("./")] if pip else []
+                words += self._npm_prefixes(self._words(file.path, npm.group(1))) if npm else []
+                if not words:
+                    continue
+                directory = self._working_directory(file, index)
+                found.update(self._package_directory(file.path, directory, word) for word in words)
         return sorted(found)
-
-    def _refuse_working_directories(self, workflow: str, lines: list[str]) -> None:
-        """Package and compose paths are read from the checkout root, so a step that runs elsewhere raises."""
-        for line in lines:
-            directory = WORKING_DIRECTORY.match(line)
-            if directory is not None and directory.group(1) not in (".", "./"):
-                raise ReaderError(
-                    f"{workflow} sets working-directory {directory.group(1)!r}, and the reader reads paths from the "
-                    "checkout root"
-                )
 
     def read(self, workflow: WorkflowText) -> WorkflowInputs:
         """Composite actions run their steps in the same checkout, so their commands count as the workflow's."""
         lines = [line for line in workflow.lines if is_content(line)]
         actions = self._actions(workflow.path, lines)
+        files = [CommandFile(workflow.path, lines, workflow=True)]
         for directory in actions:
-            action_lines = self.sources.text(self._action_file(directory)).split("\n")
-            lines.extend(line for line in action_lines if is_content(line))
-        compose_files = self._compose_files(workflow.path, lines)
-        packages = self._packages(workflow.path, lines)
-        if compose_files or packages:
-            self._refuse_working_directories(workflow.path, lines)
+            action = self._action_file(directory)
+            action_lines = [line for line in self.sources.text(action).split("\n") if is_content(line)]
+            files.append(CommandFile(action, action_lines, workflow=False))
+        compose_files = self._compose_files(files)
+        packages = self._packages(files)
         return WorkflowInputs(actions=tuple(actions), compose_files=tuple(compose_files), packages=tuple(packages))
