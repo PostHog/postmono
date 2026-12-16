@@ -49,7 +49,7 @@ TOP_LEVEL_KEYS = (
     "gates",
 )
 ADMIT_KEYS = ("paths", "start_only", "runtime", "joins")
-UNITS_KEYS = ("glob", "ids", "tests", "models", "data", "tests_beside", "subset_from", "testless")
+UNITS_KEYS = ("glob", "ids", "independent", "tests", "models", "data", "tests_beside", "subset_from", "testless")
 SUITE_KEYS = ("variants", "subset_from", "empty_ok", "empty_ok_beside", "subset_needs")
 PATHS_KEYS = ("paths",)
 INPUT_KEYS = ("path", "units", "contract")
@@ -183,6 +183,8 @@ class Config:
     unit_globs: tuple[str, ...]
     # The id of each unit directory named here, in place of the directory's own name.
     unit_ids: dict[str, str]
+    # Every unit is isolated by declaration: a change inside one runs that unit alone and walks no importers.
+    independent: bool
     tests: GlobSet
     models: GlobSet
     data: GlobSet
@@ -410,6 +412,7 @@ class ConfigReader(TableReader):
             joins=GlobSet(self._globs(admit, "joins", "[admit]")),
             unit_globs=unit_globs,
             unit_ids=self._unit_ids(units, unit_globs),
+            independent=self._flag(units, "independent", "[units]"),
             tests=GlobSet(self._globs(units, "tests", "[units]")),
             models=GlobSet(self._globs(units, "models", "[units]")),
             data=GlobSet(self._globs(units, "data", "[units]")),
@@ -569,7 +572,25 @@ class ConfigChecker:
     def __init__(self, config: Config) -> None:
         self.config = config
 
+    def _check_independent(self) -> None:
+        """Refuses what would reach past an independent unit: the policy declares that no unit imports another, so a
+        graph, a `[shared]` path, an `[[imports]]` row or a `contract = true` input would be read for nothing, and a
+        reader of the policy would think it walks importers."""
+        if not self.config.independent:
+            return
+        where = "[units] independent walks no importers"
+        if self.config.evidence_of_kind("graph"):
+            raise ConfigError(f"{where}, so the policy cannot read a graph evidence source")
+        if self.config.shared.patterns:
+            raise ConfigError(f"{where}, so [shared] cannot name code that units import")
+        if self.config.imports:
+            raise ConfigError(f"{where}, so the policy cannot hold [[imports]] rows")
+        contract = [rule.path for rule in self.config.inputs if rule.contract]
+        if contract:
+            raise ConfigError(f"{where}, so [[inputs]] {contract[0]!r} cannot be a contract input")
+
     def check(self) -> None:
+        self._check_independent()
         self._check_evidence()
         self._check_suites()
         self._check_admitted()

@@ -356,6 +356,10 @@ class ObligationBuilder:
         return "model_cascade" if self.config.models.match(file) else "unit_cascade"
 
     def _unit_cascade(self, owner: str, files: list[str], shared_changed: bool, tests_only: bool) -> None:
+        if self.config.independent:
+            # The policy declares that no unit imports another, so the unit's `changed` is all its files ask for. No
+            # graph is read and no importer is walked, so a deleted file widens nothing either (`_deleted`).
+            return
         graph = self.evidence.graph
         if not graph.usable():
             self._uncertain_all(Cause.GRAPH_UNUSABLE, self._source_name("graph"), files)

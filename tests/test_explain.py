@@ -337,7 +337,8 @@ def test_json_shape(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         for step in explanation["lanes"]["steps"]:
             assert set(step) == {"step", "id", "pattern", "kind", "refs", "lanes", "then", "unknown"}
         tests = explanation["tests"]
-        keys = {"starts", "admitted_by", "matched_rules", "evidence", "diagnostics", "obligations", "stages", "rows"}
+        keys = {"starts", "admitted_by", "matched_rules", "independent_unit", "evidence", "diagnostics"}
+        keys |= {"obligations", "stages", "rows"}
         assert set(tests) == keys
         for stage in tests["stages"]:
             for outcome in stage["outcomes"]:

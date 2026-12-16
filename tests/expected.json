@@ -11284,6 +11284,187 @@
         },
         "testless": []
     },
+    "independent_unit_code_review": {
+        "admission": {
+            "ignored": [],
+            "started": true,
+            "uncertain": []
+        },
+        "decisions": {},
+        "diagnostics": [],
+        "evidence": {
+            "chooser": {
+                "full_run": [],
+                "present": true,
+                "reason": "",
+                "sees_cascades": true,
+                "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
+                "status": "ok"
+            },
+            "links": {
+                "present": true,
+                "reason": "",
+                "sha256": "584977a5d36ef1685d4c354c536544e0bfa07eb97e7a031e01e515ec5e992c89"
+            },
+            "schema": {
+                "complete": false,
+                "present": false,
+                "reason": "not read: no trigger changed",
+                "triggered": false
+            }
+        },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": [
+                    "alpha"
+                ]
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:49c2205064ab97e8f998ebdc671e3f37a441a1915ab1f4bed2f8404435dd0476",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [
+            "alpha"
+        ],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "changed",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "beta": {
+                "verdict": "unaffected"
+            },
+            "core": {
+                "verdict": "unaffected"
+            },
+            "delta": {
+                "verdict": "unaffected"
+            },
+            "gamma": {
+                "verdict": "unaffected"
+            }
+        },
+        "testless": []
+    },
+    "independent_unit_deleted_file_review": {
+        "admission": {
+            "ignored": [],
+            "started": true,
+            "uncertain": []
+        },
+        "decisions": {},
+        "diagnostics": [],
+        "evidence": {
+            "chooser": {
+                "full_run": [],
+                "present": true,
+                "reason": "",
+                "sees_cascades": true,
+                "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
+                "status": "ok"
+            },
+            "links": {
+                "present": true,
+                "reason": "",
+                "sha256": "584977a5d36ef1685d4c354c536544e0bfa07eb97e7a031e01e515ec5e992c89"
+            },
+            "schema": {
+                "complete": false,
+                "present": false,
+                "reason": "not read: no trigger changed",
+                "triggered": false
+            }
+        },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:beta"
+                ],
+                "path": "apps/beta/old.py",
+                "targets": [
+                    "beta"
+                ]
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma",
+                    "tests"
+                ],
+                "path": "apps/gamma/test_api.py",
+                "targets": [
+                    "gamma"
+                ]
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:49c2205064ab97e8f998ebdc671e3f37a441a1915ab1f4bed2f8404435dd0476",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [
+            "beta",
+            "gamma"
+        ],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "verdict": "unaffected"
+            },
+            "beta": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "changed",
+                        "witness": [
+                            "apps/beta/old.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "core": {
+                "verdict": "unaffected"
+            },
+            "delta": {
+                "verdict": "unaffected"
+            },
+            "gamma": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "changed",
+                        "witness": [
+                            "apps/gamma/test_api.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            }
+        },
+        "testless": []
+    },
     "link_into_isolated_unit_review": {
         "admission": {
             "ignored": [],

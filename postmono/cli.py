@@ -204,6 +204,9 @@ class ExplainMarkdown:
     def _tests(self, tests: dict[str, Any]) -> list[str]:
         name = self.style.name
         lines = ["**Tests**", "", self._admission(tests)]
+        if tests["independent_unit"] is not None:
+            independent = name("[units] independent")
+            lines.append(f"- {independent}: a change in {name(tests['independent_unit'])} runs that unit alone")
         lines += self._evidence(tests["evidence"])
         lines += [self._diagnostic(record) for record in tests["diagnostics"]]
         for obligation in tests["obligations"]:

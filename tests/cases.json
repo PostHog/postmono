@@ -1383,5 +1383,23 @@
                 "covers": ["**/*.py", "!apps/gamma/old.py"]
             }
         }
+    },
+    "independent_unit_code_review": {
+        "stage": "review",
+        "diff": ["M\tapps/alpha/api.py"],
+        "policy_edits": [
+            ["glob = [\"apps/*\", \"libs/*\"]", "glob = [\"apps/*\", \"libs/*\"]\nindependent = true"],
+            ["[shared]\npaths = [\"shared/**\", \"templates/**\"]\n\n", ""],
+            ["imports = { kind = \"graph\", file = \"graph.json\" }\n", ""]
+        ]
+    },
+    "independent_unit_deleted_file_review": {
+        "stage": "review",
+        "diff": ["D\tapps/beta/old.py", "M\tapps/gamma/test_api.py"],
+        "policy_edits": [
+            ["glob = [\"apps/*\", \"libs/*\"]", "glob = [\"apps/*\", \"libs/*\"]\nindependent = true"],
+            ["[shared]\npaths = [\"shared/**\", \"templates/**\"]\n\n", ""],
+            ["imports = { kind = \"graph\", file = \"graph.json\" }\n", ""]
+        ]
     }
 }

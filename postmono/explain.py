@@ -517,10 +517,13 @@ class StageExplainer:
             if after_outcomes != outcomes:
                 stages.append({"stage": stage.name, "full_pass": True, "outcomes": after_outcomes})
         record = plans[0]["files"][0]
+        owner = self.inventory.owner_of(path)
         return {
             "starts": self.config.starts(path),
             "admitted_by": record["admitted_by"],
             "matched_rules": record["matched_rules"],
+            # The unit the path belongs to when `[units] independent` keeps a change in it to that unit alone.
+            "independent_unit": owner if self.config.independent else None,
             "evidence": plans[0]["evidence"],
             "diagnostics": started[0]["diagnostics"] if started else [],
             "obligations": self._obligations(started),

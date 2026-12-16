@@ -38,6 +38,7 @@ Every command but `compare` reads one [policy file](#the-policy-file); `compare`
 | obligation     | A reason a target has to run, with a kind such as `changed` or `dependent`. See [the kinds table](#2-obligations).                                                                                                                                     |
 | witness        | The files or reasons behind an obligation. `--explain` prints them after each kind.                                                                                                                                                                    |
 | isolated unit  | A unit that other targets can reach only through a fixed list of its files, its watched files. The graph evidence says which units are isolated. A change to any other file of the unit reaches no other target, unless a `[shared]` file changed too. |
+| independent unit | A unit of a policy with `[units] independent = true`, which declares that no unit imports another. A change inside it runs that unit alone, with no graph read. See [Independent units](#independent-units). |
 | watched files  | The files of an isolated unit that other code may import or load, as the graph evidence lists them per unit. A unit that is not isolated has no such list: other code may use any of its files.                                                        |
 | contract       | The part of an isolated unit whose change can reach its importers: its watched files, any deleted file, any file the graph does not cover, and its `[[inputs]]` paths with `contract = true`. A change to one is a contract change.                    |
 | cascade        | Running more than the changed unit, because the change can reach other targets. The three cascade kinds are `test_cascade`, `unit_cascade` and `model_cascade`.                                                                                        |
@@ -136,7 +137,7 @@ The test answer reads evidence from `--evidence-dir` as `pick` does, so without 
 The output is Markdown that reads raw in a terminal and renders on GitHub: per path, a `### <path>` heading, then a **Lanes** and a **Tests** section, each a bullet list, with paths, globs, rule ids and lane and target names in backticks.
 Every list of names in it, in a note too, shows at most eight names, then `and <n> more`; a list of every target reads `every target`. The JSON keeps every name.
 Its lanes part shows the step that decides, and each step that widens the change while a fact is unknown (an `add` step whose lane cannot be named, or a `crate` step without the crate inventory), after one bullet that names the other steps that matched the path and passed it on; `--steps` prints each of those steps in full too, with its lanes and notes as nested bullets.
-`--json` prints a list with one object per path: `path`; `lanes` (null without a `[lanes]` table) with `alias`, `steps` and `widens`, each step with `step`, `id`, `pattern`, `kind`, `refs`, `lanes`, `then` (`decides`, `goes_on`, `may_go_on` or `may_widen`) and `unknown`; and `tests` with `starts`, `admitted_by`, `matched_rules`, `evidence`, `diagnostics`, `obligations`, `stages` and `rows`.
+`--json` prints a list with one object per path: `path`; `lanes` (null without a `[lanes]` table) with `alias`, `steps` and `widens`, each step with `step`, `id`, `pattern`, `kind`, `refs`, `lanes`, `then` (`decides`, `goes_on`, `may_go_on` or `may_widen`) and `unknown`; and `tests` with `starts`, `admitted_by`, `matched_rules`, `independent_unit` (the path's unit when `[units] independent` holds, else null), `evidence`, `diagnostics`, `obligations`, `stages` and `rows`.
 Its notes spell names as the policy writes them, without backticks.
 A target list is `"all"` when it holds every target.
 
@@ -147,7 +148,7 @@ The policy file has these tables:
 | Table           | What it holds                                                                                                                                                                                 |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `[admit]`       | Which changed files start a plan and which are admitted. See [Admission](#1-admission).                                                                                                       |
-| `[units]`       | `glob` finds the units, `ids` can rename them, and `tests`, `models`, `data` and `tests_beside` sort their files. `subset_from` names a selector. `testless` lists units with no test module. |
+| `[units]`       | `glob` finds the units, `ids` can rename them, `independent` declares that none imports another, and `tests`, `models`, `data` and `tests_beside` sort their files. `subset_from` names a selector. `testless` lists units with no test module. |
 | `[suites.<id>]` | One suite: its `variants`, its selector (`subset_from`), and `empty_ok`, `empty_ok_beside` and `subset_needs` for empty subsets.                                                              |
 | `[shared]`      | `paths`: code outside the units that any unit can import, so a change to it walks the graph and asks the selector.                                                                            |
 | `[run_all]`     | `paths`: files whose change runs every target, such as lock files or the policy itself.                                                                                                       |
@@ -172,6 +173,16 @@ When one unit directory lies inside another, a file belongs to the deepest unit 
 Every path list is a list of globs.
 `**` spans directories, and the last pattern that matches a path decides.
 So a `!` pattern removes what earlier patterns matched, and a later pattern adds it back.
+
+### Independent units
+
+`[units] independent = true` declares that no unit imports another, such as a directory of vendor plugins that each stand alone.
+A placed file of a unit then gives that unit `changed` and nothing more: the plan reads no graph and walks no importers, so a test file cascades nowhere, and a deleted file inside a unit widens nothing.
+Files outside the units keep their rules: a `[run_all]`, `[[inputs]]` or reach rule claims them as usual, and an unclaimed admitted file is still `uncertain` for every target.
+A deleted unit directory is no unit, so its deleted files are unclaimed and `uncertain`.
+The policy may not hold what would reach past a unit: a graph evidence source, `[shared]` paths, `[[imports]]` rows or a `contract = true` input.
+The key holds for every unit of the policy.
+`lanes` does not read it: the lanes take a unit's reach from their own evidence.
 
 ## How a plan is made
 
@@ -230,6 +241,7 @@ The edges only add importers. A row that names a unit with no directory writes n
 
 The plan walks importers in the graph when a non-isolated unit has a placed file, when an isolated unit's contract changed, when a reader of a `contract = true` input changed, or when a `[shared]` file changed.
 When a `[shared]` file changed too, any changed file of an isolated unit reaches its importers, contract or not.
+A policy of [independent units](#independent-units) never walks them: a unit's placed file gives it `changed` alone.
 The finer rules for test cascades, deletions, links and empty subsets are in [Edge cases](#edge-cases).
 
 ### 3. Trust
@@ -672,7 +684,8 @@ The planner does not read `[gates]`, so it changes no plan and no `policy_digest
 - a second graph or links evidence source, since `pick` reads only one of each;
 - a key it does not know in any table or row, since a misspelled rule or row condition would read as absent, and a value of the wrong type;
 - a glob that, less a leading `!`, is not a relative path spelled as git spells one: no leading `/`, and no empty, `.` or `..` segment. `[units] glob` takes no `!` pattern;
-- a `[lanes]` or `[gates]` table that `lanes` or `gates` would refuse.
+- a `[lanes]` or `[gates]` table that `lanes` or `gates` would refuse;
+- `[units] independent` beside a graph evidence source, `[shared]` paths, `[[imports]]` rows or a `contract = true` input.
 
 With `--root`, it also refuses an `[[inputs]]` or `[[imports]]` row that names a unit with no directory, and a `[units] ids` entry whose directory is no unit.
 It also warns, on standard error and with exit code 0, about each glob of `[admit]`, `[units] tests`, `models`, `data` and `tests_beside`, `[shared]`, `[run_all]`, `[[inputs]]`, the suites' `empty_ok` lists and the evidence triggers that matches no file git tracks under `--root`.
@@ -700,7 +713,7 @@ Without a `[shared]` change in the diff, it also needs at least one changed unit
 
 The graph describes the head tree, so no edge names a deleted module's importers.
 When the plan walks importers, a deleted file under a unit directory that the graph covers makes every unit `uncertain`, admitted or not. For a `watched` answer with `covers`, a file its exclusions leave out counts too, since other files can still import it.
-Without a walk a deletion widens nothing.
+Without a walk a deletion widens nothing, as in a policy of [independent units](#independent-units).
 
 ### Links
 

@@ -1091,7 +1091,8 @@ def test_watched_answer_plans_like_the_graph_it_states(name: str, tmp_path: Path
     plan, _ = CaseRun(translated, tmp_path / "format2").plan()
 
     for entry in (expected, plan):
-        entry["evidence"]["imports"].pop("sha256")
+        # A policy without a graph source, such as one whose units are independent, reads neither answer.
+        entry["evidence"].get("imports", {}).pop("sha256", None)
     assert plan == expected
 
 
@@ -1250,3 +1251,38 @@ def test_policy_that_names_a_model_builder_writes_no_plan(tmp_path: Path) -> Non
     (tmp_path / "diff.txt").write_text("M\tshared/core.py\n")
     assert Cli().run(argv) == EXIT_NO_PLAN
     assert not out.exists()
+
+
+# Edits that make the model policy one whose units stand alone: no graph and no [shared] code they import.
+INDEPENDENT = ['glob = ["apps/*", "libs/*"]', GLOB_WITH + "independent = true"]
+NO_SHARED = ['[shared]\npaths = ["shared/**", "templates/**"]\n\n', ""]
+NO_GRAPH = ['imports = { kind = "graph", file = "graph.json" }\n', ""]
+
+
+@pytest.mark.parametrize(
+    "edits,message",
+    [
+        ([INDEPENDENT, NO_SHARED], "walks no importers, so the policy cannot read a graph evidence source"),
+        ([INDEPENDENT, NO_GRAPH], r"walks no importers, so \[shared\] cannot name code"),
+        (
+            [
+                INDEPENDENT,
+                NO_SHARED,
+                NO_GRAPH,
+                ["[evidence]\n", '[[imports]]\nunit = "gamma"\nimports = ["delta"]\n\n[evidence]\n'],
+            ],
+            r"cannot hold \[\[imports\]\] rows",
+        ),
+        (
+            [INDEPENDENT, NO_SHARED, NO_GRAPH, ['units = ["gamma"]', 'units = ["gamma"]\ncontract = true']],
+            r"\[\[inputs\]\] 'apps/alpha/catalog/\*\*' cannot be a contract input",
+        ),
+        ([[INDEPENDENT[0], GLOB_WITH + 'independent = "yes"']], "independent must be true or false"),
+    ],
+    ids=["graph", "shared", "imports", "contract-input", "not-a-bool"],
+)
+def test_independent_units_refuse_what_would_reach_past_them(
+    edits: list[list[str]], message: str, tmp_path: Path
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        ConfigReader(edited_policy(MODEL_REPO / "postmono.toml", edits, tmp_path)).read()
