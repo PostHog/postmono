@@ -8,6 +8,8 @@ from postmono.readers import (
     NOT_ASSIGNED,
     CargoBuild,
     CargoManifests,
+    LockfileReach,
+    LockfileSide,
     PytestCommandLines,
     PytestConfigReader,
     PytestTargets,
@@ -19,6 +21,10 @@ from postmono.readers import (
     WorkflowInputsReader,
     WorkflowText,
     literal_assignment,
+    lockfile_reach,
+    parse_lockfile,
+    unchanged_lockfile_reach,
+    workspace_links,
 )
 
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
@@ -273,3 +279,144 @@ def test_workflow_text_keeps_a_job_with_its_comments_and_refuses_an_ambiguous_on
     assert WorkflowText("ci.yml", text).job("a") == ["    a:", "        # marker", "        steps: []"]
     with pytest.raises(ReaderError, match="0 jobs named 'c'"):
         WorkflowText("ci.yml", text).job("c")
+
+
+# --- pnpm ---
+
+LOCKFILE = """lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    devDependencies:
+      prettier:
+        specifier: 3.0.0
+        version: 3.0.0
+
+  web:
+    dependencies:
+      left-pad:
+        specifier: ^1.0.0
+        version: 1.0.0
+      '@example/shared':
+        specifier: workspace:*
+        version: link:../common/shared
+
+  common/shared:
+    dependencies:
+      '@example/util':
+        specifier: workspace:*
+        version: link:../util
+
+  common/util: {}
+
+packages:
+
+  left-pad@1.0.0:
+    resolution: {integrity: sha512-a}
+
+  left-pad@1.1.0:
+    resolution: {integrity: sha512-b}
+
+  prettier@3.0.0:
+    resolution: {integrity: sha512-c}
+
+  prettier@3.1.0:
+    resolution: {integrity: sha512-d}
+
+snapshots:
+
+  left-pad@1.0.0: {}
+
+  left-pad@1.1.0: {}
+
+  prettier@3.0.0: {}
+
+  prettier@3.1.0: {}
+"""
+WORKSPACE = "packages:\n  - web\n  - common/*\ncatalog:\n  left-pad: ^1.0.0\n"
+UNKNOWN_LINK = LOCKFILE.replace("link:../common/shared", "link:../elsewhere")
+BOOTED = f"""---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    packageManagerDependencies:
+      pnpm:
+        specifier: 12.0.0
+        version: 12.0.0
+
+---
+{LOCKFILE}"""
+EVERYTHING = LockfileReach(everything=True)
+
+
+@pytest.mark.parametrize(
+    "base_lockfile, lockfile, workspace, expected",
+    [
+        (LOCKFILE, LOCKFILE, WORKSPACE, LockfileReach(everything=False)),
+        (UNKNOWN_LINK, UNKNOWN_LINK, WORKSPACE, None),
+        (LOCKFILE, LOCKFILE, WORKSPACE.replace("^1.0.0", "^1.1.0"), LockfileReach(everything=False)),
+        (LOCKFILE, LOCKFILE, WORKSPACE.replace("  - common/*\n", ""), EVERYTHING),
+        (
+            LOCKFILE,
+            LOCKFILE.replace("version: 1.0.0", "version: 1.1.0"),
+            WORKSPACE,
+            LockfileReach(False, ("left-pad",)),
+        ),
+        (
+            LOCKFILE,
+            LOCKFILE.replace("version: 3.0.0", "version: 3.1.0"),
+            WORKSPACE,
+            LockfileReach(False, ("prettier",)),
+        ),
+        (LOCKFILE, UNKNOWN_LINK, WORKSPACE, None),
+        (BOOTED, BOOTED, WORKSPACE, LockfileReach(everything=False)),
+        (BOOTED, BOOTED.replace("12.0.0", "12.1.0"), WORKSPACE, EVERYTHING),
+    ],
+    ids=[
+        "unchanged",
+        "unchanged-unknown-link",
+        "catalog-only",
+        "workspace-packages",
+        "importer-dependency",
+        "root-only-dependency",
+        "unknown-link",
+        "unchanged-boot-document",
+        "pnpm-version",
+    ],
+)
+def test_lockfile_reach_compares_two_revisions(
+    base_lockfile: str, lockfile: str, workspace: str, expected: LockfileReach | None
+) -> None:
+    base = LockfileSide(parse_lockfile(base_lockfile), WORKSPACE)
+    head = LockfileSide(parse_lockfile(lockfile), workspace)
+    assert lockfile_reach(base, head, "web") == expected
+    if base_lockfile == lockfile and workspace == WORKSPACE:
+        assert unchanged_lockfile_reach(head, "web") == expected
+
+
+@pytest.mark.parametrize("terminator", ["\r", "\u2028", "\u2029"])
+def test_a_lockfile_with_a_line_terminator_pnpm_never_writes_is_unreadable(terminator: str) -> None:
+    padded_key = "  a" + ": " * 20_000 + terminator
+
+    assert parse_lockfile(LOCKFILE) is not None
+    assert parse_lockfile(f"{LOCKFILE}{padded_key}\n") is None
+
+
+@pytest.mark.parametrize("glob", ["'**/**/**/zzz'", "'a?b?c?d'"])
+def test_a_workspace_glob_with_too_many_wildcards_is_unreadable(glob: str) -> None:
+    workspace = WORKSPACE.replace("  - common/*\n", f"  - common/*\n  - {glob}\n")
+
+    assert unchanged_lockfile_reach(LockfileSide(parse_lockfile(LOCKFILE), WORKSPACE), "web") == LockfileReach(False)
+    assert unchanged_lockfile_reach(LockfileSide(parse_lockfile(LOCKFILE), workspace), "web") is None
+
+
+def test_workspace_links_follow_links_from_the_importer() -> None:
+    lockfile = parse_lockfile(LOCKFILE)
+    assert workspace_links(lockfile, "web") == {
+        "common/shared": {"@example/shared"},
+        "common/util": {"@example/shared"},
+    }
+    assert workspace_links(lockfile, "missing") is None
