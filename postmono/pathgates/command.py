@@ -24,8 +24,10 @@ MANIFEST = "Cargo.toml"
 # The policy file a model is built from, at the repo root.
 POLICY_FILE = "postmono.toml"
 GATES = "gates"
-# The tables of a policy that the planner reads, and `[model]`, which names the builder of one.
-PLANNER_TABLES = (*(key for key in TOP_LEVEL_KEYS if key != GATES), "model")
+PLANS = "plans"
+# The tables of a policy that the planner reads, and `[model]`, which names the builder of one. `[plans]` holds
+# policies of their own, which the gates read beside the main one.
+PLANNER_TABLES = (*(key for key in TOP_LEVEL_KEYS if key not in (GATES, PLANS)), "model")
 
 
 class PolicyFile:
@@ -47,12 +49,12 @@ class PolicyFile:
 
     def gates_only(self) -> bool:
         """Whether the policy holds no table the planner reads, as for a repo that adopts only the path gates. Such a
-        policy has no glob lists of its own, and `pick` and `check` refuse it. A key that is no policy table is refused
-        here, since a misspelled `[gates]` would read as absent."""
+        policy has no glob lists of its own, though its plans may, and `pick` and `check` refuse it without `--plan`.
+        A key that is no policy table is refused here, since a misspelled `[gates]` would read as absent."""
         data = self.data()
         if any(key in data for key in PLANNER_TABLES):
             return False
-        unknown = sorted(key for key in data if key != GATES)
+        unknown = sorted(key for key in data if key not in (GATES, PLANS))
         if unknown:
             raise ConfigError(f"{self.path} has unknown keys {', '.join(unknown)}")
         return True
@@ -61,11 +63,30 @@ class PolicyFile:
         reader = ConfigReader(self.path)
         return reader.read_model() if self.model else reader.read()
 
-    def path_globs(self, config: Config) -> tuple[tuple[str, tuple[str, ...]], ...]:
-        """The glob lists of the policy and of its `[lanes]` table, each label once."""
+    def plans(self) -> dict[str, Config]:
+        """Each plan by its id. A plan that names a `[model]` builder of its own is left out: its derived lists exist
+        only in the model built from it."""
+        reader = ConfigReader(self.path)
+        data = self.data()
+        plans: dict[str, Config] = {}
+        for plan_id in reader.plan_ids(data):
+            if reader.plan_builder(data, plan_id) is not None:
+                continue
+            plans[plan_id] = reader.read_model(plan_id) if self.model else reader.read(plan_id)
+        return plans
+
+    def plan_globs(self) -> tuple[tuple[str, tuple[str, ...]], ...]:
+        """The glob lists of each plan, labeled `[plans.<id>] <label>`."""
+        return tuple(labeled for plan in self.plans().values() for labeled in plan.path_globs)
+
+    def path_globs(self, config: Config | None) -> tuple[tuple[str, tuple[str, ...]], ...]:
+        """The glob lists of the main policy, of its `[lanes]` table and of its plans, each label once. A gates-only
+        policy has no main policy and no lanes."""
+        if config is None:
+            return self.plan_globs()
         lanes = LaneModelReader(self.path).read_declared(model=self.model)
         lane_globs = lanes.path_globs if lanes is not None else ()
-        return tuple(dict.fromkeys((*config.path_globs, *lane_globs)))
+        return tuple(dict.fromkeys((*config.path_globs, *lane_globs, *self.plan_globs())))
 
     def settings(self, labels: list[str]) -> GateSettings | None:
         return GateSettingsReader(labels).read(self.data())
@@ -218,7 +239,7 @@ class GatesCommand:
 
     def _settings(self) -> tuple[tuple[tuple[str, tuple[str, ...]], ...], GateSettings]:
         """The policy's glob lists and its `[gates]` settings."""
-        policy_globs = () if self.policy.gates_only() else self.policy.path_globs(self.policy.config())
+        policy_globs = self.policy.path_globs(None if self.policy.gates_only() else self.policy.config())
         settings = self.policy.settings([label for label, _ in policy_globs])
         if settings is None:
             raise ConfigError(f"{self.policy.path} has no [gates] table")

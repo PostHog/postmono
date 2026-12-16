@@ -1,5 +1,6 @@
 import json
 from dataclasses import dataclass, replace
+from pathlib import PurePosixPath
 from typing import Any
 
 from postmono.config import KINDS, UNITS_GROUP, Config, ConfigError, DeferRow, RowContext, Stage, Suite
@@ -152,7 +153,11 @@ class ObligationBuilder:
         self.placed_by: dict[str, str] = {}
         self.shared_changed = False
         self.triggered: dict[str, list[str]] = {}
+        # The changed files each unit reads through a `contract = true` [[inputs]] row, which count as its contract.
+        self.contract_inputs: dict[str, list[str]] = {}
         self.importers_walked = False
+        self.unit_directories = frozenset(unit.directory for unit in inventory.units)
+        self.unit_glob_set = GlobSet(config.unit_globs)
 
     def build(self) -> Obligations:
         self.admitted = [file for file in self.changes.files if self.config.admits(file)]
@@ -163,6 +168,7 @@ class ObligationBuilder:
             self._place(file, unit_files, shared_files, data_applies=True)
         self._join(unit_files, shared_files)
         self._links(unit_files, shared_files)
+        self._place_contract_inputs(unit_files)
         for file in self.unclaimed:
             self._uncertain_all(Cause.UNCLAIMED_FILE, file, [file])
         tests_only = self._tests_only(unit_files, shared_files)
@@ -176,6 +182,27 @@ class ObligationBuilder:
         self._trust()
         return self.obligations
 
+    def _in_a_deleted_unit(self, file: str) -> bool:
+        """Whether the deepest directory above `file` that a unit glob matches is no unit any more, as when a change
+        deleted a unit nested in another. Its files would otherwise fall to the outer unit."""
+        directory = PurePosixPath(file).parent
+        while str(directory) != ".":
+            if self.unit_glob_set.match(str(directory)):
+                return str(directory) not in self.unit_directories
+            directory = directory.parent
+        return False
+
+    def _deleted_with_its_unit(self, file: str) -> bool:
+        """Whether a policy of independent units lost the unit of this deleted file. Nothing names what read a whole
+        unit, so the file widens every target, and it belongs to no unit: not to an outer unit it was nested in."""
+        return self.config.independent and file in self.changes.deleted and self._in_a_deleted_unit(file)
+
+    def owner(self, file: str) -> str | None:
+        """The unit that owns a changed file, or None."""
+        if self._deleted_with_its_unit(file):
+            return None
+        return self.inventory.owner_of(file)
+
     def models_changed(self) -> bool:
         """Whether any changed file of the diff, admitted or not, is a model file that `[units] models` names."""
         return any(self._is_model_file(file) for file in self.changes.files)
@@ -184,7 +211,7 @@ class ObligationBuilder:
         """Whether the diff changed a file that belongs to no unit and matches neither `[units] data` nor
         `[units] tests_beside`, admitted or not. Such a file can reach any target by a path no evidence names."""
         for file in self.changes.files:
-            if self.inventory.owner_of(file) is not None:
+            if self.owner(file) is not None:
                 continue
             if self.config.data.match(file) or self.config.tests_beside.match(file):
                 continue
@@ -220,7 +247,11 @@ class ObligationBuilder:
 
     def _place(self, file: str, unit_files: dict[str, list[str]], shared_files: list[str], data_applies: bool) -> None:
         claimed = self._claim_by_rules(file)
-        owner = self.inventory.owner_of(file)
+        if self._deleted_with_its_unit(file):
+            witness = f"{file} is deleted with its unit, and nothing names what read that unit"
+            self._uncertain_all(Cause.DELETED_UNDER_UNIT, file, [witness])
+            return
+        owner = self.owner(file)
         if owner is not None:
             claimed = True
             self.obligations.add(owner, "changed", [file])
@@ -273,7 +304,11 @@ class ObligationBuilder:
             if owner is not None and graph.usable() and outside_contract:
                 # An isolated unit's contract is its watched set. The planner this policy replaced lets a link outside
                 # that set run the unit and no more. A watched link is a contract change, which the placement below
-                # gives it.
+                # gives it. The policy's own rules still claim the link's path, so a reader that a row names, such as
+                # one that builds the path in, is not left out.
+                # A rule can place the path as a reader's file, so the test cascade judges it by the paths it stands for.
+                self.link_sources.setdefault(change.path, set()).add(change.changed)
+                self._claim_by_rules(change.path)
                 self.obligations.add(owner, "changed", [change.path])
                 continue
             # `data` keeps a file from cascading because only its unit and the [[inputs]] readers read it. That does
@@ -294,13 +329,29 @@ class ObligationBuilder:
                 if unit not in self.unit_ids:
                     raise ConfigError(f"[[inputs]] names {unit!r}, which is no unit directory")
                 self.obligations.add(unit, "input", [file])
+                if rule.contract:
+                    self.contract_inputs.setdefault(unit, []).append(file)
         for source in self.config.evidence_of_kind("reach"):
             if source.triggers.match(file):
                 claimed = True
                 self.triggered.setdefault(source.name, []).append(file)
         return claimed
 
+    def _place_contract_inputs(self, unit_files: dict[str, list[str]]) -> None:
+        """Places each changed file of a `contract = true` [[inputs]] row as a file of each unit that reads it.
+
+        The reader builds the file into what its importers use, as code that embeds it at compile time does, so a
+        change to it reaches the importers as a change to the reader's contract does. A file `[units] data` matches
+        still cascades from its readers here: the row asks for it, and only its owner skips the cascade.
+        """
+        for unit, files in sorted(self.contract_inputs.items()):
+            placed = unit_files.setdefault(unit, [])
+            placed += [file for file in dict.fromkeys(files) if file not in placed]
+
     def _may_stand_beside_tests(self, unit_file: str) -> bool:
+        # A `contract = true` row says its path is built into its readers, so a test-shaped name does not make it a test.
+        if any(unit_file in files for files in self.contract_inputs.values()):
+            return False
         if self.config.tests.match(unit_file):
             return True
         sources = self.link_sources.get(unit_file, {unit_file})
@@ -325,7 +376,7 @@ class ObligationBuilder:
         if not any(self.config.tests.match(file) for file in files):
             return False
         for file in self.changes.files:
-            if self.inventory.owner_of(file) is not None and self.config.tests.match(file):
+            if self.owner(file) is not None and self.config.tests.match(file):
                 continue
             if self.config.data.match(file) or self.config.tests_beside.match(file):
                 continue
@@ -336,6 +387,10 @@ class ObligationBuilder:
         return "model_cascade" if self.config.models.match(file) else "unit_cascade"
 
     def _unit_cascade(self, owner: str, files: list[str], shared_changed: bool, tests_only: bool) -> None:
+        if self.config.independent:
+            # The policy declares that no unit imports another, so the unit's `changed` is all its files ask for. No
+            # graph is read and no importer is walked, so a deleted file widens nothing either (`_deleted`).
+            return
         graph = self.evidence.graph
         if not graph.usable():
             self._uncertain_all(Cause.GRAPH_UNUSABLE, self._source_name("graph"), files)
@@ -365,10 +420,14 @@ class ObligationBuilder:
         # The watched set comes from the head tree, so it cannot name a deleted file. Every deleted file of the unit,
         # a test file included, counts as a contract change, which is what turbo-discover.js does for a product. A
         # watched test file counts too: turbo-discover.js counts any changed file in the watched set, tests included.
+        contract_inputs = self.contract_inputs.get(owner, [])
         contract = [
             file
             for file in files
-            if file in self.changes.deleted or file in watched or (file in code and not graph.covers.match(file))
+            if file in self.changes.deleted
+            or file in watched
+            or file in contract_inputs
+            or (file in code and not graph.covers.match(file))
         ]
         for file in contract:
             for suite_id in self.suite_ids:
@@ -423,7 +482,7 @@ class ObligationBuilder:
                 if file in self.changes.deleted:
                     return False
                 continue
-            if self.inventory.owner_of(file) is not None:
+            if self.owner(file) is not None:
                 continue
             if suite.empty_ok_beside.match(file) and not self.config.admits(file):
                 continue
@@ -597,7 +656,7 @@ class FileReport:
         rules += [f"inputs:{rule.path}" for rule in config.inputs if rule.paths.match(file)]
         if config.shared.match(file):
             rules.append("shared")
-        owner = self.builder.inventory.owner_of(file)
+        owner = self.builder.owner(file)
         if owner is not None:
             rules.append(f"unit:{owner}")
         named = (
@@ -769,8 +828,26 @@ class Planner:
             selectors[name] = selector
         return replace(evidence, graph=graph, selectors=selectors)
 
+    def _with_declared_imports(self, evidence: EvidenceSet) -> EvidenceSet:
+        """Adds each [[imports]] edge to the graph's imports, for an importer the graph cannot see.
+
+        The edges only add importers, so they can only add obligations. A row that names a unit with no directory is a
+        policy bug, like an [[inputs]] row that does, so it writes no plan.
+        """
+        if not self.config.imports:
+            return evidence
+        known = set(self.inventory.ids)
+        imports = {unit: set(imported) for unit, imported in evidence.graph.imports.items()}
+        for rule in self.config.imports:
+            unknown = sorted({rule.unit, *rule.imports} - known)
+            if unknown:
+                raise ConfigError(f"[[imports]] {rule.unit!r} names {', '.join(unknown)}, which is no unit directory")
+            imports.setdefault(rule.unit, set()).update(rule.imports)
+        merged = {unit: frozenset(imported) for unit, imported in imports.items()}
+        return replace(evidence, graph=replace(evidence.graph, imports=merged))
+
     def plan(self) -> dict[str, Any]:
-        self.evidence = self._bound_to_inventory(self.evidence)
+        self.evidence = self._with_declared_imports(self._bound_to_inventory(self.evidence))
         try:
             stage = self.config.stage(self.facts.stage)
         except ConfigError as error:

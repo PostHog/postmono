@@ -109,10 +109,12 @@ class ExplainMarkdown:
     # The steps shown without `--steps`: each can decide the lanes alone, a widening step while a fact is unknown.
     SHOWN = ("decides", "may_widen")
 
-    def __init__(self, explanation: dict[str, Any], steps: bool) -> None:
+    def __init__(self, explanation: dict[str, Any], steps: bool, plan: str | None = None) -> None:
         self.explanation = explanation
         # Print every lane step the path matched, not only the one that decides.
         self.steps = steps
+        # The plan the tests come from, whose policy holds no lanes.
+        self.plan = plan
         self.style = NameStyle(markdown=True)
 
     def _targets(self, targets: str | list[str]) -> str:
@@ -141,6 +143,8 @@ class ExplainMarkdown:
     def _lanes(self, lanes: dict[str, Any] | None) -> list[str]:
         name = self.style.name
         lines = ["**Lanes**", ""]
+        if self.plan is not None:
+            return [*lines, f"- plan {name(self.plan)} holds no lanes: run without {name('--plan')} to see them"]
         if lanes is None:
             return [*lines, f"- the policy has no {name('[lanes]')} table"]
         alias = lanes["alias"]
@@ -204,6 +208,9 @@ class ExplainMarkdown:
     def _tests(self, tests: dict[str, Any]) -> list[str]:
         name = self.style.name
         lines = ["**Tests**", "", self._admission(tests)]
+        if tests["independent_unit"] is not None:
+            independent = name("[units] independent")
+            lines.append(f"- {independent}: no other unit imports {name(tests['independent_unit'])}")
         lines += self._evidence(tests["evidence"])
         lines += [self._diagnostic(record) for record in tests["diagnostics"]]
         for obligation in tests["obligations"]:
@@ -289,6 +296,7 @@ class Cli:
         pick = commands.add_parser("pick", help="write the test plan for a change")
         pick.add_argument("--root", type=Path, default=Path("."), help="repository root (default: .)")
         self._policy_arguments(pick)
+        self._plan_argument(pick)
         pick.add_argument(
             "--evidence-dir",
             type=Path,
@@ -326,6 +334,7 @@ class Cli:
         explain = commands.add_parser("explain", help="say which rules decide each path, and what each stage does")
         explain.add_argument("--root", type=Path, default=Path("."), help="repository root (default: .)")
         self._policy_arguments(explain)
+        self._plan_argument(explain)
         explain.add_argument(
             "--evidence-dir",
             type=Path,
@@ -339,6 +348,7 @@ class Cli:
         check = commands.add_parser("check", help="check the policy file")
         check.add_argument("--root", type=Path, help="repository root; also checks every [[inputs]] unit exists")
         self._policy_arguments(check)
+        self._plan_argument(check)
         compare = commands.add_parser(
             "compare", help="plan a branch's recent commits with two engines and report every plan that differs"
         )
@@ -352,6 +362,7 @@ class Cli:
             policy = compare.add_mutually_exclusive_group(required=True)
             policy.add_argument(f"--{side}-model", type=Path, help=f"the model the {side} engine plans with")
             policy.add_argument(f"--{side}-config", type=Path, help=f"the policy file the {side} engine plans with")
+        self._plan_argument(compare)
         compare.add_argument(
             "--jobs", type=positive, default=os.cpu_count() or 4, help="picks to run at once (default: the CPUs)"
         )
@@ -372,13 +383,17 @@ class Cli:
         policy.add_argument("--config", type=Path, help="policy file (default: <root>/postmono.toml)")
         policy.add_argument("--model", type=Path, help="a model built from the policy file, as JSON")
 
+    def _plan_argument(self, command: argparse.ArgumentParser) -> None:
+        command.add_argument("--plan", help="plan with the [plans.<id>] table of the policy instead of its main tables")
+
     def _policy_path(self, args: argparse.Namespace) -> Path:
         return args.model or args.config or (args.root or Path(".")) / "postmono.toml"
 
     def _config(self, args: argparse.Namespace) -> Config:
+        plan = getattr(args, "plan", None)
         if args.model is not None:
-            return ConfigReader(args.model).read_model()
-        return ConfigReader(self._policy_path(args)).read()
+            return ConfigReader(args.model).read_model(plan)
+        return ConfigReader(self._policy_path(args)).read(plan)
 
     def _lane_model(self, args: argparse.Namespace) -> LaneModel | None:
         """The [lanes] table, or None when the policy has none."""
@@ -397,28 +412,52 @@ class Cli:
             return [f"could not list the files git tracks under {root}, so no glob was matched against them"]
         return checker.unmatched_globs(tracked)
 
+    def _check_root(self, config: Config, root: Path, where: str) -> None:
+        """The checks that need the repo: every unit a row names has a directory, and the globs match tracked files.
+        `where` names the plan first, as its parse errors do."""
+        checker = ConfigChecker(config)
+        try:
+            inventory = Inventory.scan(root, config)
+            checker.check_units(inventory.ids)
+            checker.check_unit_ids([unit.directory for unit in inventory.units])
+        except ConfigError as error:
+            raise ConfigError(f"{where}{error}") from error
+        for warning in self._glob_warnings(checker, root):
+            sys.stderr.write(f"postmono: warning: {where}{warning}\n")
+
     def _check(self, args: argparse.Namespace) -> int:
         config = self._config(args)
-        # A broken [lanes] table makes `lanes` exit 2 and the merge queue claim every lane, so check refuses it here.
-        self._lane_model(args)
-        # A broken [gates] table makes `gates` exit 2, so check refuses it too.
-        policy = PolicyFile(self._policy_path(args), model=args.model is not None)
-        policy.settings([label for label, _ in policy.path_globs(config)])
+        where = "" if args.plan is None else f"[plans.{args.plan}] "
+        plans: dict[str, Config] = {}
+        # A plan holds neither lanes nor gates: those are the main policy's, which a run without --plan checks.
+        if args.plan is None:
+            # A broken [lanes] table makes `lanes` exit 2 and the merge queue claim every lane, so check refuses it.
+            self._lane_model(args)
+            # A broken [gates] table makes `gates` exit 2, so check refuses it too. Its labels name each plan's glob
+            # lists, so this reads every plan that names no builder of its own, and checks those plans as well.
+            policy = PolicyFile(self._policy_path(args), model=args.model is not None)
+            policy.settings([label for label, _ in policy.path_globs(config)])
+            plans = policy.plans()
         if args.root is not None:
-            checker = ConfigChecker(config)
-            checker.check_units(Inventory.scan(args.root, config).ids)
-            for warning in self._glob_warnings(checker, args.root):
-                sys.stderr.write(f"postmono: warning: {warning}\n")
-        sys.stdout.write(f"{self._policy_path(args)}: ok\n")
+            self._check_root(config, args.root, where)
+            for plan_id, plan in plans.items():
+                self._check_root(plan, args.root, f"[plans.{plan_id}] ")
+        sys.stdout.write(f"{self._policy_path(args)} {where}".rstrip() + ": ok\n")
         return 0
 
     def _compare(self, args: argparse.Namespace) -> int:
         old_policy = args.old_model or args.old_config
         new_policy = args.new_model or args.new_config
         old = Engine(
-            args.old_engine.resolve(), old_policy.resolve(), args.old_root.resolve(), args.old_model is not None
+            args.old_engine.resolve(),
+            old_policy.resolve(),
+            args.old_root.resolve(),
+            args.old_model is not None,
+            args.plan,
         )
-        new = Engine(args.new_engine.resolve(), new_policy.resolve(), args.root.resolve(), args.new_model is not None)
+        new = Engine(
+            args.new_engine.resolve(), new_policy.resolve(), args.root.resolve(), args.new_model is not None, args.plan
+        )
         try:
             report = EngineComparison(args.root, args.base, args.commits, old, new, args.jobs).compare()
         except subprocess.CalledProcessError as error:
@@ -464,7 +503,7 @@ class Cli:
         tracked = TrackedFiles().under(root)
         if not tracked:
             raise InputError(f"git lists no tracked file under {root}, so the units of [units] cannot be listed")
-        return Inventory.discover(Inventory.directories(root, model.unit_globs), tracked, frozenset())
+        return Inventory.discover(Inventory.directories(root, model.unit_globs), tracked, frozenset(), model.unit_ids)
 
     def _lanes(self, args: argparse.Namespace) -> int:
         root: Path = args.root
@@ -490,7 +529,8 @@ class Cli:
                 raise InputError(f"path {path!r} is no relative path inside the repo")
         root: Path = args.root
         config = self._config(args)
-        model = self._lane_model(args)
+        # The lanes cover the whole repo, so they belong to the main policy and not to a plan.
+        model = self._lane_model(args) if args.plan is None else None
         inventory = Inventory.scan(root, config)
         lanes = None if model is None else LaneExplainer(model, NameStyle(markdown=not args.json), inventory)
         files = EvidenceDirectory(args.evidence_dir, root).read(config)
@@ -501,7 +541,9 @@ class Cli:
         if args.json:
             sys.stdout.write(json.dumps(explanations, indent=2, sort_keys=True) + "\n")
             return 0
-        blocks = ["\n".join(ExplainMarkdown(explanation, args.steps).lines()) for explanation in explanations]
+        blocks = [
+            "\n".join(ExplainMarkdown(explanation, args.steps, args.plan).lines()) for explanation in explanations
+        ]
         sys.stdout.write("\n\n".join(blocks) + "\n")
         return 0
 

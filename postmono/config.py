@@ -34,13 +34,42 @@ FULL_PASS_FACT = "full_pass"
 ROW_NAME = re.compile(r"[a-z][a-z0-9_-]*")
 MODEL_KEYS = ("builder",)
 # [lanes] is LaneModelReader's, which checks it as strictly when `postmono lanes` reads it. [gates] is read as
-# strictly by `postmono gates`. `postmono check` checks both.
-TOP_LEVEL_KEYS = ("admit", "units", "suites", "shared", "run_all", "inputs", "evidence", "stages", "lanes", "gates")
+# strictly by `postmono gates`. `postmono check` checks both. [plans] holds named policies of their own, which
+# `--plan` reads instead of the tables above.
+TOP_LEVEL_KEYS = (
+    "admit",
+    "units",
+    "suites",
+    "shared",
+    "run_all",
+    "inputs",
+    "imports",
+    "evidence",
+    "stages",
+    "lanes",
+    "gates",
+    "plans",
+)
+# A plan is one policy: the planner's tables, and `[model]` when the repo builds it. The lanes and the gates cover the
+# whole repo, so they stay in the main policy, and a plan holds no plans.
+PLAN_KEYS = (
+    "admit",
+    "units",
+    "suites",
+    "shared",
+    "run_all",
+    "inputs",
+    "imports",
+    "evidence",
+    "stages",
+    "model",
+)
 ADMIT_KEYS = ("paths", "start_only", "runtime", "joins")
-UNITS_KEYS = ("glob", "tests", "models", "data", "tests_beside", "subset_from", "testless")
+UNITS_KEYS = ("glob", "ids", "independent", "tests", "models", "data", "tests_beside", "subset_from", "testless")
 SUITE_KEYS = ("variants", "subset_from", "empty_ok", "empty_ok_beside", "subset_needs")
 PATHS_KEYS = ("paths",)
-INPUT_KEYS = ("path", "units")
+INPUT_KEYS = ("path", "units", "contract")
+IMPORT_KEYS = ("unit", "imports")
 EVIDENCE_KEYS = ("kind", "file", "triggers")
 STAGE_KEYS = ("name", "defer", "after_full_pass", "everything")
 ROW_KEYS = (
@@ -140,6 +169,16 @@ class InputRule:
     path: str
     paths: GlobSet
     units: tuple[str, ...]
+    # The path is part of each reader's contract, so a change to it also reaches the readers' importers.
+    contract: bool
+
+
+@dataclass(frozen=True)
+class ImportRule:
+    """Import edges the graph evidence cannot see: `unit` imports each of `imports`."""
+
+    unit: str
+    imports: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -158,6 +197,10 @@ class Config:
     runtime: GlobSet
     joins: GlobSet
     unit_globs: tuple[str, ...]
+    # The id of each unit directory named here, in place of the directory's own name.
+    unit_ids: dict[str, str]
+    # Every unit is isolated by declaration: a change inside one runs that unit alone and walks no importers.
+    independent: bool
     tests: GlobSet
     models: GlobSet
     data: GlobSet
@@ -169,6 +212,7 @@ class Config:
     shared: GlobSet
     run_all: GlobSet
     inputs: tuple[InputRule, ...]
+    imports: tuple[ImportRule, ...]
     evidence: tuple[EvidenceSource, ...]
     stages: tuple[Stage, ...]
     # Every list of repo path globs the policy holds, as `(label, patterns)`, in the order the reader read them.
@@ -293,6 +337,23 @@ class TableReader:
             raise ConfigError(f"[units] glob cannot exclude, but names {', '.join(excludes)}")
         return tuple(patterns)
 
+    def _unit_ids(self, units: dict[str, Any], unit_globs: tuple[str, ...]) -> dict[str, str]:
+        """`[units] ids`: the id of each unit directory it names, which pick and lanes both use in place of the
+        directory's own name. A directory no unit glob matches is refused, since its entry would name no unit."""
+        ids = units.get("ids", {})
+        if not isinstance(ids, dict) or not all(isinstance(unit_id, str) for unit_id in ids.values()):
+            raise ConfigError("[units] ids must map unit directories to ids")
+        globs = GlobSet(unit_globs)
+        for directory, unit_id in ids.items():
+            if not is_repo_path(directory):
+                raise ConfigError(f"[units] ids names {directory!r}, which is no relative path inside the repo")
+            if not globs.match(directory):
+                raise ConfigError(f"[units] ids names {directory!r}, which no [units] glob matches")
+            # An id is a target name in the plan and part of a lane name, so it must be one name.
+            if not is_plain_name(unit_id):
+                raise ConfigError(f"[units] ids gives {directory!r} the id {unit_id!r}, which is no plain name")
+        return dict(ids)
+
 
 class ConfigReader(TableReader):
     """Reads the policy, postmono.toml or a model built from it, and refuses any policy the planner could not honor.
@@ -300,6 +361,10 @@ class ConfigReader(TableReader):
     A model is the same tables as JSON. A repo whose policy file holds only decisions, with the rest read from the
     repo, names the command that builds the model in a `[model]` table, and `read` refuses that file: planning from
     it would leave every derived list empty.
+
+    `[plans.<id>]` holds a named plan, a policy of its own in the same file. Reading a plan reads its table alone, so
+    the main policy's `[model]` does not stop it, and a plan that names its own `[model]` builder is refused the same
+    way.
 
     A key the reader does not know is refused too. A misspelled key would read as absent, and an absent rule or row
     condition narrows the plan.
@@ -315,20 +380,86 @@ class ConfigReader(TableReader):
         except OSError as error:
             raise ConfigError(f"cannot read {self.path}: {error}") from error
 
-    def read(self) -> Config:
+    def _checked(self, data: dict[str, Any], digest: str) -> Config:
+        config = self._build(data, digest)
+        ConfigChecker(config).check()
+        return config
+
+    def plan_ids(self, data: dict[str, Any]) -> list[str]:
+        """The ids of the file's plans. Each must be a table with a plain lowercase id, since a misspelled plan would
+        never be read."""
+        plans = self._table(data, "plans", "[plans]")
+        for plan_id, table in plans.items():
+            if not ROW_NAME.fullmatch(plan_id):
+                raise ConfigError(f"[plans.{plan_id}] id must be lowercase letters, digits, `-` or `_`")
+            if not isinstance(table, dict):
+                raise ConfigError(f"[plans.{plan_id}] must be a table")
+        return sorted(plans)
+
+    def _refuse_builder(self, table: dict[str, Any], where: str, what: str) -> None:
+        """Refuses a policy that names a `[model]` builder: planning from its decisions alone would leave every
+        derived list empty."""
+        if "model" not in table:
+            return
+        model = self._table(table, "model", where)
+        self._keys(model, MODEL_KEYS, where)
+        builder = self._optional_name(model, "builder", where) or "its model builder"
+        raise ConfigError(f"{what}: build the model with `{builder}` and pass --model")
+
+    def plan_builder(self, data: dict[str, Any], plan_id: str) -> str | None:
+        """The builder that the plan's own `[model]` names, or None when it names none. A key the plan does not know
+        is refused, a misspelled builder key too, so a reader that skips built plans never skips a broken one."""
+        where = f"[plans.{plan_id}]"
+        table = data["plans"][plan_id]
+        self._keys(table, PLAN_KEYS, where)
+        if "model" not in table:
+            return None
+        model = self._table(table, "model", f"{where} model")
+        self._keys(model, MODEL_KEYS, f"{where} model")
+        return self._optional_name(model, "builder", f"{where} model") or "its model builder"
+
+    def _main(self, data: dict[str, Any], raw: bytes) -> Config:
+        plan_ids = self.plan_ids(data)
+        if plan_ids and "units" not in data:
+            raise ConfigError(f"{self.path} holds only plans, so name one with --plan: {', '.join(plan_ids)}")
+        return self._checked(data, "sha256:" + hashlib.sha256(raw).hexdigest())
+
+    def _plan(self, data: dict[str, Any], plan_id: str) -> Config:
+        """The plan `plan_id` names, read from its table alone and checked as a policy file is."""
+        plan_ids = self.plan_ids(data)
+        if plan_id not in plan_ids:
+            named = ", ".join(plan_ids) or "none"
+            raise ConfigError(f"{self.path} has no plan {plan_id!r}; its plans: {named}")
+        where = f"[plans.{plan_id}]"
+        table = data["plans"][plan_id]
+        builder = self.plan_builder(data, plan_id)
+        if builder is not None:
+            raise ConfigError(
+                f"plan {plan_id!r} holds decisions only: build the model with `{builder}` and pass --model"
+            )
+        # The plan's own tables, so an edit elsewhere in the file leaves its digest, as the lanes' digest does.
+        normalized = json.dumps({"plans": {plan_id: table}}, sort_keys=True, default=str).encode()
+        try:
+            config = self._checked(table, "sha256:" + hashlib.sha256(normalized).hexdigest())
+        except ConfigError as error:
+            raise ConfigError(f"{where} {error}") from error
+        path_globs = tuple((f"{where} {label}", patterns) for label, patterns in config.path_globs)
+        return replace(config, path_globs=path_globs)
+
+    def read(self, plan: str | None = None) -> Config:
+        """The main policy of the file, or the plan `plan` names."""
         raw = self._raw()
         try:
             data = tomllib.loads(raw.decode())
         except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
             raise ConfigError(f"{self.path} is not valid TOML: {error}") from error
-        if "model" in data:
-            model = self._table(data, "model", "[model]")
-            self._keys(model, MODEL_KEYS, "[model]")
-            builder = self._optional_name(model, "builder", "[model]") or "its model builder"
-            raise ConfigError(f"{self.path} holds decisions only: build the model with `{builder}` and pass --model")
-        return self._checked(data, raw)
+        if plan is not None:
+            return self._plan(data, plan)
+        self._refuse_builder(data, "[model]", f"{self.path} holds decisions only")
+        return self._main(data, raw)
 
-    def read_model(self) -> Config:
+    def read_model(self, plan: str | None = None) -> Config:
+        """The main policy of a built model, or the plan `plan` names, when the builder carried the plans over."""
         raw = self._raw()
         try:
             data = json.loads(raw)
@@ -336,14 +467,11 @@ class ConfigReader(TableReader):
             raise ConfigError(f"{self.path} is not valid JSON: {error}") from error
         if not isinstance(data, dict):
             raise ConfigError(f"{self.path} is not a JSON object")
+        if plan is not None:
+            return self._plan(data, plan)
         if "model" in data:
             raise ConfigError(f"{self.path} still names a model builder, so it is a policy file, not a built model")
-        return self._checked(data, raw)
-
-    def _checked(self, data: dict[str, Any], raw: bytes) -> Config:
-        config = self._build(data, "sha256:" + hashlib.sha256(raw).hexdigest())
-        ConfigChecker(config).check()
-        return config
+        return self._main(data, raw)
 
     def _build(self, data: dict[str, Any], digest: str) -> Config:
         self.read_globs = []
@@ -358,13 +486,16 @@ class ConfigReader(TableReader):
         self._keys(run_all, PATHS_KEYS, "[run_all]")
         suites = self._table(data, "suites", "[suites]")
         evidence = self._table(data, "evidence", "[evidence]")
+        unit_globs = self._unit_globs(units)
         config = Config(
             digest=digest,
             admit=GlobSet(self._globs(admit, "paths", "[admit]")),
             start_only=GlobSet(self._globs(admit, "start_only", "[admit]")),
             runtime=GlobSet(self._globs(admit, "runtime", "[admit]")),
             joins=GlobSet(self._globs(admit, "joins", "[admit]")),
-            unit_globs=self._unit_globs(units),
+            unit_globs=unit_globs,
+            unit_ids=self._unit_ids(units, unit_globs),
+            independent=self._flag(units, "independent", "[units]"),
             tests=GlobSet(self._globs(units, "tests", "[units]")),
             models=GlobSet(self._globs(units, "models", "[units]")),
             data=GlobSet(self._globs(units, "data", "[units]")),
@@ -375,6 +506,7 @@ class ConfigReader(TableReader):
             shared=GlobSet(self._globs(shared, "paths", "[shared]")),
             run_all=GlobSet(self._globs(run_all, "paths", "[run_all]")),
             inputs=tuple(self._input(table) for table in self._rows(data, "inputs", "[[inputs]]")),
+            imports=tuple(self._import(table) for table in self._rows(data, "imports", "[[imports]]")),
             evidence=tuple(self._evidence(name, evidence[name]) for name in sorted(evidence)),
             stages=tuple(self._stage(table) for table in self._rows(data, "stages", "[[stages]]")),
         )
@@ -431,7 +563,19 @@ class ConfigReader(TableReader):
         units = self._strings(table, "units", where)
         if not units:
             raise ConfigError(f"{where} names no units")
-        return InputRule(path=path, paths=GlobSet(paths), units=tuple(units))
+        contract = self._flag(table, "contract", where)
+        return InputRule(path=path, paths=GlobSet(paths), units=tuple(units), contract=contract)
+
+    def _import(self, table: dict[str, Any]) -> ImportRule:
+        self._keys(table, IMPORT_KEYS, "an [[imports]] row")
+        unit = table.get("unit")
+        if not isinstance(unit, str) or not unit:
+            raise ConfigError("an [[imports]] row needs a unit")
+        where = f"[[imports]] {unit!r}"
+        imports = self._strings(table, "imports", where)
+        if not imports:
+            raise ConfigError(f"{where} names no imported units")
+        return ImportRule(unit=unit, imports=tuple(imports))
 
     def _evidence(self, name: str, table: Any) -> EvidenceSource:
         where = f"evidence {name!r}"
@@ -511,7 +655,25 @@ class ConfigChecker:
     def __init__(self, config: Config) -> None:
         self.config = config
 
+    def _check_independent(self) -> None:
+        """Refuses what would reach past an independent unit: the policy declares that no unit imports another, so a
+        graph, a `[shared]` path, an `[[imports]]` row or a `contract = true` input would be read for nothing, and a
+        reader of the policy would think it walks importers."""
+        if not self.config.independent:
+            return
+        where = "[units] independent walks no importers"
+        if self.config.evidence_of_kind("graph"):
+            raise ConfigError(f"{where}, so the policy cannot read a graph evidence source")
+        if self.config.shared.patterns:
+            raise ConfigError(f"{where}, so [shared] cannot name code that units import")
+        if self.config.imports:
+            raise ConfigError(f"{where}, so the policy cannot hold [[imports]] rows")
+        contract = [rule.path for rule in self.config.inputs if rule.contract]
+        if contract:
+            raise ConfigError(f"{where}, so [[inputs]] {contract[0]!r} cannot be a contract input")
+
     def check(self) -> None:
+        self._check_independent()
         self._check_evidence()
         self._check_suites()
         self._check_admitted()
@@ -520,11 +682,23 @@ class ConfigChecker:
             self._check_stage(stage)
 
     def check_units(self, unit_ids: list[str]) -> None:
-        """Refuses an [[inputs]] row whose units have no directory. Needs the repo, so `check --root` runs it."""
+        """Refuses an [[inputs]] or [[imports]] row that names a unit with no directory. Needs the repo, so
+        `check --root` runs it."""
         for rule in self.config.inputs:
             missing = sorted(set(rule.units) - set(unit_ids))
             if missing:
                 raise ConfigError(f"[[inputs]] {rule.path!r} names {', '.join(missing)}, which is no unit directory")
+        for row in self.config.imports:
+            missing = sorted({row.unit, *row.imports} - set(unit_ids))
+            if missing:
+                raise ConfigError(f"[[imports]] {row.unit!r} names {', '.join(missing)}, which is no unit directory")
+
+    def check_unit_ids(self, unit_directories: list[str]) -> None:
+        """Refuses a `[units] ids` entry whose directory is no unit, such as one a move left behind. Needs the repo, so
+        `check --root` runs it."""
+        stale = sorted(set(self.config.unit_ids) - set(unit_directories))
+        if stale:
+            raise ConfigError(f"[units] ids names {', '.join(stale)}, which is no unit directory")
 
     def unmatched_globs(self, tracked: list[str]) -> list[str]:
         """Each policy glob that matches no tracked file, as a warning. Needs the repo, so `check --root` runs it.

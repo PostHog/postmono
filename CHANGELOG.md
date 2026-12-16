@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+**`[units] independent` keeps a change inside a unit to that unit.** A job whose units are plugins that never import
+each other, such as a directory of warehouse vendors, could not narrow to the changed plugin without graph evidence:
+with no usable graph every unit change was `uncertain` for every target, and a graph made a deleted file widen the
+plan. `independent = true` declares that no unit imports another, so a placed file gives its unit `changed` and
+nothing more, the plan reads no graph and walks no importers, and a deleted file inside a live unit widens nothing.
+Files outside the units keep their rules, and a deleted file of a whole unit, nested in another or not, makes every
+target `uncertain`, since nothing names what read that unit. The key holds for every unit of the policy and is refused beside a graph
+source, `[shared]` paths, `[[imports]]` rows or a `contract = true` input, which would all reach past a unit. `explain`
+names the independent unit of a path, and its JSON gains `independent_unit`. `lanes` does not read the key. A policy
+without it plans what it did. See [Independent units](REFERENCE.md#independent-units).
+
+**`[plans.<id>]` holds a named plan in the policy file, and `--plan <id>` plans with it.** A repo with more than one
+test selection, such as a vendor job and a Rust job beside the backend plan, had to keep a second policy file per
+job, with its own owners row and check step. A plan is a policy of its own inside `postmono.toml`: the planner's tables
+under `[plans.<id>]`, with the same keys and checks, and no `[lanes]`, `[gates]` or plans, which cover the whole repo.
+It inherits nothing from the main tables, so it reads as written and an edit to the main policy cannot move it.
+`pick`, `explain`, `check` and `compare` take `--plan <id>`; without it they read the main tables as before. A plan is
+read from its own table alone, so the main policy's `[model]` builder does not stop it and a job need not build the
+main model to plan with it; a plan that needs one names its own in `[plans.<id>.model]`, and its built model is read
+with `--model` alone. A built model that carries `plans` over answers `--plan` too. The plan's `inputs.config` digest
+hashes the plan's own table, so an edit elsewhere in the file leaves it. Its errors and glob labels start with
+`[plans.<id>]`, and `postmono gates` checks each plan's globs, so a `[[gates.coverage]]` rule can name a plan's
+`[admit] paths`. `check` without `--plan` now also refuses a broken plan. A policy without `[plans]` plans and checks
+what it did. See [Plans](REFERENCE.md#plans).
+
 **A reach file is read when a link runs a change through one of its triggers.** The planner fires a reach trigger at
 the path a tracked link gives a changed file, but the evidence reader read the reach file only when a changed file
 itself matched a trigger. So a link onto a trigger, such as `shared/schema.json` linked to `libs/delta/schema.json`,
@@ -14,6 +39,34 @@ from the checkout has to read `[tool.uv.sources]` and the uv workspace, and Post
 `path` relative to its pyproject.toml, through local packages of local packages too, reads a workspace member glob
 such as `packages/**/app` as uv does, and raises `UvSourcesError` for an entry it cannot place or a project path
 outside the repo. No plan or lane answer changes. See [Helpers for an adapter](REFERENCE.md#helpers-for-an-adapter).
+
+**`[units] ids` names a unit other than its directory.** A unit's id was always its directory's name, so two unit
+directories with one name, such as `a/core` and `b/core`, made `pick` and `lanes` refuse the policy, and evidence from
+a tool that knows a unit by its package name could not name it. `ids` maps a unit directory to an id, as in
+`ids = { "libs/parser" = "parser-core" }`, for `pick`, `lanes` and `explain` alike. A directory that no `[units] glob`
+matches, or an id that is not one plain name, is refused; `check --root` also refuses an entry whose directory is no
+unit. `policy_digest` covers `ids` once a policy sets it. A file inside nested unit directories now belongs to the
+deepest one; it went to the unit whose id sorted first, so an id could hand a nested unit's files to its parent. A
+policy without nested unit directories or the key plans and claims what it did, with the same digest. See
+[The policy file](REFERENCE.md#the-policy-file).
+
+**An `[[inputs]]` row with `contract = true` reaches the readers' importers.** A row gave its readers an `input`
+obligation and walked no importer, so a file that code embeds when it compiles, which changes what every importer of
+the reader builds, ran the reader alone. With `contract = true` the path is part of each reader's contract: an
+isolated reader's importers get `dependent` or `transitive_dependent` and the suites a `unit_cascade`, and a
+non-isolated reader cascades as for a change to its own code. It only adds obligations, and a row without the key plans
+what it did. A link's path inside an isolated unit, outside its watched files, now meets the `[run_all]`,
+`[[inputs]]` and reach rules too, where it used to skip them. A graph built from package manifests needs no new key to make every file of a unit a contract change:
+its `covers` lists only the manifests, so every other file is outside it, and a deleted source file widens nothing.
+Files that `[units] tests` or `data` match keep their own rules, so such a policy leaves those keys off the units.
+The reference now says so. See [Obligations](REFERENCE.md#2-obligations) and [Graph evidence](REFERENCE.md#graph-evidence).
+
+**`[[imports]]` adds import edges the graph cannot see.** Some units depend on others in ways the graph producer does
+not read, such as a test harness that starts other units as processes, so a change to one of those units ran nothing
+of the harness. A row such as `unit = "harness"` with `imports = ["api", "worker"]` adds those edges to the graph's
+imports for `pick` and `explain`, and the plan walks them like any other. The edges only add importers. A row that names
+a unit with no directory writes no plan, and `check --root` refuses it. The lanes read the graph fact as before. See
+[Obligations](REFERENCE.md#2-obligations).
 
 **`postmono.adapters` exports `GlobContainment`.** An adapter that checks a CI path filter against the policy needs to
 show that a filter glob starts every path a policy glob admits, so a file added under the glob later stays covered.

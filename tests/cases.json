@@ -406,6 +406,45 @@
             }
         }
     },
+    "contract_input_at_unwatched_link_review": {
+        "stage": "review",
+        "diff": ["M\tapps/gamma/internal.py", "M\tdocs/data.json"],
+        "policy_edits": [
+            [
+                "units = [\"gamma\"]\n",
+                "units = [\"gamma\"]\n\n[[inputs]]\npath = \"libs/delta/fixtures/**\"\nunits = [\"gamma\"]\ncontract = true\n"
+            ]
+        ],
+        "evidence": {
+            "links.json": {
+                "format": 1,
+                "links": [{"link": "libs/delta/fixtures/data.json", "target": "docs/data.json"}]
+            }
+        }
+    },
+    "contract_input_link_beside_shared_review": {
+        "stage": "review",
+        "diff": ["M\tdocs/data.json", "M\tshared/core.py"],
+        "policy_edits": [
+            [
+                "units = [\"gamma\"]\n",
+                "units = [\"gamma\"]\n\n[[inputs]]\npath = \"apps/gamma/web/x.py\"\nunits = [\"alpha\"]\ncontract = true\n"
+            ]
+        ],
+        "evidence": {
+            "links.json": {
+                "format": 1,
+                "links": [{"link": "apps/gamma/web/x.py", "target": "docs/data.json"}]
+            }
+        }
+    },
+    "contract_input_review": {
+        "stage": "review",
+        "diff": ["M\tapps/alpha/catalog/items.py"],
+        "policy_edits": [
+            ["units = [\"gamma\"]", "units = [\"gamma\"]\ncontract = true"]
+        ]
+    },
     "core_skipped_review": {
         "facts": {
             "stage": "review",
@@ -420,6 +459,13 @@
     "data_input_review": {
         "stage": "review",
         "diff": ["M\tapps/alpha/catalog/items.yaml"]
+    },
+    "declared_import_delta_contract_review": {
+        "stage": "review",
+        "diff": ["M\tlibs/delta/api.py"],
+        "policy_edits": [
+            ["[evidence]\n", "[[imports]]\nunit = \"gamma\"\nimports = [\"delta\"]\n\n[evidence]\n"]
+        ]
     },
     "delta_contract_review": {
         "stage": "review",
@@ -882,6 +928,77 @@
             }
         }
     },
+    "manifest_graph_delta_source_review": {
+        "stage": "review",
+        "diff": ["M\tlibs/delta/internal.py", "D\tlibs/delta/old.py"],
+        "evidence": {
+            "graph.json": {
+                "format": 1,
+                "complete": true,
+                "covers": ["**/manifest.toml"],
+                "units": {
+                    "alpha": {
+                        "isolated": false,
+                        "watched": []
+                    },
+                    "beta": {
+                        "isolated": false,
+                        "watched": []
+                    },
+                    "gamma": {
+                        "isolated": true,
+                        "watched": ["apps/gamma/manifest.toml"]
+                    },
+                    "delta": {
+                        "isolated": true,
+                        "watched": ["libs/delta/manifest.toml"]
+                    }
+                },
+                "imports": {
+                    "alpha": ["delta"],
+                    "beta": ["alpha", "gamma"]
+                }
+            }
+        }
+    },
+    "nested_unit_owns_its_files_review": {
+        "stage": "review",
+        "diff": ["M\tlibs/delta/plugin/api.py"],
+        "policy_edits": [["glob = [\"apps/*\", \"libs/*\"]", "glob = [\"apps/*\", \"libs/*\", \"libs/delta/*\"]"]],
+        "evidence": {
+            "graph.json": {
+                "format": 1,
+                "complete": true,
+                "covers": ["**/*.py"],
+                "units": {
+                    "alpha": {
+                        "isolated": false,
+                        "watched": []
+                    },
+                    "beta": {
+                        "isolated": false,
+                        "watched": []
+                    },
+                    "gamma": {
+                        "isolated": true,
+                        "watched": ["apps/gamma/api.py"]
+                    },
+                    "delta": {
+                        "isolated": true,
+                        "watched": ["libs/delta/api.py"]
+                    },
+                    "plugin": {
+                        "isolated": true,
+                        "watched": ["libs/delta/plugin/api.py"]
+                    }
+                },
+                "imports": {
+                    "alpha": ["delta"],
+                    "beta": ["alpha", "gamma", "plugin"]
+                }
+            }
+        }
+    },
     "nightly_no_diff": {
         "stage": "nightly",
         "diff": []
@@ -1104,6 +1221,45 @@
         "stage": "review",
         "diff": ["M\tapps/loose.py"]
     },
+    "unit_ids_delta_contract_review": {
+        "stage": "review",
+        "diff": ["M\tlibs/delta/api.py"],
+        "policy_edits": [
+            [
+                "glob = [\"apps/*\", \"libs/*\"]",
+                "glob = [\"apps/*\", \"libs/*\"]\nids = { \"libs/delta\" = \"delta-lib\" }"
+            ]
+        ],
+        "evidence": {
+            "graph.json": {
+                "format": 1,
+                "complete": true,
+                "covers": ["**/*.py"],
+                "units": {
+                    "alpha": {
+                        "isolated": false,
+                        "watched": []
+                    },
+                    "beta": {
+                        "isolated": false,
+                        "watched": []
+                    },
+                    "gamma": {
+                        "isolated": true,
+                        "watched": ["apps/gamma/api.py"]
+                    },
+                    "delta-lib": {
+                        "isolated": true,
+                        "watched": ["libs/delta/api.py"]
+                    }
+                },
+                "imports": {
+                    "alpha": ["delta-lib"],
+                    "beta": ["alpha", "gamma"]
+                }
+            }
+        }
+    },
     "watched_link_into_isolated_unit_review": {
         "stage": "review",
         "diff": ["M\tlibs/delta/impl.py"],
@@ -1227,5 +1383,81 @@
                 "covers": ["**/*.py", "!apps/gamma/old.py"]
             }
         }
+    },
+    "independent_unit_code_review": {
+        "stage": "review",
+        "diff": ["M\tapps/alpha/api.py"],
+        "policy_edits": [
+            ["glob = [\"apps/*\", \"libs/*\"]", "glob = [\"apps/*\", \"libs/*\"]\nindependent = true"],
+            ["[shared]\npaths = [\"shared/**\", \"templates/**\"]\n\n", ""],
+            ["imports = { kind = \"graph\", file = \"graph.json\" }\n", ""]
+        ]
+    },
+    "independent_unit_deleted_file_review": {
+        "stage": "review",
+        "diff": ["D\tapps/beta/old.py", "M\tapps/gamma/test_api.py"],
+        "policy_edits": [
+            ["glob = [\"apps/*\", \"libs/*\"]", "glob = [\"apps/*\", \"libs/*\"]\nindependent = true"],
+            ["[shared]\npaths = [\"shared/**\", \"templates/**\"]\n\n", ""],
+            ["imports = { kind = \"graph\", file = \"graph.json\" }\n", ""]
+        ]
+    },
+    "plan_vendor_deleted_file_review": {
+        "stage": "review",
+        "plan": "vendors",
+        "diff": ["M\tapps/gamma/api.py", "D\tapps/gamma/old.py"],
+        "policy_edits": [
+            ["name = \"nightly\"\neverything = true\n", "name = \"nightly\"\neverything = true\n\n[plans.vendors.admit]\npaths = [\"**\"]\nstart_only = [\"**/*.md\"]\n\n[plans.vendors.units]\nglob = \"apps/*\"\nindependent = true\n\n[plans.vendors.run_all]\npaths = [\"**\", \"!apps/*/**\"]\n\n[[plans.vendors.stages]]\nname = \"review\"\n\n[[plans.vendors.stages]]\nname = \"nightly\"\neverything = true\n"]
+        ]
+    },
+    "plan_vendor_outside_units_review": {
+        "stage": "review",
+        "plan": "vendors",
+        "diff": ["M\tapps/alpha/api.py", "M\tlibs/delta/api.py"],
+        "policy_edits": [
+            ["name = \"nightly\"\neverything = true\n", "name = \"nightly\"\neverything = true\n\n[plans.vendors.admit]\npaths = [\"**\"]\nstart_only = [\"**/*.md\"]\n\n[plans.vendors.units]\nglob = \"apps/*\"\nindependent = true\n\n[plans.vendors.run_all]\npaths = [\"**\", \"!apps/*/**\"]\n\n[[plans.vendors.stages]]\nname = \"review\"\n\n[[plans.vendors.stages]]\nname = \"nightly\"\neverything = true\n"]
+        ]
+    },
+    "plan_vendor_docs_only_review": {
+        "stage": "review",
+        "plan": "vendors",
+        "diff": ["M\tapps/alpha/README.md"],
+        "policy_edits": [
+            ["name = \"nightly\"\neverything = true\n", "name = \"nightly\"\neverything = true\n\n[plans.vendors.admit]\npaths = [\"**\"]\nstart_only = [\"**/*.md\"]\n\n[plans.vendors.units]\nglob = \"apps/*\"\nindependent = true\n\n[plans.vendors.run_all]\npaths = [\"**\", \"!apps/*/**\"]\n\n[[plans.vendors.stages]]\nname = \"review\"\n\n[[plans.vendors.stages]]\nname = \"nightly\"\neverything = true\n"]
+        ]
+    },
+    "independent_nested_unit_deleted_review": {
+        "stage": "review",
+        "diff": ["D\tlibs/delta/gone/api.py"],
+        "policy_edits": [
+            ["glob = [\"apps/*\", \"libs/*\"]", "glob = [\"apps/*\", \"libs/*\", \"libs/delta/*\"]\nindependent = true"],
+            ["[shared]\npaths = [\"shared/**\", \"templates/**\"]\n\n", ""],
+            ["imports = { kind = \"graph\", file = \"graph.json\" }\n", ""]
+        ]
+    },
+    "contract_input_test_named_review": {
+        "stage": "review",
+        "diff": ["M\tapps/alpha/catalog/test_payload.py"],
+        "policy_edits": [["units = [\"gamma\"]", "units = [\"alpha\"]\ncontract = true"]]
+    },
+    "independent_nested_unit_deleted_outside_units_local": {
+        "stage": "local",
+        "diff": ["D\tlibs/delta/gone/api.py"],
+        "policy_edits": [
+            ["glob = [\"apps/*\", \"libs/*\"]", "glob = [\"apps/*\", \"libs/*\", \"libs/delta/*\"]\nindependent = true"],
+            ["[shared]\npaths = [\"shared/**\", \"templates/**\"]\n\n", ""],
+            ["imports = { kind = \"graph\", file = \"graph.json\" }\n", ""],
+            ["name = \"local\"\n", "name = \"local\"\n\n[[stages.defer]]\ngroups = [\"units\"]\nkinds = [\"uncertain\"]\nlater = \"gate\"\nunless_outside_units = true\n"]
+        ]
+    },
+    "independent_nested_unit_deleted_beside_input_review": {
+        "stage": "review",
+        "diff": ["D\tlibs/delta/gone/api.py"],
+        "policy_edits": [
+            ["glob = [\"apps/*\", \"libs/*\"]", "glob = [\"apps/*\", \"libs/*\", \"libs/delta/*\"]\nindependent = true"],
+            ["[shared]\npaths = [\"shared/**\", \"templates/**\"]\n\n", ""],
+            ["imports = { kind = \"graph\", file = \"graph.json\" }\n", ""],
+            ["path = \"apps/alpha/catalog/**\"\nunits = [\"gamma\"]", "path = \"libs/delta/*/api.py\"\nunits = [\"gamma\"]"]
+        ]
     }
 }

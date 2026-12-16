@@ -280,17 +280,22 @@ class Unit:
 
 
 class Inventory:
-    """The units of the repo: one directory per unit, named by the [units] globs."""
+    """The units of the repo: one directory per unit, found by the [units] globs. A unit's id is the directory's name,
+    or the id `[units] ids` gives the directory."""
 
     def __init__(self, units: list[Unit]) -> None:
         self.units = sorted(units, key=lambda unit: unit.id)
         self.ids = [unit.id for unit in self.units]
+        # A unit directory inside another one holds its own files, so the deepest directory owns a file whatever the
+        # ids are.
+        self.deepest_first = sorted(self.units, key=lambda unit: (-len(unit.directory), unit.directory))
 
     @classmethod
     def scan(cls, root: Path, config: Config) -> "Inventory":
         """Lists the directories `[units] glob` matches under `root`, and the files git tracks there."""
         suite_ids = frozenset(suite.id for suite in config.suites)
-        return cls.discover(cls.directories(root, config.unit_globs), TrackedFiles().under(root), suite_ids)
+        directories = cls.directories(root, config.unit_globs)
+        return cls.discover(directories, TrackedFiles().under(root), suite_ids, config.unit_ids)
 
     @staticmethod
     def directories(root: Path, unit_globs: tuple[str, ...]) -> list[str]:
@@ -303,8 +308,11 @@ class Inventory:
         ]
 
     @classmethod
-    def discover(cls, directories: list[str], tracked: list[str] | None, suite_ids: frozenset[str]) -> "Inventory":
-        """The units among `directories`, the matches of each unit glob in turn, given the files git tracks."""
+    def discover(
+        cls, directories: list[str], tracked: list[str] | None, suite_ids: frozenset[str], ids: Mapping[str, str]
+    ) -> "Inventory":
+        """The units among `directories`, the matches of each unit glob in turn, given the files git tracks. `ids`
+        gives a directory its id in place of its name."""
         units: dict[str, Unit] = {}
         # A directory that holds no tracked file, such as a cache a tool left beside the units, is no unit. When git
         # lists no tracked file under the root, as outside a repository, the directories on disk are all there is.
@@ -312,7 +320,7 @@ class Inventory:
         for directory in directories:
             if holding is not None and not holding.holds(directory):
                 continue
-            unit = Unit(id=PurePosixPath(directory).name, directory=directory)
+            unit = Unit(id=ids.get(directory, PurePosixPath(directory).name), directory=directory)
             if unit.id in units:
                 raise ConfigError(f"two unit directories share the id {unit.id!r}")
             # A plan keys units and suites in one targets table, so the suite's entry would replace the unit's.
@@ -322,7 +330,7 @@ class Inventory:
         return cls(list(units.values()))
 
     def owner_of(self, file: str) -> str | None:
-        for unit in self.units:
+        for unit in self.deepest_first:
             if file.startswith(unit.directory + "/"):
                 return unit.id
         return None

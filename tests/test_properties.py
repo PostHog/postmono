@@ -10,9 +10,8 @@ from typing import Any
 
 import pytest
 
-from test_pick import CASES, DEFAULT_EVIDENCE, CaseRun, deferred_parts, defers_nothing, stages
+from test_pick import CASES, DEFAULT_EVIDENCE, CaseRun, deferred_parts, defers_nothing
 
-STAGES = {stage["name"]: stage for stage in stages()}
 EVIDENCE_FILES = ("graph.json", "chooser.json", "links.json", "schema-reach.json")
 # The answers a producer computes from the diff. A plan for a diff with one more file needs new ones, so both runs of
 # that comparison read them as missing.
@@ -72,11 +71,12 @@ class PlanCoverage:
 
 
 class CasePlans:
-    """One case's plan at every stage of the model monorepo's policy, with the case's own facts."""
+    """One case's plan at every stage of the policy it plans with, with the case's own facts."""
 
     def __init__(self, case: dict[str, Any], workdir: Path) -> None:
         run = CaseRun(case, workdir)
-        self.by_stage = {name: PlanCoverage(run.plan(stage=name)[0]) for name in STAGES}
+        self.stages = {stage["name"]: stage for stage in run.stages()}
+        self.by_stage = {name: PlanCoverage(run.plan(stage=name)[0]) for name in self.stages}
 
 
 def is_terminal(stage: dict[str, Any]) -> bool:
@@ -94,7 +94,7 @@ class CoverageCheck:
 
     def losses(self) -> list[str]:
         lost: list[str] = []
-        for stage in STAGES:
+        for stage in self.before.stages:
             for need in self.before.by_stage[stage].needs():
                 if not self._kept(stage, need):
                     lost.append(f"{stage}: {need}")
@@ -104,7 +104,7 @@ class CoverageCheck:
         after = self.after.by_stage[stage]
         if after.covers(need):
             return True
-        if is_terminal(STAGES[stage]):
+        if is_terminal(self.after.stages[stage]):
             return False
         return any(self.after.by_stage[later].covers(need) for later in after.deferred_to(need))
 

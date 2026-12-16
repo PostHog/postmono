@@ -6,7 +6,7 @@ import pytest
 
 from postmono.cli import EXIT_NO_PLAN, Cli
 from postmono.explain import LaneRefs
-from tests.test_pick import DEFAULT_EVIDENCE, MODEL_REPO
+from tests.test_pick import DEFAULT_EVIDENCE, MODEL_REPO, VENDOR_PLAN
 
 
 def policy(directory: Path, edits: list[tuple[str, str]] | None = None) -> Path:
@@ -25,6 +25,8 @@ def policy(directory: Path, edits: list[tuple[str, str]] | None = None) -> Path:
 LAST_DOMAIN = 'rust = { lanes = ["crate:*"] }'
 WEB_LOCK_TRIPWIRE = '{ paths = ["web.lock"], lanes = ["domain:web-lock"] },'
 SHARED_RULE = '{ id = "shared", paths = ["shared/**"], lanes = ["domain:back-all"] },'
+# The model policy's last stage, for a case that adds a plan after it.
+NIGHTLY = 'name = "nightly"\neverything = true\n'
 
 
 def explain(
@@ -337,7 +339,8 @@ def test_json_shape(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         for step in explanation["lanes"]["steps"]:
             assert set(step) == {"step", "id", "pattern", "kind", "refs", "lanes", "then", "unknown"}
         tests = explanation["tests"]
-        keys = {"starts", "admitted_by", "matched_rules", "evidence", "diagnostics", "obligations", "stages", "rows"}
+        keys = {"starts", "admitted_by", "matched_rules", "independent_unit", "evidence", "diagnostics"}
+        keys |= {"obligations", "stages", "rows"}
         assert set(tests) == keys
         for stage in tests["stages"]:
             for outcome in stage["outcomes"]:
@@ -389,3 +392,23 @@ def test_markdown_bounds_every_list_of_names_and_json_keeps_them_all(
     [explanation] = json.loads(capsys.readouterr().out)
     [record] = [record for record in explanation["tests"]["diagnostics"] if record["code"] == "shared_without_graph"]
     assert record["targets"] == units
+
+
+def test_a_plan_explains_its_tests_and_leaves_the_lanes_to_the_main_policy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    edits = [(NIGHTLY, NIGHTLY + VENDOR_PLAN)]
+    code, out = explain(tmp_path, capsys, ["apps/gamma/api.py"], ["--plan", "vendors"], edits)
+    assert code == 0
+    assert "- plan `vendors` holds no lanes: run without `--plan` to see them" in out
+    assert "- `[units] independent`: no other unit imports `gamma`" in out
+    assert "- `review`: run: `gamma`" in out
+    [explanation] = json.loads(
+        explain(tmp_path, capsys, ["apps/gamma/api.py"], ["--plan", "vendors", "--json"], edits)[1]
+    )
+    assert explanation["lanes"] is None
+    assert explanation["tests"]["independent_unit"] == "gamma"
+    assert explained(tmp_path, capsys, "apps/gamma/api.py", edits)["tests"]["independent_unit"] is None
+    # A start-only file of the unit asks for nothing, so no unit runs for it.
+    code, out = explain(tmp_path, capsys, ["apps/gamma/notes.md"], ["--plan", "vendors"], edits)
+    assert code == 0 and "independent" not in out

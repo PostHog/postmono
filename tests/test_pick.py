@@ -7,7 +7,7 @@ import hashlib
 import tomllib
 import functools
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
@@ -65,6 +65,10 @@ DEFAULT_EVIDENCE: dict[str, Any] = {
 }
 
 
+# The model policy's unit globs, for a case that adds `[units] ids` after them.
+GLOB_WITH = 'glob = ["apps/*", "libs/*"]\n'
+
+
 def edited_policy(config: Path, edits: list[list[str]], workdir: Path) -> Path:
     """A copy of the policy with each `[old, new]` edit applied once. A case that needs a policy key the model policy
     lacks edits a copy, since any change to the model policy itself moves the config digest of every reviewed plan."""
@@ -78,15 +82,17 @@ def edited_policy(config: Path, edits: list[list[str]], workdir: Path) -> Path:
 
 
 @functools.cache
-def model_inventory(unit_globs: tuple[str, ...], suite_ids: frozenset[str]) -> Inventory:
-    """The model monorepo's units, listed once per unit globs and suites: no case changes its tree."""
+def model_inventory(
+    unit_globs: tuple[str, ...], suite_ids: frozenset[str], ids: tuple[tuple[str, str], ...]
+) -> Inventory:
+    """The model monorepo's units, listed once per unit globs, suites and ids: no case changes its tree."""
     directories = [
         directory.relative_to(MODEL_REPO).as_posix()
         for pattern in unit_globs
         for directory in sorted(MODEL_REPO.glob(pattern))
         if directory.is_dir()
     ]
-    return Inventory.discover(directories, MODEL_TRACKED, suite_ids)
+    return Inventory.discover(directories, MODEL_TRACKED, suite_ids, dict(ids))
 
 
 class CaseRun:
@@ -122,9 +128,17 @@ class CaseRun:
 
     @functools.cached_property
     def policy(self) -> Config:
+        plan = self.case.get("plan")
         if self.model_path is not None:
-            return ConfigReader(self.model_path).read_model()
-        return ConfigReader(self.config).read()
+            return ConfigReader(self.model_path).read_model(plan)
+        return ConfigReader(self.config).read(plan)
+
+    def stages(self) -> list[dict[str, Any]]:
+        """The `[[stages]]` tables of the policy the case plans with: the model's, or those of the plan it names."""
+        data = tomllib.loads(self.config.read_text())
+        if "plan" in self.case:
+            data = data["plans"][self.case["plan"]]
+        return data["stages"]
 
     def plan(
         self,
@@ -145,7 +159,8 @@ class CaseRun:
         files = {name: EvidenceFile(text.encode()) for name, text in self.evidence.items()}
         changes = ChangeReader().from_text(self.diff)
         evidence = EvidenceReader(files, revisions, require_stamps).read(config, changes)
-        inventory = model_inventory(config.unit_globs, frozenset(suite.id for suite in config.suites))
+        suite_ids = frozenset(suite.id for suite in config.suites)
+        inventory = model_inventory(config.unit_globs, suite_ids, tuple(sorted(config.unit_ids.items())))
         plan = Planner(config, inventory, changes, evidence, facts).plan()
         return plan, Planner.text(plan)
 
@@ -159,15 +174,13 @@ class CaseRun:
         facts_file.write_text(json.dumps(facts))
         out = self.workdir / f"plan-{facts['stage']}-{facts['full_pass']}.json"
         policy = ["--model", str(self.model_path)] if self.model_path else ["--config", str(self.config)]
+        if "plan" in self.case:
+            policy += ["--plan", self.case["plan"]]
         argv = ["pick", "--root", str(MODEL_REPO), *policy, "--evidence-dir", str(self.workdir)]
         argv += ["--diff-file", str(self.workdir / "diff.txt"), "--facts", str(facts_file), "--out", str(out)]
         assert Cli().run(argv) == 0
         raw = out.read_bytes()
         return json.loads(raw), raw
-
-
-def stages() -> list[dict[str, Any]]:
-    return tomllib.loads((MODEL_REPO / "postmono.toml").read_text())["stages"]
 
 
 def update_expected(name: str, plan: dict[str, Any]) -> None:
@@ -194,7 +207,7 @@ def defers_nothing(stage: dict[str, Any]) -> bool:
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_invariants_hold_on_every_stage(name: str, tmp_path: Path) -> None:
     run = CaseRun(CASES[name], tmp_path)
-    by_stage = {stage["name"]: stage for stage in stages()}
+    by_stage = {stage["name"]: stage for stage in run.stages()}
     plans = {
         (name, full_pass): run.plan(stage=name, full_pass=full_pass) for name in by_stage for full_pass in (False, True)
     }
@@ -362,12 +375,22 @@ def test_unnormalized_link_path_widens_every_target(link: str, target: str, tmp_
     assert all(entry["verdict"] == "run" for entry in plan["targets"].values())
 
 
-def test_reach_evidence_is_read_for_a_trigger_a_link_runs_through(tmp_path: Path) -> None:
-    # shared/schema.json is a trigger of `schema`, and only the link names that path.
-    links = {"format": 1, "links": [{"link": "shared/schema.json", "target": "libs/delta/schema.json"}]}
+@pytest.mark.parametrize(
+    "link,target,changed",
+    [
+        ("shared/schema.json", "libs/delta/schema.json", "libs/delta/schema.json"),
+        ("apps/gamma/vendor", "libs/delta", "libs/delta/fixtures/schema.json"),
+    ],
+    ids=["shared-path", "isolated-unit-outside-its-contract"],
+)
+def test_reach_evidence_is_read_for_a_trigger_a_link_runs_through(
+    link: str, target: str, changed: str, tmp_path: Path
+) -> None:
+    # Only the link's path matches a trigger of `schema`; the changed file does not.
+    links = {"format": 1, "links": [{"link": link, "target": target}]}
     reach = {"format": 1, "complete": True, "targets": ["delta"]}
     evidence = {"links.json": links, "schema-reach.json": reach}
-    case = {"stage": "review", "diff": ["M\tlibs/delta/schema.json"], "evidence": evidence}
+    case = {"stage": "review", "diff": [f"M\t{changed}"], "evidence": evidence}
     plan, _ = CaseRun(case, tmp_path / "run").plan()
     assert plan["evidence"]["schema"]["present"] is True
     assert not any(diagnostic["code"] == "reach_unknown" for diagnostic in plan["diagnostics"])
@@ -486,6 +509,26 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
             'id = "same"\ngroups = ["units", "core"]\nkinds = ["transitive_dependent", "outside_selector", "test_cascade", "unit_cascade", "model_cascade", "selector_full"]\nlater = "gate"\n\n[[stages.defer]]\nid = "same"\ngroups = ["units"]\nkinds = ["*"]\n',
             "more than one row with the id 'local.same'",
         ),
+        ('glob = ["apps/*", "libs/*"]', GLOB_WITH + 'ids = ["libs/delta"]', "ids must map unit directories to ids"),
+        (
+            'glob = ["apps/*", "libs/*"]',
+            GLOB_WITH + 'ids = { "vendor/delta" = "delta-lib" }',
+            r"'vendor/delta', which no \[units\] glob matches",
+        ),
+        (
+            'glob = ["apps/*", "libs/*"]',
+            GLOB_WITH + 'ids = { "libs/../delta" = "delta-lib" }',
+            "no relative path inside the repo",
+        ),
+        (
+            'glob = ["apps/*", "libs/*"]',
+            GLOB_WITH + 'ids = { "libs/delta" = "delta/lib" }',
+            "'delta/lib', which is no plain name",
+        ),
+        ('units = ["gamma"]', 'units = ["gamma"]\ncontract = "yes"', "contract must be true or false"),
+        ("[evidence]\n", '[[imports]]\nimports = ["delta"]\n\n[evidence]\n', "an \\[\\[imports\\]\\] row needs a unit"),
+        ("[evidence]\n", '[[imports]]\nunit = "gamma"\nimports = []\n\n[evidence]\n', "names no imported units"),
+        ("[evidence]\n", '[[imports]]\nunit = "gamma"\nimport = ["delta"]\n\n[evidence]\n', "unknown keys import"),
     ],
     ids=[
         "unknown-kind",
@@ -530,6 +573,14 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
         "row-id-spells-a-generated-id",
         "row-id-not-a-string",
         "row-id-twice-in-a-stage",
+        "unit-ids-not-a-table",
+        "unit-ids-directory-no-glob-matches",
+        "unit-ids-directory-leaves-root",
+        "unit-id-not-a-plain-name",
+        "inputs-contract-not-a-bool",
+        "imports-without-a-unit",
+        "imports-names-nothing",
+        "imports-unknown-key",
     ],
 )
 def test_config_check_refuses_unsound_policy(old: str, new: str, message: str, tmp_path: Path) -> None:
@@ -910,10 +961,50 @@ def test_pick_compares_the_facts_head_with_the_resolved_head(tmp_path: Path) -> 
     assert json.loads(out.read_text())["inputs"]["facts_head"] == head
 
 
-def test_check_with_root_refuses_an_inputs_unit_with_no_directory(tmp_path: Path) -> None:
-    config = edited_policy(MODEL_REPO / "postmono.toml", [['units = ["gamma"]', 'units = ["omega"]']], tmp_path)
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ('units = ["gamma"]', 'units = ["omega"]'),
+        ("[evidence]\n", '[[imports]]\nunit = "gamma"\nimports = ["omega"]\n\n[evidence]\n'),
+        ('glob = ["apps/*", "libs/*"]', 'glob = ["apps/*", "libs/*"]\nids = { "libs/omega" = "omega-lib" }'),
+    ],
+    ids=["inputs-unit", "imports-unit", "unit-ids-directory"],
+)
+def test_check_with_root_refuses_a_unit_with_no_directory(old: str, new: str, tmp_path: Path) -> None:
+    config = edited_policy(MODEL_REPO / "postmono.toml", [[old, new]], tmp_path)
     assert Cli().run(["check", "--root", str(MODEL_REPO)]) == 0
     assert Cli().run(["check", "--root", str(MODEL_REPO), "--config", str(config)]) == EXIT_NO_PLAN
+
+
+def test_pick_refuses_an_imports_row_that_names_no_unit(tmp_path: Path) -> None:
+    edit = ["[evidence]\n", '[[imports]]\nunit = "omega"\nimports = ["delta"]\n\n[evidence]\n']
+    config = edited_policy(MODEL_REPO / "postmono.toml", [edit], tmp_path)
+    write_evidence(tmp_path, {})
+    (tmp_path / "diff.txt").write_text("M\tapps/alpha/api.py\n")
+    out = tmp_path / "plan.json"
+    argv = ["pick", "--root", str(MODEL_REPO), "--config", str(config), "--evidence-dir", str(tmp_path)]
+    argv += ["--diff-file", str(tmp_path / "diff.txt"), "--stage", "review", "--out", str(out)]
+    assert Cli().run(argv) == EXIT_NO_PLAN
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    "directories,ids,owner",
+    [
+        (["apps/a", "apps/a/b"], {}, "b"),
+        (["libs/parent", "libs/parent/child"], {"libs/parent/child": "z-child"}, "z-child"),
+    ],
+    ids=["parent-name-sorts-first", "child-id-sorts-last"],
+)
+def test_the_deepest_unit_directory_owns_a_file(directories: list[str], ids: dict[str, str], owner: str) -> None:
+    inventory = Inventory.discover(directories, None, frozenset(), ids)
+    assert inventory.owner_of(f"{directories[1]}/code.py") == owner
+    assert inventory.owner_of(f"{directories[0]}/code.py") == PurePosixPath(directories[0]).name
+
+
+def test_an_id_from_the_ids_table_cannot_take_another_directorys_name() -> None:
+    with pytest.raises(ConfigError, match="two unit directories share the id 'beta'"):
+        Inventory.discover(["apps/alpha", "apps/beta"], None, frozenset(), {"apps/alpha": "beta"})
 
 
 def test_check_with_root_warns_about_a_glob_that_matches_no_tracked_file(
@@ -1027,7 +1118,8 @@ def test_watched_answer_plans_like_the_graph_it_states(name: str, tmp_path: Path
     plan, _ = CaseRun(translated, tmp_path / "format2").plan()
 
     for entry in (expected, plan):
-        entry["evidence"]["imports"].pop("sha256")
+        # A policy without a graph source, such as one whose units are independent, reads neither answer.
+        entry["evidence"].get("imports", {}).pop("sha256", None)
     assert plan == expected
 
 
@@ -1186,3 +1278,157 @@ def test_policy_that_names_a_model_builder_writes_no_plan(tmp_path: Path) -> Non
     (tmp_path / "diff.txt").write_text("M\tshared/core.py\n")
     assert Cli().run(argv) == EXIT_NO_PLAN
     assert not out.exists()
+
+
+# A plan the way a vendor job keeps one: every unit stands alone, and any other file runs them all.
+VENDOR_PLAN = """
+[plans.vendors.admit]
+paths = ["**"]
+start_only = ["**/*.md"]
+
+[plans.vendors.units]
+glob = "apps/*"
+independent = true
+
+[plans.vendors.run_all]
+paths = ["**", "!apps/*/**"]
+
+[[plans.vendors.stages]]
+name = "review"
+"""
+BUILDER = '\n[model]\nbuilder = "build-model"\n'
+
+
+def policy_with(directory: Path, extra: str, main: str | None = None) -> Path:
+    """The model policy, or `main`, with `extra` appended, as one file."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "postmono.toml"
+    path.write_text((MODEL_REPO / "postmono.toml").read_text() if main is None else main)
+    path.write_text(path.read_text() + extra)
+    return path
+
+
+def test_a_plan_plans_without_the_main_policys_model_build(tmp_path: Path) -> None:
+    config = policy_with(tmp_path, BUILDER + VENDOR_PLAN)
+    (tmp_path / "diff.txt").write_text("M\tapps/gamma/api.py\nD\tapps/gamma/old.py\n")
+    out = tmp_path / "plan.json"
+    argv = ["pick", "--root", str(MODEL_REPO), "--config", str(config), "--stage", "review"]
+    argv += ["--diff-file", str(tmp_path / "diff.txt"), "--out", str(out)]
+    assert Cli().run(argv) == EXIT_NO_PLAN
+    assert Cli().run([*argv, "--plan", "vendors"]) == 0
+    plan = json.loads(out.read_text())
+    assert [target for target, entry in plan["targets"].items() if entry["verdict"] != "unaffected"] == ["gamma"]
+
+
+def test_a_plans_digest_covers_its_own_table_only(tmp_path: Path) -> None:
+    plan = ConfigReader(policy_with(tmp_path / "a", VENDOR_PLAN)).read("vendors")
+    main_edited = (MODEL_REPO / "postmono.toml").read_text().replace("why = 1", "").replace("# An invented", "# A")
+    beside_another_main = ConfigReader(policy_with(tmp_path / "b", VENDOR_PLAN, main_edited)).read("vendors")
+    edited_plan = ConfigReader(policy_with(tmp_path / "c", VENDOR_PLAN.replace("**/*.md", "**/*.rst"))).read("vendors")
+    assert beside_another_main.digest == plan.digest
+    assert edited_plan.digest != plan.digest
+    assert ConfigReader(tmp_path / "a" / "postmono.toml").read().digest != plan.digest
+
+
+@pytest.mark.parametrize(
+    "extra,plan,message",
+    [
+        (VENDOR_PLAN, "rust", "has no plan 'rust'; its plans: vendors"),
+        (
+            VENDOR_PLAN + '\n[plans.vendors.model]\nbuilder = "build-vendors"\n',
+            "vendors",
+            "plan 'vendors' holds decisions only: build the model with `build-vendors` and pass --model",
+        ),
+        (VENDOR_PLAN + "\n[plans.vendors.lanes]\n", "vendors", r"\[plans.vendors\] has unknown keys lanes"),
+        (
+            VENDOR_PLAN.replace("independent = true", "independent = true\ntests = 1"),
+            "vendors",
+            r"\[plans.vendors\] \[units\] tests must be a list",
+        ),
+        ('\n[plans.Vendors.units]\nglob = "apps/*"\n', None, r"\[plans.Vendors\] id must be lowercase"),
+        (VENDOR_PLAN + BUILDER, None, "holds decisions only: build the model with `build-model`"),
+    ],
+    ids=["unknown-plan", "plan-names-a-builder", "plan-holds-lanes", "plan-key-wrong-type", "plan-id", "main-builder"],
+)
+def test_a_plan_the_planner_could_not_honor_is_refused(
+    extra: str, plan: str | None, message: str, tmp_path: Path
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        ConfigReader(policy_with(tmp_path, extra)).read(plan)
+
+
+def test_a_file_of_plans_alone_names_them_when_no_plan_is_asked_for(tmp_path: Path) -> None:
+    config = policy_with(tmp_path, VENDOR_PLAN, main="")
+    with pytest.raises(ConfigError, match="holds only plans, so name one with --plan: vendors"):
+        ConfigReader(config).read()
+    assert ConfigReader(config).read("vendors").independent
+
+
+def test_a_built_model_that_carries_the_plans_reads_them(tmp_path: Path) -> None:
+    config = policy_with(tmp_path, VENDOR_PLAN)
+    model = tmp_path / "model.json"
+    model.write_text(json.dumps(tomllib.loads(config.read_text())))
+    from_model = ConfigReader(model).read_model("vendors")
+    from_policy = ConfigReader(config).read("vendors")
+    assert (from_model.digest, from_model.path_globs) == (from_policy.digest, from_policy.path_globs)
+    assert dict(from_model.path_globs)["[plans.vendors] [admit] paths"] == ("**",)
+
+
+def test_check_reads_one_plan_with_plan_and_every_plan_without(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = policy_with(tmp_path / "ok", BUILDER + VENDOR_PLAN)
+    assert Cli().run(["check", "--root", str(MODEL_REPO), "--config", str(config), "--plan", "vendors"]) == 0
+    assert capsys.readouterr().out == f"{config} [plans.vendors]: ok\n"
+    stale = policy_with(tmp_path / "stale", VENDOR_PLAN.replace('"**/*.md"', '"gone/*.md"'))
+    assert Cli().run(["check", "--root", str(MODEL_REPO), "--config", str(stale), "--plan", "vendors"]) == 0
+    assert "warning: [plans.vendors] [admit] start_only names 'gone/*.md'" in capsys.readouterr().err
+    ghost = VENDOR_PLAN + '\n[[plans.vendors.inputs]]\npath = "apps/alpha/data.json"\nunits = ["ghost"]\n'
+    ghost_config = policy_with(tmp_path / "ghost", ghost)
+    assert Cli().run(["check", "--root", str(MODEL_REPO), "--config", str(ghost_config)]) == EXIT_NO_PLAN
+    assert "[plans.vendors] [[inputs]] 'apps/alpha/data.json' names ghost" in capsys.readouterr().err
+    for builder, message in [
+        ("\n[plans.vendors]\nmodel = false\n", "[plans.vendors] model must be a table"),
+        ('\n[plans.vendors.model]\nbiulder = "b"\n', "[plans.vendors] model has unknown keys biulder"),
+    ]:
+        misspelled = policy_with(tmp_path / "builder", builder)
+        assert Cli().run(["check", "--config", str(misspelled)]) == EXIT_NO_PLAN
+        assert message in capsys.readouterr().err
+    broken = policy_with(tmp_path / "broken", VENDOR_PLAN.replace('"**/*.md"', '"/docs"'))
+    assert Cli().run(["check", "--config", str(broken)]) == EXIT_NO_PLAN
+    assert "[plans.vendors] [admit] start_only names '/docs'" in capsys.readouterr().err
+
+
+# Edits that make the model policy one whose units stand alone: no graph and no [shared] code they import.
+INDEPENDENT = ['glob = ["apps/*", "libs/*"]', GLOB_WITH + "independent = true"]
+NO_SHARED = ['[shared]\npaths = ["shared/**", "templates/**"]\n\n', ""]
+NO_GRAPH = ['imports = { kind = "graph", file = "graph.json" }\n', ""]
+
+
+@pytest.mark.parametrize(
+    "edits,message",
+    [
+        ([INDEPENDENT, NO_SHARED], "walks no importers, so the policy cannot read a graph evidence source"),
+        ([INDEPENDENT, NO_GRAPH], r"walks no importers, so \[shared\] cannot name code"),
+        (
+            [
+                INDEPENDENT,
+                NO_SHARED,
+                NO_GRAPH,
+                ["[evidence]\n", '[[imports]]\nunit = "gamma"\nimports = ["delta"]\n\n[evidence]\n'],
+            ],
+            r"cannot hold \[\[imports\]\] rows",
+        ),
+        (
+            [INDEPENDENT, NO_SHARED, NO_GRAPH, ['units = ["gamma"]', 'units = ["gamma"]\ncontract = true']],
+            r"\[\[inputs\]\] 'apps/alpha/catalog/\*\*' cannot be a contract input",
+        ),
+        ([[INDEPENDENT[0], GLOB_WITH + 'independent = "yes"']], "independent must be true or false"),
+    ],
+    ids=["graph", "shared", "imports", "contract-input", "not-a-bool"],
+)
+def test_independent_units_refuse_what_would_reach_past_them(
+    edits: list[list[str]], message: str, tmp_path: Path
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        ConfigReader(edited_policy(MODEL_REPO / "postmono.toml", edits, tmp_path)).read()

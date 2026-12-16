@@ -18,7 +18,7 @@ Every command but `compare` reads one [policy file](#the-policy-file); `compare`
 | Term           | Meaning                                                                                                                                                                                                                                                |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | policy         | The repo's rules, in `postmono.toml`. It lists what counts as a code change, the units, the suites, the evidence sources and the stages.                                                                                                               |
-| unit           | A directory whose tests run as one job, for example one product or package. `[units] glob` finds them, for `pick` and `lanes` alike. A `unit` path rule gives a file to the unit whose directory holds it.                                             |
+| unit           | A directory whose tests run as one job, for example one package. `[units] glob` finds them for `pick` and `lanes` alike, and `[units] ids` can give one another id. A `unit` path rule gives a file to the unit whose directory holds it.              |
 | suite          | A shared test suite that belongs to no unit, for example the tests of the core application. It has one or more variants.                                                                                                                               |
 | variant        | One run of a suite, such as a separate CI leg with its own settings. A plan runs each variant in full, as a subset, or not at all.                                                                                                                     |
 | target         | A unit or a suite. Every target gets a verdict in the plan. In `[lanes]`, `targets` lists the fixed lanes, and the `targets` of `lanes.json` are the lanes a change claims.                                                                            |
@@ -38,8 +38,10 @@ Every command but `compare` reads one [policy file](#the-policy-file); `compare`
 | obligation     | A reason a target has to run, with a kind such as `changed` or `dependent`. See [the kinds table](#2-obligations).                                                                                                                                     |
 | witness        | The files or reasons behind an obligation. `--explain` prints them after each kind.                                                                                                                                                                    |
 | isolated unit  | A unit that other targets can reach only through a fixed list of its files, its watched files. The graph evidence says which units are isolated. A change to any other file of the unit reaches no other target, unless a `[shared]` file changed too. |
+| independent unit | A unit of a policy with `[units] independent = true`, which declares that no unit imports another. A change inside it runs that unit alone, with no graph read. See [Independent units](#independent-units). |
+| plan (named)   | A `[plans.<id>]` table: a policy of its own inside the same file, which `--plan <id>` reads instead of the main tables. See [Plans](#plans). |
 | watched files  | The files of an isolated unit that other code may import or load, as the graph evidence lists them per unit. A unit that is not isolated has no such list: other code may use any of its files.                                                        |
-| contract       | The part of an isolated unit whose change can reach the unit's importers: its watched files, any deleted file, and any file the graph does not cover. A change to one of them is a contract change.                                                    |
+| contract       | The part of an isolated unit whose change can reach its importers: its watched files, any deleted file, any file the graph does not cover, and its `[[inputs]]` paths with `contract = true`. A change to one is a contract change.                    |
 | cascade        | Running more than the changed unit, because the change can reach other targets. The three cascade kinds are `test_cascade`, `unit_cascade` and `model_cascade`.                                                                                        |
 | graph          | Evidence of kind `graph`: which units are isolated, their watched files, and which unit imports which.                                                                                                                                                 |
 | selector       | Evidence of kind `selector`: a tool's answer about which test files a change needs (its subset), whether it sees cascades, and whether it requests a full run. Only an `ok` answer is trusted.                                                         |
@@ -74,20 +76,20 @@ Every command but `compare` reads one [policy file](#the-policy-file); `compare`
 
 ```sh
 # The plan for a CI run: two revisions, the evidence directory and the facts file.
-postmono pick --base <sha> --head <sha> --evidence-dir <dir> --facts facts.json --out plan.json [--require-stamps] [--explain]
+postmono pick --base <sha> --head <sha> --evidence-dir <dir> --facts facts.json --out plan.json [--require-stamps] [--explain] [--plan <id>]
 
 # A local run: a saved diff and a stage name. full_pass is false and no unit is skipped.
 git diff --name-status --no-renames <base>...<head> > diff.txt
 postmono pick --diff-file diff.txt --evidence-dir <dir> --stage <name> --out plan.json --explain
 
-# Check the policy file.
-postmono check --root .
+# Check the policy file, or one of its plans.
+postmono check --root . [--plan <id>]
 
 # The merge-queue lanes a change claims. See Lanes.
 postmono lanes --root . --files changed.txt --evidence-dir <dir> --out lanes.json
 
 # Which rules decide a path, and what each stage does with a change to it alone. See Explaining a path.
-postmono explain --root . [--evidence-dir <dir>] [--steps] [--json] <path> [<path> ...]
+postmono explain --root . [--evidence-dir <dir>] [--steps] [--json] [--plan <id>] <path> [<path> ...]
 
 # Whether the CI path gates still point at the code they gate. See Path gates.
 postmono gates --root . [--json] [--warn-only]
@@ -97,12 +99,13 @@ postmono gates --root . --list-inputs [--json]
 
 # Whether two engines plan a branch's recent commits alike, before an upgrade. See Comparing engines.
 postmono compare --root . --base <sha> [--commits 50] --old-engine <exe> --old-root <dir> (--old-model <file> | --old-config <file>) \
-  --new-engine <exe> (--new-model <file> | --new-config <file>) [--jobs <n>]
+  --new-engine <exe> (--new-model <file> | --new-config <file>) [--jobs <n>] [--plan <id>]
 ```
 
 `pick`, `lanes`, `explain`, `check` and `gates` read the policy from `<root>/postmono.toml` (`--root` defaults to `.`), or from the file that `--config` names.
 `--model <file>` takes the policy as JSON instead, a model built from the policy file: the same tables, read through the same checks.
 See [Policies built from the repo](#policies-built-from-the-repo).
+`pick`, `explain`, `check` and `compare` take `--plan <id>`, which plans with the policy's `[plans.<id>]` table instead of its main tables; see [Plans](#plans).
 `--explain` prints the written plan: its ignored files, one line per diagnostic, then one line per target that is not `unaffected`, then its obligations with their witnesses, then the stage rows that deferred any of them.
 The evidence directory must lie outside `--root`; see [Where evidence is read from](#where-evidence-is-read-from).
 Without `--evidence-dir`, every evidence source reads as missing, so the plan widens.
@@ -122,6 +125,7 @@ An engine upgrade moves the planner under every run, and a repo's own tests only
 `postmono compare` replays the `--commits` first-parent commits of `--base` in `--root` through both engines: the old one plans in `--old-root`, a checkout of the old side, and the new one in `--root`, each with its own policy, a built model or a policy file.
 Each commit is planned at every stage both policies name, with and without a full pass, from `git diff --name-status --no-renames <commit>^ <commit>` and facts with no skips, and with no evidence, so an evidence-gated unit widens the same way under both.
 The policy digest in `inputs.config` is left out of the comparison, since two checkouts give two digests for the same tables.
+`--plan <id>` compares that plan: both engines get `--plan`, and the stages come from the plan's tables. An old engine that does not know `--plan` fails every pick, so the comparison fails.
 It prints one line with the counts, then up to ten plans that differ, each with the keys and targets that moved, and exits 1 when a plan differs, a pick fails on either side (on both sides too, so a replay where every pick fails does not pass), or a stage is in one policy only.
 
 ### Explaining a path
@@ -129,14 +133,14 @@ It prints one line with the counts, then up to ten plans that differ, each with 
 `postmono explain` prints, for each path it is given, the rules that decide it, so a reader of a large policy file need not trace them by hand.
 It changes nothing and writes no file. It runs the same matching and the same planner as `lanes` and `pick`.
 
-- **Lanes**, when the policy has a `[lanes]` table: the alias that rewrote the path, if any, then each tripwire or path rule the path matches, in the order the engine tries them, until one decides for every set of facts. Each step names the rule by position (`paths[3]`) and `id`, the pattern that matched, its `kind`, and its lanes with every `domain:` ref spelled out. It reads no lane fact, so for a lane only a fact can name, it says which fact and what happens while that fact is unknown. When no rule decides, it says the file widens the change.
+- **Lanes**, when the policy has a `[lanes]` table and no `--plan` is named, since the lanes belong to the main policy: the alias that rewrote the path, if any, then each tripwire or path rule the path matches, in the order the engine tries them, until one decides for every set of facts. Each step names the rule by position (`paths[3]`) and `id`, the pattern that matched, its `kind`, and its lanes with every `domain:` ref spelled out. It reads no lane fact, so for a lane only a fact can name, it says which fact and what happens while that fact is unknown. When no rule decides, it says the file widens the change.
 - **Tests**: how `[admit]` treats the path, the rules it matches (the `matched_rules` of [Files](#files)), the evidence that could not be used, the diagnostics, and the obligations it gives each target. Then, per stage, what the planner does with a change to the path alone: which targets run, run the selector's subset, or defer to which later stage, by which rows, with each row's `why`. The path counts as changed, not deleted. Each stage plans with `full_pass` false; a second answer after a full pass is shown only when it differs.
 
 The test answer reads evidence from `--evidence-dir` as `pick` does, so without it every source reads as missing and the answer widens.
 The output is Markdown that reads raw in a terminal and renders on GitHub: per path, a `### <path>` heading, then a **Lanes** and a **Tests** section, each a bullet list, with paths, globs, rule ids and lane and target names in backticks.
 Every list of names in it, in a note too, shows at most eight names, then `and <n> more`; a list of every target reads `every target`. The JSON keeps every name.
 Its lanes part shows the step that decides, and each step that widens the change while a fact is unknown (an `add` step whose lane cannot be named, or a `crate` step without the crate inventory), after one bullet that names the other steps that matched the path and passed it on; `--steps` prints each of those steps in full too, with its lanes and notes as nested bullets.
-`--json` prints a list with one object per path: `path`; `lanes` (null without a `[lanes]` table) with `alias`, `steps` and `widens`, each step with `step`, `id`, `pattern`, `kind`, `refs`, `lanes`, `then` (`decides`, `goes_on`, `may_go_on` or `may_widen`) and `unknown`; and `tests` with `starts`, `admitted_by`, `matched_rules`, `evidence`, `diagnostics`, `obligations`, `stages` and `rows`.
+`--json` prints a list with one object per path: `path`; `lanes` (null without a `[lanes]` table) with `alias`, `steps` and `widens`, each step with `step`, `id`, `pattern`, `kind`, `refs`, `lanes`, `then` (`decides`, `goes_on`, `may_go_on` or `may_widen`) and `unknown`; and `tests` with `starts`, `admitted_by`, `matched_rules`, `independent_unit` (the unit of an admitted path when `[units] independent` holds, which no other unit imports, else null; other rules can still claim the path, so the stages say what runs), `evidence`, `diagnostics`, `obligations`, `stages` and `rows`. With `--plan`, `lanes` is null.
 Its notes spell names as the policy writes them, without backticks.
 A target list is `"all"` when it holds every target.
 
@@ -147,23 +151,78 @@ The policy file has these tables:
 | Table           | What it holds                                                                                                                                                                                 |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `[admit]`       | Which changed files start a plan and which are admitted. See [Admission](#1-admission).                                                                                                       |
-| `[units]`       | `glob` finds the units. `tests`, `models`, `data` and `tests_beside` sort the files inside them. `subset_from` names a selector. `testless` lists units whose directory holds no test module. |
+| `[units]`       | `glob` finds the units, `ids` can rename them, `independent` declares that none imports another, and `tests`, `models`, `data` and `tests_beside` sort their files. `subset_from` names a selector. `testless` lists units with no test module. |
 | `[suites.<id>]` | One suite: its `variants`, its selector (`subset_from`), and `empty_ok`, `empty_ok_beside` and `subset_needs` for empty subsets.                                                              |
 | `[shared]`      | `paths`: code outside the units that any unit can import, so a change to it walks the graph and asks the selector.                                                                            |
 | `[run_all]`     | `paths`: files whose change runs every target, such as lock files or the policy itself.                                                                                                       |
-| `[[inputs]]`    | One row per data path, with the `units` that read it, for readers that the import graph cannot see.                                                                                           |
+| `[[inputs]]`    | One row per data path, with the `units` that read it, for readers the import graph cannot see. `contract = true` makes the path part of each reader's contract.                               |
+| `[[imports]]`   | One row per importer the import graph cannot see: the `unit` that imports and the units it `imports`.                                                                                         |
 | `[evidence]`    | One entry per evidence source: its `kind` (`graph`, `selector`, `reach` or `links`), its `file` name, and `triggers` for a reach.                                                             |
 | `[model]`       | `builder`: the command that builds the full policy from this file and the repo. See [Policies built from the repo](#policies-built-from-the-repo).                                            |
 | `[[stages]]`    | One entry per stage: its `name`, `everything = true` for a stage that runs everything, and its `defer` and `after_full_pass` rows.                                                            |
 | `[gates]`       | Which CI files `postmono gates` reads, how they spell their path gates, and which checks run. See [Path gates](#path-gates).                                                                  |
+| `[plans.<id>]`  | A named plan: a policy of its own, read with `--plan <id>`. See [Plans](#plans).                                                                                                             |
 
 `[units] glob` matches directories under `--root`. A directory that holds no file git tracks there, such as a cache that a tool or an ignore rule leaves beside the units, is no unit.
 When git lists no tracked file under `--root`, as outside a repository, every matching directory is a unit for `pick`; `lanes` then writes nothing (see [Lanes](#lanes)).
 `[units] glob` is the one inventory of units: `lanes` reads it too, so the test plan and the merge-queue lanes always name the same units.
 
+A unit's id is the name of its directory, unless `[units] ids` maps the directory, as a repo path, to another id: `ids = { "libs/parser" = "parser-core" }`.
+Use it when two unit directories share a name, or when the tools that write evidence know a unit by another name, such as a package name that differs from its directory.
+The id is the unit's name everywhere: in the plan, in the evidence, in `[[inputs]]`, `[[imports]]`, `testless` and the facts' skips, and in the lanes of a family over the units.
+A directory that no `[units] glob` matches, or an id that is not one plain name, is refused.
+`postmono check --root` also refuses an entry whose directory is no unit, such as one that a move left behind.
+When one unit directory lies inside another, a file belongs to the deepest unit directory that holds it, whatever the ids.
+
 Every path list is a list of globs.
 `**` spans directories, and the last pattern that matches a path decides.
 So a `!` pattern removes what earlier patterns matched, and a later pattern adds it back.
+
+### Independent units
+
+`[units] independent = true` declares that no unit imports another, such as a directory of vendor plugins that each stand alone.
+A placed file of a unit then gives that unit `changed` and nothing more: the plan reads no graph and walks no importers, so a test file cascades nowhere, and a deleted file inside a unit widens nothing.
+Files outside the units keep their rules: a `[run_all]`, `[[inputs]]` or reach rule claims them as usual, and an unclaimed admitted file is still `uncertain` for every target.
+A suite gets nothing from a unit's change either, so a suite in such a policy runs only for what `[run_all]`, a reach source or `uncertain` gives it.
+A deleted unit directory is no unit, and nothing names what read a whole unit, so each of its deleted files makes every target `uncertain` (`deleted_under_unit`), whatever rule also matches it. That holds for a unit nested in another too: its files do not fall to the outer unit.
+The policy may not hold what would reach past a unit: a graph evidence source, `[shared]` paths, `[[imports]]` rows or a `contract = true` input.
+The key holds for every unit of the policy, so a repo whose other units import each other keeps the independent ones in a [plan](#plans) of their own.
+`lanes` does not read it: the lanes take a unit's reach from their own evidence.
+
+### Plans
+
+A repo with more than one test selection, such as a job per language or a job for a directory of plugins, keeps each as a named plan in the same policy file:
+
+```toml
+[plans.vendors.admit]
+paths = ["**"]
+start_only = ["**/*.md"]
+
+[plans.vendors.units]
+glob = "plugins/*"
+independent = true
+
+[plans.vendors.run_all]
+paths = ["**", "!plugins/*/**", "plugins/sdk/**"]
+
+[[plans.vendors.stages]]
+name = "review"
+```
+
+A plan holds the planner's tables, `[admit]`, `[units]`, `[suites.<id>]`, `[shared]`, `[run_all]`, `[[inputs]]`, `[[imports]]`, `[evidence]` and `[[stages]]`, with the same keys and checks as the main policy, and `[model]` when the repo builds it.
+It holds no `[lanes]`, `[gates]` or plans: the lanes and the gates cover the whole repo, so they stay in the main policy.
+A plan inherits nothing from the main tables, so it reads as written and a change to the main policy cannot move it.
+Its id is lowercase letters, digits, `-` and `_`, starting with a letter.
+
+`pick`, `explain`, `check` and `compare` take `--plan <id>` to plan with it; without the flag they read the main tables exactly as before.
+A plan is read from its own table alone, so the main policy's `[model]` builder does not stop it: a job can plan from the policy file with `--config` and never build the main model.
+A plan whose own lists are derived from the repo names its builder in `[plans.<id>.model]`; reading it from the file is then refused, and its builder writes the plan's tables as a standalone model, which `--model` reads without `--plan`.
+A built model that carries the main model's `plans` over also answers `--model <file> --plan <id>`.
+A file that holds only plans is refused without `--plan`, and the error names its plans.
+
+The plan's `inputs.config` digest hashes the plan's own table, as `{"plans": {"<id>": <table>}}` in sorted JSON, so an edit elsewhere in the file leaves it.
+An error in a plan names it first, as in `[plans.vendors] [units] glob names no unit directories`, and the labels of its glob lists read `[plans.<id>] <label>`, such as `[plans.vendors] [admit] paths`.
+`check` without `--plan` checks the main policy, its lanes and gates, and each plan that names no builder, since a gates coverage rule can name a plan's glob lists; with `--root` it runs the repo checks for each of those plans too, and a finding names the plan first. `check --plan <id>` checks that plan alone.
 
 ## How a plan is made
 
@@ -204,8 +263,25 @@ An admitted file that no rule claims is `uncertain` for every target.
 `outside_selector` and the three cascade kinds are the kinds that a trusted selector's subset can narrow.
 A file matching `[units] data` claims its owner and its `[[inputs]]` readers, and starts no cascade.
 
-The plan walks importers in the graph when a non-isolated unit has a placed file, when an isolated unit's contract changed, or when a `[shared]` file changed.
+An `[[inputs]]` row with `contract = true` names a path that its readers build into what their importers use, such as a file that code embeds when it compiles.
+A change to that path is then also a change of each reader: of its contract when the reader is isolated, and of the reader as a whole otherwise.
+So it reaches the readers' importers and cascades as a change to the reader's own code does, even when the path matches `[units] data`.
+Without the key, a reader gets its `input` obligation and nothing walks its importers.
+
+An `[[imports]]` row adds import edges that the graph evidence cannot see, such as a test harness that starts other units as processes:
+
+```toml
+[[imports]]
+unit = "harness"
+imports = ["api", "worker"]
+```
+
+The plan reads each edge as if the graph listed it, so the importer and its own importers are reached as for any other import.
+The edges only add importers. A row that names a unit with no directory writes no plan, and `postmono check --root` refuses it.
+
+The plan walks importers in the graph when a non-isolated unit has a placed file, when an isolated unit's contract changed, when a reader of a `contract = true` input changed, or when a `[shared]` file changed.
 When a `[shared]` file changed too, any changed file of an isolated unit reaches its importers, contract or not.
+A policy of [independent units](#independent-units) never walks them: a unit's placed file gives it `changed` alone.
 The finer rules for test cascades, deletions, links and empty subsets are in [Edge cases](#edge-cases).
 
 ### 3. Trust
@@ -293,6 +369,13 @@ The file needs a `units` table with `isolated` true or false on every entry, a `
 Without them the graph reads as malformed, which widens the plan.
 A graph whose `units` or `imports` names a unit with no directory, as a key or an imported unit, is unusable: every cascade it would decide is `uncertain`, and the plan's evidence entry names the unit.
 A changed file under a unit the `units` table leaves out, when `covers` matches it, makes every unit and suite `uncertain`, since nothing says whether that unit is isolated.
+
+A graph built from package manifests, such as one a build tool writes from its dependency table, reads no source file.
+Its `covers` then lists only the manifests, and each isolated unit's `watched` list holds its own manifest.
+Every other file of the unit is then outside `covers`, so a change to it is a contract change and reaches its importers, and so is any deletion.
+Two kinds of file stay out of that: a file `[units] tests` matches is a contract change only when deleted or watched, and a file `[units] data` matches starts no cascade.
+A policy that wants every file of a unit to reach its importers leaves both keys empty, or keeps them off the units' files.
+A deleted source file widens nothing, since `covers` leaves it out and no import edge can name it ([Deleted files](#deleted-files)); a deleted manifest still makes every unit `uncertain`.
 
 The graph file may instead be a `watched` answer in format 2.
 Hoglint's `hoglint watched --level <level>` is one producer that writes it:
@@ -460,7 +543,7 @@ A plan that nothing started lists no diagnostics: nothing started, so no obligat
 | `links_unknown`           | the links source             | the links evidence is missing or malformed                                                    |
 | `graph_unusable`          | the graph source, or `graph` | a unit file changed and no usable graph exists                                                |
 | `unit_not_in_graph`       | the unit                     | the graph's units table leaves out a unit whose file changed                                  |
-| `deleted_under_unit`      | the deleted file             | a deleted file under a unit, while the plan walks importers ([Deleted files](#deleted-files)) |
+| `deleted_under_unit`      | the deleted file             | a deleted file under a unit, while the plan walks importers ([Deleted files](#deleted-files)), or a deleted file of a whole [independent unit](#independent-units) |
 | `shared_without_graph`    | the graph source, or `graph` | a `[shared]` file changed and no usable graph exists                                          |
 | `shared_selects_nothing`  | the `[shared]` file          | a trusted selector selects no test for a suite ([Empty subsets](#empty-subsets))              |
 | `reach_unknown`           | the reach source             | a reach source was triggered, and its file is missing or incomplete                           |
@@ -521,7 +604,7 @@ With `--require-stamps`, a missing `--base` or `--head`, a revision `git rev-par
 
 `lanes.json` also carries:
 
-- `policy_digest`: the digest of every value `lanes` reads from the policy, the `[lanes]` table and `[units] glob`, so an edit to either changes it. A built model gives the same digest as the policy file it was built from.
+- `policy_digest`: the digest of every value `lanes` reads from the policy, the `[lanes]` table and `[units] glob` and `ids`, so an edit to any of them changes it. A built model gives the same digest as the policy file it was built from.
 - `evidence_read` and `evidence_missing`: the evidence the change's answer and the universe consulted, and the part of it that was unknown. A caller that can produce a missing fact runs the producer and `lanes` again.
 - `tripwires`: each file a tripwire claims, with the refs it claims. A `languages` domain shows as the ref the file maps to, or `widen`.
 - `postmono_version`: the version of the postmono package that wrote the file, or null when its package metadata cannot be read. It is there for audits, such as telling which version claimed a change's lanes; no decision reads it.
@@ -572,7 +655,7 @@ It reads YAML as GitHub Actions, Depot CI and the paths-filter actions do, where
 
 The checks:
 
-- **`dead_globs`.** Every glob of the workflow triggers, the paths-filter outputs, the filters files the steps name, the policy, and the `[[gates.globs]]` files must anchor on a tracked path. The anchor is the fixed path in front of the first segment with a wildcard; a glob whose first segment is already one, such as `**/tox.ini`, is never dead, and a negation or a `${{ }}` expression is not checked. A trigger glob with braces or an extglob group is a finding too, since a trigger reads those characters literally. The policy's globs come from the parsed policy, every list that the readers read, `[lanes]` included, so a key added later is checked without a list to update.
+- **`dead_globs`.** Every glob of the workflow triggers, the paths-filter outputs, the filters files the steps name, the policy, and the `[[gates.globs]]` files must anchor on a tracked path. The anchor is the fixed path in front of the first segment with a wildcard; a glob whose first segment is already one, such as `**/tox.ini`, is never dead, and a negation or a `${{ }}` expression is not checked. A trigger glob with braces or an extglob group is a finding too, since a trigger reads those characters literally. The policy's globs come from the parsed policy, every list that the readers read, `[lanes]` and each plan included, so a key added later is checked without a list to update. A plan that names its own `[model]` builder is left out, since its derived lists exist only in its built model.
 - **`crate_closure`.** A gate that names a Cargo crate must start for the local crates it depends on. A glob names a crate when it anchors on a directory whose `Cargo.toml` has `[package]` and matches that file. The dependencies are the `path` and workspace `path` dependencies, dev, build and target tables included, at any depth. A dependency counts as covered when the gate starts for one of its own tracked files, not those of a crate nested in its directory, for every change type that starts it for the crate's `Cargo.toml`.
 - **`filter_coverage`.** For each `[[gates.coverage]]` rule, the named outputs of a workflow job's paths-filter steps must, together, start every tracked file that the rule's policy globs admit, for every change type. An output that contains a policy glob passes without reading files, so a file added under the glob later is covered too; an output glob with a `**` inside braces, at any depth, is checked file by file, since picomatch reads it more narrowly than its expansion. A rule that names a workflow, job or output that is not there is a finding.
 
@@ -623,12 +706,12 @@ paths = ["pytest.ini"]
 - **`workflows` and `actions`.** Both CI systems run the same syntax, so a Depot CI workflow under `.depot/workflows/` reads as a GitHub Actions one does, and a step names a local action by its repo path either way, such as `uses: ./.depot/actions/paths-filter`. A composite action's own paths-filter steps are gates of the action, reported at its `action.yml`; a workflow step that uses the action is not followed into it. A repo that keeps its CI files elsewhere sets both keys.
 - **`[[gates.filters]]`.** `uses` is the action as a step names it, with or without `@<version>`; a step whose `uses` no entry names is no paths-filter step. A copy that both trees carry, such as `./.github/actions/paths-filter` and `./.depot/actions/paths-filter`, needs one entry per path. `quantifier` is how an output's entries combine: `some`, as dorny does by default, where one entry that holds is enough and a `!` entry holds for every path it does not match; `every`, dorny's `predicate-quantifier: every`, where each entry must hold; or `veto`, for a copy where one include must match and any matching `!` entry vetoes. Without it, the step's `predicate-quantifier` input decides, as in dorny. `filter_files` maps an input that names a YAML file of more filters to the key that holds them there, `""` for the whole file; the file's outputs join the step's own, which win over a file's of the same name. As in dorny, a `filters` input that is one line without a colon, once trimmed, names a filters file too. A filters file is read once, however many steps name it, and its findings are reported at the file. A file the repo does not track gives no outputs, and `dead_globs` reports the step that names it, a directory too.
 - **`[[gates.globs]]`.** `file` is a tracked TOML, JSON or YAML file, read by its suffix, `keys` the dotted paths to its globs, and `base` the directory they start from, the repo root by default. A file the repo does not track, or a key that holds no glob, is a `dead_globs` finding.
-- **`[[gates.coverage]]`.** `workflow`, `job` and `outputs` name the outputs, any of which may start a file; they are the outputs of every paths-filter step of the job, a later step's over an earlier one's. `job_outputs` names outputs of the job itself instead, for a job that later jobs start on: each counts as the filter outputs its `${{ }}` expression reads, as `OutputExpression` reads it, and one it cannot read is a finding. A rule needs `outputs`, `job_outputs` or both. `covers` names policy glob lists by their label, the table and key, such as `[admit] paths` or `evidence 'schema' triggers`. `paths` lists more globs, read as the policy reads them. A rule needs one of the two.
+- **`[[gates.coverage]]`.** `workflow`, `job` and `outputs` name the outputs, any of which may start a file; they are the outputs of every paths-filter step of the job, a later step's over an earlier one's. `job_outputs` names outputs of the job itself instead, for a job that later jobs start on: each counts as the filter outputs its `${{ }}` expression reads, as `OutputExpression` reads it, and one it cannot read is a finding. A rule needs `outputs`, `job_outputs` or both. `covers` names policy glob lists by their label, the table and key, such as `[admit] paths`, `evidence 'schema' triggers` or a plan's `[plans.rust] [admit] paths`. `paths` lists more globs, read as the policy reads them. A rule needs one of the two.
 
 A built model carries `[gates]` over from the policy file like any other table, so `postmono gates --model <file>` checks the built policy's globs.
 A finding in them names `postmono.toml` under `--root`, when it is there, since the model is a build output and its globs come from that file.
 Like the rest of the policy, a key that `[gates]` does not know is refused.
-A repo can adopt the gates alone: a policy file that holds `[gates]` and no table the planner reads is a valid policy for `gates`, with no glob lists of its own, so a coverage rule there names `paths`, not `covers`. `pick` and `check` still refuse it.
+A repo can adopt the gates alone: a policy file that holds `[gates]` and no table the planner reads is a valid policy for `gates`, with no glob lists of its own beside its plans', so a coverage rule there names `paths` or a plan's lists. `pick` and `check` still refuse it without `--plan`.
 The planner does not read `[gates]`, so it changes no plan and no `policy_digest` beyond the bytes of the policy file.
 
 ## Checking the policy
@@ -641,9 +724,11 @@ The planner does not read `[gates]`, so it changes no plan and no `policy_digest
 - a second graph or links evidence source, since `pick` reads only one of each;
 - a key it does not know in any table or row, since a misspelled rule or row condition would read as absent, and a value of the wrong type;
 - a glob that, less a leading `!`, is not a relative path spelled as git spells one: no leading `/`, and no empty, `.` or `..` segment. `[units] glob` takes no `!` pattern;
-- a `[lanes]` or `[gates]` table that `lanes` or `gates` would refuse.
+- a `[lanes]` or `[gates]` table that `lanes` or `gates` would refuse;
+- `[units] independent` beside a graph evidence source, `[shared]` paths, `[[imports]]` rows or a `contract = true` input;
+- a `[plans]` entry that is no table or has no plain lowercase id, and, without `--plan`, any plan that names no builder and that `--plan` would refuse.
 
-With `--root`, it also refuses an `[[inputs]]` row that names a unit with no directory.
+With `--root`, it also refuses an `[[inputs]]` or `[[imports]]` row that names a unit with no directory, and a `[units] ids` entry whose directory is no unit.
 It also warns, on standard error and with exit code 0, about each glob of `[admit]`, `[units] tests`, `models`, `data` and `tests_beside`, `[shared]`, `[run_all]`, `[[inputs]]`, the suites' `empty_ok` lists and the evidence triggers that matches no file git tracks under `--root`.
 Such a glob is often a path that a rename or a deletion left behind, and an admitting or claiming glob that drifted from its files stops seeing them.
 It is a warning, not a refusal, because a glob can name a path that does not exist yet.
@@ -661,7 +746,7 @@ Some files count only beside another change, such as vendored files inside a uni
 ### Test cascades
 
 A `test_cascade` needs every changed unit file to be a test file or to match `[units] tests_beside`, the files that may change beside tests, such as docs.
-A link's path is judged by the changed paths it stands for.
+A link's path is judged by the changed paths it stands for, and a `contract = true` input counts as code whatever its name.
 Otherwise the test files cascade like code.
 Without a `[shared]` change in the diff, it also needs at least one changed unit file that is a test file, and every changed file of the diff, admitted or not, to be a unit's test file or to match `[units] data` or `[units] tests_beside`.
 
@@ -669,7 +754,7 @@ Without a `[shared]` change in the diff, it also needs at least one changed unit
 
 The graph describes the head tree, so no edge names a deleted module's importers.
 When the plan walks importers, a deleted file under a unit directory that the graph covers makes every unit `uncertain`, admitted or not. For a `watched` answer with `covers`, a file its exclusions leave out counts too, since other files can still import it.
-Without a walk a deletion widens nothing.
+Without a walk a deletion widens nothing, as in a policy of [independent units](#independent-units).
 
 ### Links
 
@@ -677,7 +762,7 @@ A changed path that a links evidence pair names as a target, or a path under one
 That path is placed like an admitted file, with two differences:
 
 - `[units] data` does not stop its cascade.
-- A link inside an isolated unit makes the unit `changed` and nothing more, unless the graph evidence names the link's path in the unit's `watched` list, which makes it a contract change.
+- A link inside an isolated unit makes the unit `changed` and nothing more, unless the graph evidence names the link's path in the unit's `watched` list, which makes it a contract change. The policy's rules still match the link's path, so an `[[inputs]]` row that names it gives its readers their obligations, and a `contract = true` row reaches their importers.
 
 ### Shared changes without a usable graph
 
@@ -757,6 +842,7 @@ A list the repo states nowhere else is a decision, and belongs in `postmono.toml
 A repo can keep only its decisions in `postmono.toml`, add a `[model]` table with `builder = "<command>"`, and let that command write the full policy as JSON, the model.
 `pick` and `check` then take `--model <file>`.
 They refuse such a policy file without `--model` and name the builder, because its derived lists would read as empty and the plan would run nothing.
+The builder holds for the main tables only: a `[plans.<id>]` table reads without it, and names its own builder when it needs one. See [Plans](#plans).
 
 The builder is the adapter.
 PostHog's adapter, [`tools/postmono-posthog`](https://github.com/PostHog/posthog/tree/master/tools/postmono-posthog), is one example; it also fills `[units] testless`.
