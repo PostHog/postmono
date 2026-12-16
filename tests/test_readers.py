@@ -186,6 +186,22 @@ def test_pytest_command_lines_count_no_comment_and_no_value_of_an_unknown_option
 
 
 @pytest.mark.parametrize(
+    "change, targets",
+    [
+        ("A=apps/b", ["core"]),
+        ("A+=(apps/b)", ["core"]),
+        ("unset A", ["core"]),
+        ("source ./env.sh", ["core"]),
+        ('echo "${A[@]}" $A', ["apps/a", "core"]),
+    ],
+    ids=["scalar-assignment", "append", "unset", "unseen-code", "a-read-changes-nothing"],
+)
+def test_pytest_command_lines_forget_an_array_a_later_line_may_change(change: str, targets: list[str]) -> None:
+    lines = ["A=(apps/a)", change, 'pytest "${A[@]}" core']
+    assert PytestCommandLines(lines).targets() == targets
+
+
+@pytest.mark.parametrize(
     "lines, targets",
     [
         (["pytest ./apps/a && echo ./apps/b"], ["apps/a"]),

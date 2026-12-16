@@ -20,8 +20,10 @@ TEST_DIRECTORIES = ("test", "tests")
 IGNORE_FLAG = "--ignore="
 # A bash array assignment, `NAME=(word ...)`, on one line, with an optional trailing comment.
 SHELL_ARRAY = re.compile(r"^\s*([A-Z_]+)=\(([^()#]*)\)\s*(?:#.*)?$")
-# The start of any array assignment, to forget an array whose assignment SHELL_ARRAY cannot read.
-ARRAY_START = re.compile(r"^\s*([A-Z_]+)=\(")
+# A `$NAME` or `${...}` expansion, which reads a variable. Any other mention of an array's name may change it.
+SHELL_EXPANSION = re.compile(r"\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*")
+# `eval`, `source` or `.` as a command: shell code this reader does not see, which may set any variable.
+UNSEEN_CODE = re.compile(r"(?:^|[\s;&|(`])(?:eval|source)(?=\s|$)|(?:^|[;&|(`])\s*\.(?=\s|$)")
 # `"${NAME[@]}"` after shlex: the one indirection a pytest line may use, since the array's literal assignment names
 # exactly the words it expands to.
 ARRAY_EXPANSION = re.compile(r"^\$\{([A-Z_]+)\[@\]\}$")
@@ -307,10 +309,12 @@ class PytestCommandLines:
     plus the literal words of a `NAME=(...)` array that such a line expands whole as `"${NAME[@]}"`, as its last
     assignment above the line sets it.
 
-    An array no pytest line expands proves nothing, an array whose assignment it cannot read expands to nothing, a word
-    after an option it does not know may be that option's value and counts as no target, and so does any other operand
-    with a `$`. A shell operator such as `&&`, `;` or `|` ends the pytest command, and each line's words are read
-    alone, so the list can only be shorter than what runs, never longer.
+    An array no pytest line expands proves nothing. A later line that names the array outside an expansion, such as a
+    scalar `A=x`, `A+=(...)`, `unset A` or `read -a A`, or that runs `eval`, `source` or `.`, may change its words, so
+    from there on it expands to nothing, as an array whose assignment the reader cannot read does. A word after an
+    option it does not know may be that option's value and counts as no target, and so does any other operand with a
+    `$`. A shell operator such as `&&`, `;` or `|` ends the pytest command, and each line's words are read alone, so
+    the list can only be shorter than what runs, never longer.
     """
 
     def __init__(self, lines: list[str]) -> None:
@@ -339,6 +343,15 @@ class PytestCommandLines:
             return []
         return words
 
+    @staticmethod
+    def _changed_arrays(text: str, names: Iterable[str]) -> list[str]:
+        """The names among `names` that the line `text` may change: each one it names outside an expansion, and all of
+        them when it runs code this reader does not see."""
+        bare = SHELL_EXPANSION.sub("", text)
+        if UNSEEN_CODE.search(bare):
+            return list(names)
+        return [name for name in names if re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", bare)]
+
     def targets(self) -> list[str]:
         arrays: dict[str, list[str]] = {}
         targets: list[str] = []
@@ -348,15 +361,12 @@ class PytestCommandLines:
             if array is not None:
                 arrays[array.group(1)] = self._words(array.group(2))
                 continue
-            start = ARRAY_START.match(stripped)
-            if start is not None:
-                arrays.pop(start.group(1), None)
-                continue
-            if not stripped.startswith("pytest "):
-                continue
-            words: list[str] = []
-            for word in self._command_words(stripped.removeprefix("pytest ").rstrip("\\")):
-                expansion = ARRAY_EXPANSION.match(word)
-                words.extend(arrays.get(expansion.group(1), []) if expansion is not None else [word])
-            targets.extend(normal_path(word) for word in Operands.of(words).known if "$" not in word)
+            if stripped.startswith("pytest "):
+                words: list[str] = []
+                for word in self._command_words(stripped.removeprefix("pytest ").rstrip("\\")):
+                    expansion = ARRAY_EXPANSION.match(word)
+                    words.extend(arrays.get(expansion.group(1), []) if expansion is not None else [word])
+                targets.extend(normal_path(word) for word in Operands.of(words).known if "$" not in word)
+            for name in self._changed_arrays(stripped, list(arrays)):
+                del arrays[name]
         return targets
