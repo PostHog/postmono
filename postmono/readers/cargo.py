@@ -5,11 +5,11 @@ the crate's workspace gives a `path` in `[workspace.dependencies]`.
 """
 
 import tomllib
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from pathlib import PurePosixPath
 from typing import Any
 
-from postmono.paths import rebase
+from postmono.paths import is_under, rebase
 from postmono.readers.checkout import ReaderError
 
 MANIFEST = "Cargo.toml"
@@ -140,6 +140,9 @@ BUILD_TABLES = ("dependencies", "build-dependencies")
 # A workspace root can point dependencies at other directories with these tables, which the build reader does not
 # follow.
 OVERRIDE_TABLES = ("patch", "replace")
+# The same for a .cargo config: `paths` overrides dependencies with local crates, and `[patch]` works there too.
+CONFIG_OVERRIDE_KEYS = ("paths", "patch")
+GLOB_CHARACTERS = frozenset("*?[")
 
 
 def ancestors(directory: str) -> list[str]:
@@ -152,18 +155,22 @@ class CargoBuild:
     """What a build of some package directories compiles from the checkout: every crate among them and each local
     crate they depend on, for build, not dev, and the Cargo files the build reads above those crates.
 
-    Cargo reads each Cargo.toml above a crate until it finds the workspace root, and every .cargo config above it, so
-    a change to one of those can change the build too. Unlike the gate checks, this reader refuses what it cannot
-    follow, with ReaderError: a manifest that does not parse, a path dependency outside the repo or without a tracked
-    Cargo.toml, a workspace dependency with no workspace root above it, and a workspace root with `[patch]` or
-    `[replace]`. A caller that admits the paths it returns then never admits less than the build reads.
+    Cargo reads each Cargo.toml above a crate until it finds the workspace root, or the root its `[package]
+    workspace` key names, and every .cargo config above it, so a change to one of those can change the build too. A
+    package directory that is a workspace root also builds its `default-members`, or every member when it has no
+    package of its own. Unlike the gate checks, this reader refuses what it cannot follow, with ReaderError: a manifest
+    or .cargo config that does not parse, a path dependency or member outside the repo or without a tracked
+    Cargo.toml, a workspace dependency with no workspace root above it, a `[package] workspace` key that names no
+    tracked workspace root, a workspace root with `[patch]` or `[replace]`, and a .cargo config with `paths` or
+    `[patch]`. A caller that admits the paths it returns then never admits less than the build reads.
 
-    `manifests` holds every tracked Cargo.toml, and `tracked` every tracked file, for the .cargo configs.
+    `manifests` holds every tracked Cargo.toml, and `configs` the text of every tracked `.cargo/config.toml` and
+    `.cargo/config` by repo path.
     """
 
-    def __init__(self, manifests: CargoManifests, tracked: Collection[str]) -> None:
+    def __init__(self, manifests: CargoManifests, configs: Mapping[str, str]) -> None:
         self.manifests = manifests
-        self.tracked = tracked
+        self.configs = configs
 
     def _has_manifest(self, directory: str) -> bool:
         return manifest_of(directory) in self.manifests.manifests
@@ -187,7 +194,26 @@ class CargoBuild:
         self._refuse_overrides(directory)
         return True
 
+    def _explicit_workspace(self, crate: str) -> str | None:
+        """The workspace root that the crate's `[package] workspace` key names, where Cargo looks instead of the
+        directories above the crate. None without the key."""
+        package = self._manifest(crate).get("package")
+        explicit = package.get("workspace") if isinstance(package, dict) else None
+        if explicit is None:
+            return None
+        root = None
+        if isinstance(explicit, str) and not explicit.startswith("/"):
+            root = rebase(crate, explicit)
+        if root is None or not self._is_workspace_root(root):
+            raise ReaderError(
+                f"{manifest_of(crate)} names the workspace {explicit!r}, which is no tracked workspace root"
+            )
+        return root
+
     def _workspace_root(self, crate: str) -> str:
+        explicit = self._explicit_workspace(crate)
+        if explicit is not None:
+            return explicit
         for directory in ancestors(crate):
             if self._is_workspace_root(directory):
                 return directory
@@ -217,10 +243,57 @@ class CargoBuild:
                         dependencies.append(self._resolve(manifest_of(root), root, inherited["path"]))
         return dependencies
 
+    def _string_list(self, directory: str, key: str, value: object) -> list[str]:
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise ReaderError(f"{manifest_of(directory)} has a workspace {key} that is no list of paths")
+        return value
+
+    def _member_patterns(self, directory: str) -> list[str]:
+        """The members `cargo build` builds in the workspace root `directory`: its `default-members`, or else every
+        member when the root has no package of its own, which builds only that package."""
+        manifest = self._manifest(directory)
+        settings = manifest.get("workspace")
+        if not isinstance(settings, dict):
+            return []
+        if "default-members" in settings:
+            return self._string_list(directory, "default-members", settings["default-members"])
+        if "package" in manifest:
+            return []
+        return self._string_list(directory, "members", settings.get("members", []))
+
+    def _members(self, directory: str) -> list[str]:
+        """The crate directories of the members `cargo build` builds in `directory`. A glob member matches the
+        directories with a tracked Cargo.toml, less the ones under an `exclude` entry."""
+        excluded = self._string_list(directory, "exclude", self._manifest(directory)["workspace"].get("exclude", []))
+        excluded_roots = [rebase(directory, path) for path in excluded]
+        crates = [path.removesuffix(MANIFEST).rstrip("/") for path in self.manifests.manifests]
+        members: list[str] = []
+        for pattern in self._member_patterns(directory):
+            if not GLOB_CHARACTERS & set(pattern):
+                members.append(self._resolve(manifest_of(directory), directory, pattern))
+                continue
+            full = None if pattern.startswith("/") else rebase(directory, pattern)
+            if full is None:
+                raise ReaderError(f"{manifest_of(directory)} has the member {pattern}, which is outside the repo")
+            members.extend(
+                crate
+                for crate in crates
+                if crate
+                and PurePosixPath(crate).full_match(full)
+                and not any(root is not None and is_under(crate, root) for root in excluded_roots)
+            )
+        return members
+
     def _crates(self, packages: list[str]) -> list[str]:
         # A workflow spells the repo root `.`, and a uv project `""`.
         directories = ["" if package == "." else package for package in packages]
-        pending = [directory for directory in directories if self._has_manifest(directory)]
+        pending: list[str] = []
+        for directory in directories:
+            if not self._has_manifest(directory):
+                continue
+            pending.append(directory)
+            if self._is_workspace_root(directory):
+                pending.extend(self._members(directory))
         found: list[str] = []
         while pending:
             crate = pending.pop(0)
@@ -234,6 +307,9 @@ class CargoBuild:
 
     def _manifests_above(self, crate: str) -> list[str]:
         """Each Cargo.toml above the crate up to its workspace root. Without a workspace root Cargo reads every one."""
+        explicit = self._explicit_workspace(crate)
+        if explicit is not None:
+            return [manifest_of(explicit)] if explicit != crate else []
         manifests: list[str] = []
         for directory in ancestors(crate):
             if directory != crate and self._has_manifest(directory):
@@ -242,11 +318,23 @@ class CargoBuild:
                 break
         return manifests
 
+    def _refuse_config_overrides(self, path: str) -> None:
+        try:
+            config = tomllib.loads(self.configs[path])
+        except tomllib.TOMLDecodeError as error:
+            raise ReaderError(f"cannot parse {path}: {error}") from error
+        overrides = [key for key in CONFIG_OVERRIDE_KEYS if key in config]
+        if overrides:
+            raise ReaderError(f"{path} sets {overrides[0]}, which the reader does not follow")
+
     def _configs_above(self, crate: str) -> list[str]:
         candidates = [
             f"{directory}/{config}" if directory else config for directory in ancestors(crate) for config in CONFIGS
         ]
-        return [path for path in candidates if path in self.tracked]
+        configs = [path for path in candidates if path in self.configs]
+        for path in configs:
+            self._refuse_config_overrides(path)
+        return configs
 
     def paths(self, packages: list[str]) -> list[str]:
         """`<crate>/**` for every crate the packages compile, then the Cargo files the build reads above them. A

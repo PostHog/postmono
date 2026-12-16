@@ -210,7 +210,8 @@ CRATES = {
 
 def cargo_build(files: dict[str, str]) -> CargoBuild:
     manifests = {path: text for path, text in files.items() if path.endswith("Cargo.toml")}
-    return CargoBuild(CargoManifests(manifests), set(files))
+    configs = {path: text for path, text in files.items() if "/.cargo/" in f"/{path}"}
+    return CargoBuild(CargoManifests(manifests), configs)
 
 
 def test_cargo_build_follows_path_and_workspace_dependencies_to_the_workspace_root() -> None:
@@ -239,6 +240,44 @@ def test_cargo_build_reads_a_workspace_in_a_hidden_directory() -> None:
     assert cargo_build(files).paths([".ws/a"]) == [".ws/a/**", ".ws/.cargo/config", ".ws/Cargo.toml"]
 
 
+def test_cargo_build_builds_the_members_of_a_virtual_workspace() -> None:
+    files = {
+        "rust/Cargo.toml": '[workspace]\nmembers = ["a", "crates/*"]\nexclude = ["crates/old"]\n',
+        "rust/a/Cargo.toml": '[package]\n[dependencies]\nshared = { path = "../../shared" }\n',
+        "rust/crates/b/Cargo.toml": "[package]\n",
+        "rust/crates/old/Cargo.toml": '[package]\n[dependencies]\nlegacy = { path = "../../../legacy" }\n',
+        "shared/Cargo.toml": "[package]\n",
+        "legacy/Cargo.toml": "[package]\n",
+    }
+    assert cargo_build(files).paths(["rust"]) == [
+        "rust/**",
+        "rust/a/**",
+        "rust/crates/b/**",
+        "shared/**",
+        "rust/Cargo.toml",
+    ]
+
+
+def test_cargo_build_builds_the_default_members_of_a_workspace() -> None:
+    files = {
+        "Cargo.toml": '[package]\n[workspace]\nmembers = ["a", "b"]\ndefault-members = ["b"]\n',
+        "a/Cargo.toml": "[package]\n",
+        "b/Cargo.toml": "[package]\n",
+    }
+    assert cargo_build(files).paths(["."]) == ["**", "b/**", "Cargo.toml"]
+
+
+def test_cargo_build_reads_the_workspace_a_package_names() -> None:
+    files = {
+        "ws/Cargo.toml": '[workspace]\n[workspace.dependencies]\nshared = { path = "../shared" }\n',
+        "crates/Cargo.toml": "[workspace]\n",
+        "crates/a/Cargo.toml": '[package]\nworkspace = "../../ws"\n[dependencies]\nshared = { workspace = true }\n',
+        "shared/Cargo.toml": "[package]\n",
+    }
+    # Cargo goes to the named root and reads no manifest above the crate, the nearer workspace included.
+    assert cargo_build(files).paths(["crates/a"]) == ["crates/a/**", "shared/**", "ws/Cargo.toml"]
+
+
 @pytest.mark.parametrize(
     "path, text",
     [
@@ -249,8 +288,28 @@ def test_cargo_build_reads_a_workspace_in_a_hidden_directory() -> None:
         ("rust/a/Cargo.toml", "[dependencies]\nshared = { workspace = true }\n"),
         ("rust/b/Cargo.toml", '[dependencies]\nabsolute = { path = "/opt/crate" }\n'),
         ("rust/a/py/Cargo.toml", '[package]\n[patch.crates-io]\nb = { path = "../../b" }\n'),
+        ("rust/a/py/Cargo.toml", '[package]\nworkspace = "../../gone"\n'),
+        ("rust/a/py/Cargo.toml", '[package]\nworkspace = "../b"\n'),
+        ("rust/.cargo/config.toml", 'paths = ["overrides/b"]\n'),
+        ("rust/.cargo/config.toml", '[patch.crates-io]\nb = { path = "b" }\n'),
+        ("rust/.cargo/config.toml", "[build\n"),
+        ("rust/a/py/Cargo.toml", '[package]\n[workspace]\ndefault-members = ["../../../far"]\n'),
     ],
-    ids=["outside-the-repo", "no-manifest", "unparsable", "patch", "no-workspace-root", "absolute", "standalone-patch"],
+    ids=[
+        "outside-the-repo",
+        "no-manifest",
+        "unparsable",
+        "patch",
+        "no-workspace-root",
+        "absolute",
+        "standalone-patch",
+        "named-workspace-missing",
+        "named-workspace-not-a-root",
+        "config-paths",
+        "config-patch",
+        "config-unparsable",
+        "member-outside-the-repo",
+    ],
 )
 def test_cargo_build_refuses_what_it_cannot_follow(path: str, text: str) -> None:
     files = {**CRATES, path: text}
