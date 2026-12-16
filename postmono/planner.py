@@ -342,6 +342,9 @@ class ObligationBuilder:
             placed += [file for file in dict.fromkeys(files) if file not in placed]
 
     def _may_stand_beside_tests(self, unit_file: str) -> bool:
+        # A `contract = true` row says its path is built into its readers, so a test-shaped name does not make it a test.
+        if any(unit_file in files for files in self.contract_inputs.values()):
+            return False
         if self.config.tests.match(unit_file):
             return True
         sources = self.link_sources.get(unit_file, {unit_file})

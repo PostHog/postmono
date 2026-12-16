@@ -1434,5 +1434,10 @@
             ["[shared]\npaths = [\"shared/**\", \"templates/**\"]\n\n", ""],
             ["imports = { kind = \"graph\", file = \"graph.json\" }\n", ""]
         ]
+    },
+    "contract_input_test_named_review": {
+        "stage": "review",
+        "diff": ["M\tapps/alpha/catalog/test_payload.py"],
+        "policy_edits": [["units = [\"gamma\"]", "units = [\"alpha\"]\ncontract = true"]]
     }
 }

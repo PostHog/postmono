@@ -746,7 +746,7 @@ Some files count only beside another change, such as vendored files inside a uni
 ### Test cascades
 
 A `test_cascade` needs every changed unit file to be a test file or to match `[units] tests_beside`, the files that may change beside tests, such as docs.
-A link's path is judged by the changed paths it stands for.
+A link's path is judged by the changed paths it stands for, and a `contract = true` input counts as code whatever its name.
 Otherwise the test files cascade like code.
 Without a `[shared]` change in the diff, it also needs at least one changed unit file that is a test file, and every changed file of the diff, admitted or not, to be a unit's test file or to match `[units] data` or `[units] tests_beside`.
 
