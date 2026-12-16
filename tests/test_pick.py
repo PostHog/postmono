@@ -128,9 +128,17 @@ class CaseRun:
 
     @functools.cached_property
     def policy(self) -> Config:
+        plan = self.case.get("plan")
         if self.model_path is not None:
-            return ConfigReader(self.model_path).read_model()
-        return ConfigReader(self.config).read()
+            return ConfigReader(self.model_path).read_model(plan)
+        return ConfigReader(self.config).read(plan)
+
+    def stages(self) -> list[dict[str, Any]]:
+        """The `[[stages]]` tables of the policy the case plans with: the model's, or those of the plan it names."""
+        data = tomllib.loads(self.config.read_text())
+        if "plan" in self.case:
+            data = data["plans"][self.case["plan"]]
+        return data["stages"]
 
     def plan(
         self,
@@ -166,15 +174,13 @@ class CaseRun:
         facts_file.write_text(json.dumps(facts))
         out = self.workdir / f"plan-{facts['stage']}-{facts['full_pass']}.json"
         policy = ["--model", str(self.model_path)] if self.model_path else ["--config", str(self.config)]
+        if "plan" in self.case:
+            policy += ["--plan", self.case["plan"]]
         argv = ["pick", "--root", str(MODEL_REPO), *policy, "--evidence-dir", str(self.workdir)]
         argv += ["--diff-file", str(self.workdir / "diff.txt"), "--facts", str(facts_file), "--out", str(out)]
         assert Cli().run(argv) == 0
         raw = out.read_bytes()
         return json.loads(raw), raw
-
-
-def stages() -> list[dict[str, Any]]:
-    return tomllib.loads((MODEL_REPO / "postmono.toml").read_text())["stages"]
 
 
 def update_expected(name: str, plan: dict[str, Any]) -> None:
@@ -201,7 +207,7 @@ def defers_nothing(stage: dict[str, Any]) -> bool:
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_invariants_hold_on_every_stage(name: str, tmp_path: Path) -> None:
     run = CaseRun(CASES[name], tmp_path)
-    by_stage = {stage["name"]: stage for stage in stages()}
+    by_stage = {stage["name"]: stage for stage in run.stages()}
     plans = {
         (name, full_pass): run.plan(stage=name, full_pass=full_pass) for name in by_stage for full_pass in (False, True)
     }
@@ -1251,6 +1257,111 @@ def test_policy_that_names_a_model_builder_writes_no_plan(tmp_path: Path) -> Non
     (tmp_path / "diff.txt").write_text("M\tshared/core.py\n")
     assert Cli().run(argv) == EXIT_NO_PLAN
     assert not out.exists()
+
+
+# A plan the way a vendor job keeps one: every unit stands alone, and any other file runs them all.
+VENDOR_PLAN = """
+[plans.vendors.admit]
+paths = ["**"]
+start_only = ["**/*.md"]
+
+[plans.vendors.units]
+glob = "apps/*"
+independent = true
+
+[plans.vendors.run_all]
+paths = ["**", "!apps/*/**"]
+
+[[plans.vendors.stages]]
+name = "review"
+"""
+BUILDER = '\n[model]\nbuilder = "build-model"\n'
+
+
+def policy_with(directory: Path, extra: str, main: str | None = None) -> Path:
+    """The model policy, or `main`, with `extra` appended, as one file."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "postmono.toml"
+    path.write_text((MODEL_REPO / "postmono.toml").read_text() if main is None else main)
+    path.write_text(path.read_text() + extra)
+    return path
+
+
+def test_a_plan_plans_without_the_main_policys_model_build(tmp_path: Path) -> None:
+    config = policy_with(tmp_path, BUILDER + VENDOR_PLAN)
+    (tmp_path / "diff.txt").write_text("M\tapps/gamma/api.py\nD\tapps/gamma/old.py\n")
+    out = tmp_path / "plan.json"
+    argv = ["pick", "--root", str(MODEL_REPO), "--config", str(config), "--stage", "review"]
+    argv += ["--diff-file", str(tmp_path / "diff.txt"), "--out", str(out)]
+    assert Cli().run(argv) == EXIT_NO_PLAN
+    assert Cli().run([*argv, "--plan", "vendors"]) == 0
+    plan = json.loads(out.read_text())
+    assert [target for target, entry in plan["targets"].items() if entry["verdict"] != "unaffected"] == ["gamma"]
+
+
+def test_a_plans_digest_covers_its_own_table_only(tmp_path: Path) -> None:
+    plan = ConfigReader(policy_with(tmp_path / "a", VENDOR_PLAN)).read("vendors")
+    main_edited = (MODEL_REPO / "postmono.toml").read_text().replace("why = 1", "").replace("# An invented", "# A")
+    beside_another_main = ConfigReader(policy_with(tmp_path / "b", VENDOR_PLAN, main_edited)).read("vendors")
+    edited_plan = ConfigReader(policy_with(tmp_path / "c", VENDOR_PLAN.replace("**/*.md", "**/*.rst"))).read("vendors")
+    assert beside_another_main.digest == plan.digest
+    assert edited_plan.digest != plan.digest
+    assert ConfigReader(tmp_path / "a" / "postmono.toml").read().digest != plan.digest
+
+
+@pytest.mark.parametrize(
+    "extra,plan,message",
+    [
+        (VENDOR_PLAN, "rust", "has no plan 'rust'; its plans: vendors"),
+        (
+            VENDOR_PLAN + '\n[plans.vendors.model]\nbuilder = "build-vendors"\n',
+            "vendors",
+            "plan 'vendors' holds decisions only: build the model with `build-vendors` and pass --model",
+        ),
+        (VENDOR_PLAN + "\n[plans.vendors.lanes]\n", "vendors", r"\[plans.vendors\] has unknown keys lanes"),
+        (
+            VENDOR_PLAN.replace("independent = true", "independent = true\ntests = 1"),
+            "vendors",
+            r"\[plans.vendors\] \[units\] tests must be a list",
+        ),
+        ('\n[plans.Vendors.units]\nglob = "apps/*"\n', None, r"\[plans.Vendors\] id must be lowercase"),
+        (VENDOR_PLAN + BUILDER, None, "holds decisions only: build the model with `build-model`"),
+    ],
+    ids=["unknown-plan", "plan-names-a-builder", "plan-holds-lanes", "plan-key-wrong-type", "plan-id", "main-builder"],
+)
+def test_a_plan_the_planner_could_not_honor_is_refused(
+    extra: str, plan: str | None, message: str, tmp_path: Path
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        ConfigReader(policy_with(tmp_path, extra)).read(plan)
+
+
+def test_a_file_of_plans_alone_names_them_when_no_plan_is_asked_for(tmp_path: Path) -> None:
+    config = policy_with(tmp_path, VENDOR_PLAN, main="")
+    with pytest.raises(ConfigError, match="holds only plans, so name one with --plan: vendors"):
+        ConfigReader(config).read()
+    assert ConfigReader(config).read("vendors").independent
+
+
+def test_a_built_model_that_carries_the_plans_reads_them(tmp_path: Path) -> None:
+    config = policy_with(tmp_path, VENDOR_PLAN)
+    model = tmp_path / "model.json"
+    model.write_text(json.dumps(tomllib.loads(config.read_text())))
+    from_model = ConfigReader(model).read_model("vendors")
+    from_policy = ConfigReader(config).read("vendors")
+    assert (from_model.digest, from_model.path_globs) == (from_policy.digest, from_policy.path_globs)
+    assert dict(from_model.path_globs)["[plans.vendors] [admit] paths"] == ("**",)
+
+
+def test_check_reads_one_plan_with_plan_and_every_plan_without(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = policy_with(tmp_path / "ok", BUILDER + VENDOR_PLAN)
+    assert Cli().run(["check", "--root", str(MODEL_REPO), "--config", str(config), "--plan", "vendors"]) == 0
+    assert capsys.readouterr().out == f"{config} [plans.vendors]: ok\n"
+    broken = policy_with(tmp_path / "broken", VENDOR_PLAN.replace('"**/*.md"', '"/docs"'))
+    assert Cli().run(["check", "--config", str(broken)]) == EXIT_NO_PLAN
+    assert "[plans.vendors] [admit] start_only names '/docs'" in capsys.readouterr().err
 
 
 # Edits that make the model policy one whose units stand alone: no graph and no [shared] code they import.

@@ -23,11 +23,12 @@ if EXIT_CODE:
 facts = json.loads(Path(args["--facts"]).read_text())
 policy = Path(args.get("--model") or args["--config"]).read_bytes()
 files = [line.split("\\t")[1] for line in Path(args["--diff-file"]).read_text().splitlines()]
+prefix = args["--plan"] + ":" if "--plan" in args else ""
 plan = {{
     "stage": facts["stage"],
     "full_pass": facts["full_pass"],
     "inputs": {{"config": hashlib.sha256(policy).hexdigest()}},
-    "targets": {{name: {{"verdict": VERDICTS.get(facts["stage"], "run")}} for name in files}},
+    "targets": {{prefix + name: {{"verdict": VERDICTS.get(facts["stage"], "run")}} for name in files}},
 }}
 Path(args["--out"]).write_text(json.dumps(plan))
 """
@@ -71,8 +72,9 @@ def run_compare(
     new_engine: Path,
     new_policy: Path,
     old_flag: str = "--old-model",
+    extra: tuple[str, ...] = (),
 ) -> tuple[int, list[str]]:
-    argv = ["compare", "--root", str(root), "--base", git(root, "rev-parse", "HEAD"), "--commits", "2"]
+    argv = ["compare", "--root", str(root), "--base", git(root, "rev-parse", "HEAD"), "--commits", "2", *extra]
     argv += ["--old-engine", str(old_engine), old_flag, str(old_policy), "--old-root", str(root)]
     argv += ["--new-engine", str(new_engine), "--new-model", str(new_policy), "--jobs", "2"]
     exit_code = Cli().run(argv)
@@ -216,3 +218,15 @@ def test_an_engine_that_cannot_plan_fails_the_comparison(
     exit_code, lines = run_compare(capsys, repo, fake_engine(tmp / "old"), stages, broken, stages)
     assert exit_code == EXIT_DIFFERS
     assert any(line.startswith("  new: ") and error in line for line in lines)
+
+
+def test_a_plan_is_compared_at_its_own_stages(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    tmp = repo.parent
+    policy = tmp / "model.json"
+    policy.write_text(json.dumps({"stages": [{"name": "ready"}], "plans": {"vendors": {"stages": [{"name": "ci"}]}}}))
+    old = fake_engine(tmp / "old")
+    new = fake_engine(tmp / "new", verdicts={"ci": "deferred"})
+    exit_code, lines = run_compare(capsys, repo, old, policy, new, policy, extra=("--plan", "vendors"))
+    assert exit_code == EXIT_DIFFERS
+    assert lines[0] == "2 commits, stages ci, 4 plans compared, 4 differ"
+    assert '    vendors:b.py: {"verdict": "run"} -> {"verdict": "deferred"}' in lines

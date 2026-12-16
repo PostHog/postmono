@@ -12,6 +12,20 @@ source, `[shared]` paths, `[[imports]]` rows or a `contract = true` input, which
 names the independent unit of a path, and its JSON gains `independent_unit`. `lanes` does not read the key. A policy
 without it plans what it did. See [Independent units](REFERENCE.md#independent-units).
 
+**`[plans.<id>]` holds a named plan in the policy file, and `--plan <id>` plans with it.** A repo with more than one
+test selection, such as a vendor job and a Rust job beside the backend plan, had to keep a second policy file per
+job, with its own owners row and check step. A plan is a policy of its own inside `postmono.toml`: the planner's tables
+under `[plans.<id>]`, with the same keys and checks, and no `[lanes]`, `[gates]` or plans, which cover the whole repo.
+It inherits nothing from the main tables, so it reads as written and an edit to the main policy cannot move it.
+`pick`, `explain`, `check` and `compare` take `--plan <id>`; without it they read the main tables as before. A plan is
+read from its own table alone, so the main policy's `[model]` builder does not stop it and a job need not build the
+main model to plan with it; a plan that needs one names its own in `[plans.<id>.model]`, and its built model is read
+with `--model` alone. A built model that carries `plans` over answers `--plan` too. The plan's `inputs.config` digest
+hashes the plan's own table, so an edit elsewhere in the file leaves it. Its errors and glob labels start with
+`[plans.<id>]`, and `postmono gates` checks each plan's globs, so a `[[gates.coverage]]` rule can name a plan's
+`[admit] paths`. `check` without `--plan` now also refuses a broken plan. A policy without `[plans]` plans and checks
+what it did. See [Plans](REFERENCE.md#plans).
+
 **`postmono.adapters` exports `UvSources`.** An adapter that admits the local Python packages a project installs
 from the checkout has to read `[tool.uv.sources]` and the uv workspace, and PostHog's adapter kept its own reader.
 `UvSources(load, pyprojects).directories(project)` names each directory a `path` or `workspace = true` source installs,

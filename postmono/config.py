@@ -34,7 +34,8 @@ FULL_PASS_FACT = "full_pass"
 ROW_NAME = re.compile(r"[a-z][a-z0-9_-]*")
 MODEL_KEYS = ("builder",)
 # [lanes] is LaneModelReader's, which checks it as strictly when `postmono lanes` reads it. [gates] is read as
-# strictly by `postmono gates`. `postmono check` checks both.
+# strictly by `postmono gates`. `postmono check` checks both. [plans] holds named policies of their own, which
+# `--plan` reads instead of the tables above.
 TOP_LEVEL_KEYS = (
     "admit",
     "units",
@@ -47,6 +48,21 @@ TOP_LEVEL_KEYS = (
     "stages",
     "lanes",
     "gates",
+    "plans",
+)
+# A plan is one policy: the planner's tables, and `[model]` when the repo builds it. The lanes and the gates cover the
+# whole repo, so they stay in the main policy, and a plan holds no plans.
+PLAN_KEYS = (
+    "admit",
+    "units",
+    "suites",
+    "shared",
+    "run_all",
+    "inputs",
+    "imports",
+    "evidence",
+    "stages",
+    "model",
 )
 ADMIT_KEYS = ("paths", "start_only", "runtime", "joins")
 UNITS_KEYS = ("glob", "ids", "independent", "tests", "models", "data", "tests_beside", "subset_from", "testless")
@@ -346,6 +362,10 @@ class ConfigReader(TableReader):
     repo, names the command that builds the model in a `[model]` table, and `read` refuses that file: planning from
     it would leave every derived list empty.
 
+    `[plans.<id>]` holds a named plan, a policy of its own in the same file. Reading a plan reads its table alone, so
+    the main policy's `[model]` does not stop it, and a plan that names its own `[model]` builder is refused the same
+    way.
+
     A key the reader does not know is refused too. A misspelled key would read as absent, and an absent rule or row
     condition narrows the plan.
     """
@@ -360,20 +380,71 @@ class ConfigReader(TableReader):
         except OSError as error:
             raise ConfigError(f"cannot read {self.path}: {error}") from error
 
-    def read(self) -> Config:
+    def _checked(self, data: dict[str, Any], digest: str) -> Config:
+        config = self._build(data, digest)
+        ConfigChecker(config).check()
+        return config
+
+    def plan_ids(self, data: dict[str, Any]) -> list[str]:
+        """The ids of the file's plans. Each must be a table with a plain lowercase id, since a misspelled plan would
+        never be read."""
+        plans = self._table(data, "plans", "[plans]")
+        for plan_id, table in plans.items():
+            if not ROW_NAME.fullmatch(plan_id):
+                raise ConfigError(f"[plans.{plan_id}] id must be lowercase letters, digits, `-` or `_`")
+            if not isinstance(table, dict):
+                raise ConfigError(f"[plans.{plan_id}] must be a table")
+        return sorted(plans)
+
+    def _refuse_builder(self, table: dict[str, Any], where: str, what: str) -> None:
+        """Refuses a policy that names a `[model]` builder: planning from its decisions alone would leave every
+        derived list empty."""
+        if "model" not in table:
+            return
+        model = self._table(table, "model", where)
+        self._keys(model, MODEL_KEYS, where)
+        builder = self._optional_name(model, "builder", where) or "its model builder"
+        raise ConfigError(f"{what}: build the model with `{builder}` and pass --model")
+
+    def _main(self, data: dict[str, Any], raw: bytes) -> Config:
+        plan_ids = self.plan_ids(data)
+        if plan_ids and "units" not in data:
+            raise ConfigError(f"{self.path} holds only plans, so name one with --plan: {', '.join(plan_ids)}")
+        return self._checked(data, "sha256:" + hashlib.sha256(raw).hexdigest())
+
+    def _plan(self, data: dict[str, Any], plan_id: str) -> Config:
+        """The plan `plan_id` names, read from its table alone and checked as a policy file is."""
+        plan_ids = self.plan_ids(data)
+        if plan_id not in plan_ids:
+            named = ", ".join(plan_ids) or "none"
+            raise ConfigError(f"{self.path} has no plan {plan_id!r}; its plans: {named}")
+        where = f"[plans.{plan_id}]"
+        table = data["plans"][plan_id]
+        self._keys(table, PLAN_KEYS, where)
+        self._refuse_builder(table, f"{where} model", f"plan {plan_id!r} holds decisions only")
+        # The plan's own tables, so an edit elsewhere in the file leaves its digest, as the lanes' digest does.
+        normalized = json.dumps({"plans": {plan_id: table}}, sort_keys=True, default=str).encode()
+        try:
+            config = self._checked(table, "sha256:" + hashlib.sha256(normalized).hexdigest())
+        except ConfigError as error:
+            raise ConfigError(f"{where} {error}") from error
+        path_globs = tuple((f"{where} {label}", patterns) for label, patterns in config.path_globs)
+        return replace(config, path_globs=path_globs)
+
+    def read(self, plan: str | None = None) -> Config:
+        """The main policy of the file, or the plan `plan` names."""
         raw = self._raw()
         try:
             data = tomllib.loads(raw.decode())
         except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
             raise ConfigError(f"{self.path} is not valid TOML: {error}") from error
-        if "model" in data:
-            model = self._table(data, "model", "[model]")
-            self._keys(model, MODEL_KEYS, "[model]")
-            builder = self._optional_name(model, "builder", "[model]") or "its model builder"
-            raise ConfigError(f"{self.path} holds decisions only: build the model with `{builder}` and pass --model")
-        return self._checked(data, raw)
+        if plan is not None:
+            return self._plan(data, plan)
+        self._refuse_builder(data, "[model]", f"{self.path} holds decisions only")
+        return self._main(data, raw)
 
-    def read_model(self) -> Config:
+    def read_model(self, plan: str | None = None) -> Config:
+        """The main policy of a built model, or the plan `plan` names, when the builder carried the plans over."""
         raw = self._raw()
         try:
             data = json.loads(raw)
@@ -381,14 +452,11 @@ class ConfigReader(TableReader):
             raise ConfigError(f"{self.path} is not valid JSON: {error}") from error
         if not isinstance(data, dict):
             raise ConfigError(f"{self.path} is not a JSON object")
+        if plan is not None:
+            return self._plan(data, plan)
         if "model" in data:
             raise ConfigError(f"{self.path} still names a model builder, so it is a policy file, not a built model")
-        return self._checked(data, raw)
-
-    def _checked(self, data: dict[str, Any], raw: bytes) -> Config:
-        config = self._build(data, "sha256:" + hashlib.sha256(raw).hexdigest())
-        ConfigChecker(config).check()
-        return config
+        return self._main(data, raw)
 
     def _build(self, data: dict[str, Any], digest: str) -> Config:
         self.read_globs = []

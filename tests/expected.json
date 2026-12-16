@@ -12629,6 +12629,199 @@
         },
         "testless": []
     },
+    "plan_vendor_deleted_file_review": {
+        "admission": {
+            "ignored": [],
+            "started": true,
+            "uncertain": []
+        },
+        "decisions": {},
+        "diagnostics": [],
+        "evidence": {},
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma"
+                ],
+                "path": "apps/gamma/api.py",
+                "targets": [
+                    "gamma"
+                ]
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:gamma"
+                ],
+                "path": "apps/gamma/old.py",
+                "targets": [
+                    "gamma"
+                ]
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:7d954488683486dfe6652aba6a263e47c87d53c6f87a175a7745eb35d9ae0ef7",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [
+            "gamma"
+        ],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "verdict": "unaffected"
+            },
+            "beta": {
+                "verdict": "unaffected"
+            },
+            "gamma": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "changed",
+                        "witness": [
+                            "apps/gamma/api.py",
+                            "apps/gamma/old.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            }
+        },
+        "testless": []
+    },
+    "plan_vendor_docs_only_review": {
+        "admission": {
+            "ignored": [],
+            "started": true,
+            "uncertain": []
+        },
+        "decisions": {},
+        "diagnostics": [],
+        "evidence": {},
+        "files": [
+            {
+                "admitted_by": "start_only",
+                "matched_rules": [
+                    "unit:alpha",
+                    "start_only"
+                ],
+                "path": "apps/alpha/README.md",
+                "targets": []
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:7d954488683486dfe6652aba6a263e47c87d53c6f87a175a7745eb35d9ae0ef7",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "verdict": "unaffected"
+            },
+            "beta": {
+                "verdict": "unaffected"
+            },
+            "gamma": {
+                "verdict": "unaffected"
+            }
+        },
+        "testless": []
+    },
+    "plan_vendor_outside_units_review": {
+        "admission": {
+            "ignored": [],
+            "started": true,
+            "uncertain": []
+        },
+        "decisions": {},
+        "diagnostics": [],
+        "evidence": {},
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": [
+                    "alpha"
+                ]
+            },
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "run_all"
+                ],
+                "path": "libs/delta/api.py",
+                "targets": "all"
+            }
+        ],
+        "format": 1,
+        "full_pass": false,
+        "inputs": {
+            "config": "sha256:7d954488683486dfe6652aba6a263e47c87d53c6f87a175a7745eb35d9ae0ef7",
+            "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
+        },
+        "reached": [
+            "alpha"
+        ],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "changed",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    },
+                    {
+                        "kind": "run_all",
+                        "witness": [
+                            "libs/delta/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "beta": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "run_all",
+                        "witness": [
+                            "libs/delta/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "gamma": {
+                "decisions": [],
+                "obligations": [
+                    {
+                        "kind": "run_all",
+                        "witness": [
+                            "libs/delta/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            }
+        },
+        "testless": []
+    },
     "run_all_local": {
         "admission": {
             "ignored": [],

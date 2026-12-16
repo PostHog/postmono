@@ -54,17 +54,21 @@ class Pick:
 @dataclass(frozen=True)
 class Engine:
     """One side of the comparison: an engine's executable, its policy, and the checkout it plans in. `model` says the
-    policy is a built model, passed with `--model`, and not a policy file, passed with `--config`."""
+    policy is a built model, passed with `--model`, and not a policy file, passed with `--config`. `plan` names the
+    `[plans.<id>]` table both sides plan with, or None for the main policy."""
 
     executable: Path
     policy: Path
     root: Path
     model: bool = True
+    plan: str | None = None
 
     def stages(self) -> list[str]:
         try:
             text = self.policy.read_text()
             data = json.loads(text) if self.model else tomllib.loads(text)
+            if self.plan is not None:
+                data = data["plans"][self.plan]
             return [str(stage["name"]) for stage in data.get("stages", [])]
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
             raise ConfigError(f"cannot read the stages of {self.policy}: {error}") from error
@@ -72,6 +76,8 @@ class Engine:
     def pick(self, diff: Path, facts: Path, out: Path) -> Pick:
         argv = [str(self.executable), "pick", "--root", str(self.root)]
         argv += ["--model" if self.model else "--config", str(self.policy)]
+        if self.plan is not None:
+            argv += ["--plan", self.plan]
         argv += ["--diff-file", str(diff), "--facts", str(facts), "--out", str(out)]
         try:
             done = subprocess.run(argv, cwd=self.root, capture_output=True, text=True)

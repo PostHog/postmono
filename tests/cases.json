@@ -1401,5 +1401,29 @@
             ["[shared]\npaths = [\"shared/**\", \"templates/**\"]\n\n", ""],
             ["imports = { kind = \"graph\", file = \"graph.json\" }\n", ""]
         ]
+    },
+    "plan_vendor_deleted_file_review": {
+        "stage": "review",
+        "plan": "vendors",
+        "diff": ["M\tapps/gamma/api.py", "D\tapps/gamma/old.py"],
+        "policy_edits": [
+            ["name = \"nightly\"\neverything = true\n", "name = \"nightly\"\neverything = true\n\n[plans.vendors.admit]\npaths = [\"**\"]\nstart_only = [\"**/*.md\"]\n\n[plans.vendors.units]\nglob = \"apps/*\"\nindependent = true\n\n[plans.vendors.run_all]\npaths = [\"**\", \"!apps/*/**\"]\n\n[[plans.vendors.stages]]\nname = \"review\"\n\n[[plans.vendors.stages]]\nname = \"nightly\"\neverything = true\n"]
+        ]
+    },
+    "plan_vendor_outside_units_review": {
+        "stage": "review",
+        "plan": "vendors",
+        "diff": ["M\tapps/alpha/api.py", "M\tlibs/delta/api.py"],
+        "policy_edits": [
+            ["name = \"nightly\"\neverything = true\n", "name = \"nightly\"\neverything = true\n\n[plans.vendors.admit]\npaths = [\"**\"]\nstart_only = [\"**/*.md\"]\n\n[plans.vendors.units]\nglob = \"apps/*\"\nindependent = true\n\n[plans.vendors.run_all]\npaths = [\"**\", \"!apps/*/**\"]\n\n[[plans.vendors.stages]]\nname = \"review\"\n\n[[plans.vendors.stages]]\nname = \"nightly\"\neverything = true\n"]
+        ]
+    },
+    "plan_vendor_docs_only_review": {
+        "stage": "review",
+        "plan": "vendors",
+        "diff": ["M\tapps/alpha/README.md"],
+        "policy_edits": [
+            ["name = \"nightly\"\neverything = true\n", "name = \"nightly\"\neverything = true\n\n[plans.vendors.admit]\npaths = [\"**\"]\nstart_only = [\"**/*.md\"]\n\n[plans.vendors.units]\nglob = \"apps/*\"\nindependent = true\n\n[plans.vendors.run_all]\npaths = [\"**\", \"!apps/*/**\"]\n\n[[plans.vendors.stages]]\nname = \"review\"\n\n[[plans.vendors.stages]]\nname = \"nightly\"\neverything = true\n"]
+        ]
     }
 }

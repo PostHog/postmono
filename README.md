@@ -348,6 +348,7 @@ A case has a `diff` (lines of `git diff --name-status`) and either a `stage` or 
 `evidence` names only the files that differ from `DEFAULT_EVIDENCE`, and `null` removes one.
 `policy_edits` is a list of `[old, new]` text replacements applied to a copy of the model policy.
 Use it instead of editing `tests/model_monorepo/postmono.toml`: the plan records the policy's digest, so an edit there changes every reviewed plan.
+`plan` names a `[plans.<id>]` table to plan with, which the case's `policy_edits` add; the invariant and property tests then run at that plan's stages.
 
 ### Running the model monorepo by hand
 
