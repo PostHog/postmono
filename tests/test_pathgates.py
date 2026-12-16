@@ -659,6 +659,19 @@ def test_crate_closure_reads_a_dependency_on_the_crate_at_the_repo_root() -> Non
     assert [(gap.root, gap.dependency) for gap in closure.gaps(TriggerPaths(["tools/cli/**"]))] == [("tools/cli", "")]
 
 
+def test_crate_closure_keeps_the_leading_dot_of_a_crate_directory() -> None:
+    manifests = {
+        "app/Cargo.toml": '[package]\nname = "app"\n[dependencies]\ndep = { path = "../.crates/dep" }\n',
+        ".crates/dep/Cargo.toml": '[package]\nname = "dep"\n',
+        ".crates/dep/inner/Cargo.toml": '[package]\nname = "inner"\n',
+    }
+    tracked = TrackedPaths([*manifests, "app/src/main.rs", ".crates/dep/src/lib.rs", ".crates/dep/inner/src/lib.rs"])
+    closure = CrateClosure(CargoManifests(manifests).graph(), tracked)
+    # The nested crate's files are its own, so a gate that starts only for them misses edits to the outer crate.
+    gaps = closure.gaps(TriggerPaths(["app/**", ".crates/dep/inner/**"]))
+    assert [(gap.root, gap.dependency) for gap in gaps] == [("app", ".crates/dep")]
+
+
 def test_crate_closure_follows_the_workspace_a_package_names() -> None:
     manifests = {
         "ws/Cargo.toml": '[workspace]\nmembers = []\n[workspace.dependencies]\nlib = { path = "lib" }\n',
