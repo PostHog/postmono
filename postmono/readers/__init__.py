@@ -1,0 +1,21 @@
+"""Readers for source formats that many repos share, for an adapter that builds its policy from the repo.
+
+Each module reads one format family, and may name that format and its tools, never a repo. The planner does not use
+them, and they import no third-party package.
+
+A reader that cannot read its whole source raises ReaderError, or answers None where its docstring says so, so a
+caller never goes on with a partial list.
+
+The names in `__all__` are public, as those of `postmono.adapters` are: a minor release keeps them and what they
+answer. REFERENCE.md lists them under "Reader helpers".
+"""
+
+from postmono.readers.checkout import ReaderError, RepoSources
+from postmono.readers.python import NOT_ASSIGNED, literal_assignment
+
+__all__ = [
+    "NOT_ASSIGNED",
+    "ReaderError",
+    "RepoSources",
+    "literal_assignment",
+]

@@ -18,9 +18,10 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
 
-from postmono.pathgates.dialects import anchor, rebase
+from postmono.pathgates.dialects import anchor
 from postmono.pathgates.gates import CHANGE_TYPES, PathGate
 from postmono.pathgates.tracked import TrackedPaths
+from postmono.paths import rebase
 
 MANIFEST = "Cargo.toml"
 
