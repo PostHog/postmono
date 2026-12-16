@@ -135,6 +135,10 @@ class CargoManifests:
 
 
 CONFIGS = (".cargo/config.toml", ".cargo/config")
+# Cargo reads the .cargo configs above the directory it runs in, which a reader of the checkout cannot know, so the
+# build reads any of them. A glob, not the tracked files, so that deleting a config, or adding one where none was,
+# changes a path of the build too.
+CONFIG_GLOB = "**/.cargo/config*"
 # What a build compiles: dev dependencies build only for the crate's own tests.
 BUILD_TABLES = ("dependencies", "build-dependencies")
 # A workspace root can point dependencies at other directories with these tables, which the build reader does not
@@ -156,13 +160,16 @@ class CargoBuild:
     crate they depend on, for build, not dev, and the Cargo files the build reads above those crates.
 
     Cargo reads each Cargo.toml above a crate until it finds the workspace root, or the root its `[package]
-    workspace` key names, and every .cargo config above it, so a change to one of those can change the build too. A
-    package directory that is a workspace root also builds its `default-members`, or every member when it has no
-    package of its own. Unlike the gate checks, this reader refuses what it cannot follow, with ReaderError: a manifest
-    or .cargo config that does not parse, a path dependency or member outside the repo or without a tracked
-    Cargo.toml, a workspace dependency with no workspace root above it, a `[package] workspace` key that names no
-    tracked workspace root, a workspace root with `[patch]` or `[replace]`, and a .cargo config with `paths` or
-    `[patch]`. A caller that admits the paths it returns then never admits less than the build reads.
+    workspace` key names, and the .cargo configs above the directory Cargo runs in, so a change to one of those can
+    change the build too. Since that directory is not in the checkout, the paths name every .cargo config in the repo
+    with `CONFIG_GLOB`, which also matches one that a change deletes or adds. A package directory that is a workspace
+    root also builds its `default-members`, or every member when it has no package of its own.
+
+    Unlike the gate checks, this reader refuses what it cannot follow, with ReaderError: a manifest or a .cargo config
+    above a crate that does not parse, a path dependency or member outside the repo or without a tracked Cargo.toml, a
+    workspace dependency with no workspace root above it, a `[package] workspace` key that names no tracked workspace
+    root, a workspace root with `[patch]` or `[replace]`, and a .cargo config above a crate with `paths` or `[patch]`.
+    A caller that admits the paths it returns then never admits less than the build reads.
 
     `manifests` holds every tracked Cargo.toml, and `configs` the text of every tracked `.cargo/config.toml` and
     `.cargo/config` by repo path.
@@ -327,21 +334,20 @@ class CargoBuild:
         if overrides:
             raise ReaderError(f"{path} sets {overrides[0]}, which the reader does not follow")
 
-    def _configs_above(self, crate: str) -> list[str]:
+    def _refuse_configs_above(self, crate: str) -> None:
         candidates = [
             f"{directory}/{config}" if directory else config for directory in ancestors(crate) for config in CONFIGS
         ]
-        configs = [path for path in candidates if path in self.configs]
-        for path in configs:
-            self._refuse_config_overrides(path)
-        return configs
+        for path in candidates:
+            if path in self.configs:
+                self._refuse_config_overrides(path)
 
     def paths(self, packages: list[str]) -> list[str]:
-        """`<crate>/**` for every crate the packages compile, then the Cargo files the build reads above them. A
-        package directory without a Cargo.toml compiles no crate."""
+        """`<crate>/**` for every crate the packages compile, then the Cargo.toml files the build reads above them,
+        then `CONFIG_GLOB`. A package directory without a Cargo.toml compiles no crate."""
         crates = self._crates(packages)
         files: set[str] = set()
         for crate in crates:
             files.update(self._manifests_above(crate))
-            files.update(self._configs_above(crate))
-        return [*(f"{crate}/**" if crate else "**" for crate in crates), *sorted(files)]
+            self._refuse_configs_above(crate)
+        return [*(f"{crate}/**" if crate else "**" for crate in crates), *sorted(files), CONFIG_GLOB]

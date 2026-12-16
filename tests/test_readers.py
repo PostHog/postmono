@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from postmono.globs import GlobSet
 from postmono.readers import (
     NOT_ASSIGNED,
     CargoBuild,
@@ -26,6 +27,7 @@ from postmono.readers import (
     unchanged_lockfile_reach,
     workspace_links,
 )
+from postmono.readers.cargo import CONFIG_GLOB
 
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
@@ -257,28 +259,36 @@ def cargo_build(files: dict[str, str]) -> CargoBuild:
 
 def test_cargo_build_follows_path_and_workspace_dependencies_to_the_workspace_root() -> None:
     files = {**CRATES, "Cargo.toml": "[package]\n", ".cargo/config": ""}
-    # Cargo reads every .cargo config above the crate, but no manifest above its workspace root.
+    # Cargo reads no manifest above the workspace root.
     assert cargo_build(files).paths(["rust/a/py", "web"]) == [
         "rust/a/**",
         "rust/a/py/**",
         "rust/b/**",
         "rust/shared/**",
-        ".cargo/config",
-        "rust/.cargo/config.toml",
         "rust/Cargo.toml",
+        CONFIG_GLOB,
     ]
+
+
+def test_cargo_build_paths_match_a_cargo_config_that_a_change_deletes_or_adds() -> None:
+    # The checkout of a change that deletes rust/.cargo/config.toml no longer holds it, and one that adds
+    # rust/a/.cargo/config.toml held none before. Both change the build, so the paths must match them.
+    files = {"rust/Cargo.toml": "[workspace]\n", "rust/a/Cargo.toml": "[package]\n"}
+    paths = GlobSet(cargo_build(files).paths(["rust/a"]))
+    assert paths.match("rust/.cargo/config.toml")
+    assert paths.match("rust/a/.cargo/config")
 
 
 @pytest.mark.parametrize("root", [".", ""])
 def test_cargo_build_reads_a_crate_at_the_repo_root(root: str) -> None:
     files = {"Cargo.toml": '[package]\n[dependencies]\nb = { path = "b" }\n', "b/Cargo.toml": ""}
     # b has no workspace root, so Cargo reads every manifest above it, the root crate's included.
-    assert cargo_build(files).paths([root]) == ["**", "b/**", "Cargo.toml"]
+    assert cargo_build(files).paths([root]) == ["**", "b/**", "Cargo.toml", CONFIG_GLOB]
 
 
 def test_cargo_build_reads_a_workspace_in_a_hidden_directory() -> None:
     files = {".ws/Cargo.toml": "[workspace]\n", ".ws/.cargo/config": "", ".ws/a/Cargo.toml": "[package]\n"}
-    assert cargo_build(files).paths([".ws/a"]) == [".ws/a/**", ".ws/.cargo/config", ".ws/Cargo.toml"]
+    assert cargo_build(files).paths([".ws/a"]) == [".ws/a/**", ".ws/Cargo.toml", CONFIG_GLOB]
 
 
 def test_cargo_build_builds_the_members_of_a_virtual_workspace() -> None:
@@ -296,6 +306,7 @@ def test_cargo_build_builds_the_members_of_a_virtual_workspace() -> None:
         "rust/crates/b/**",
         "shared/**",
         "rust/Cargo.toml",
+        CONFIG_GLOB,
     ]
 
 
@@ -305,7 +316,7 @@ def test_cargo_build_builds_the_default_members_of_a_workspace() -> None:
         "a/Cargo.toml": "[package]\n",
         "b/Cargo.toml": "[package]\n",
     }
-    assert cargo_build(files).paths(["."]) == ["**", "b/**", "Cargo.toml"]
+    assert cargo_build(files).paths(["."]) == ["**", "b/**", "Cargo.toml", CONFIG_GLOB]
 
 
 def test_cargo_build_reads_the_workspace_a_package_names() -> None:
@@ -316,7 +327,7 @@ def test_cargo_build_reads_the_workspace_a_package_names() -> None:
         "shared/Cargo.toml": "[package]\n",
     }
     # Cargo goes to the named root and reads no manifest above the crate, the nearer workspace included.
-    assert cargo_build(files).paths(["crates/a"]) == ["crates/a/**", "shared/**", "ws/Cargo.toml"]
+    assert cargo_build(files).paths(["crates/a"]) == ["crates/a/**", "shared/**", "ws/Cargo.toml", CONFIG_GLOB]
 
 
 @pytest.mark.parametrize(
