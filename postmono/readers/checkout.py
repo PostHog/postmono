@@ -66,7 +66,7 @@ class RepoSources:
         try:
             # Read as bytes: text mode would turn a carriage return in a path into a line feed.
             output = subprocess.run(command, cwd=self.root, capture_output=True, check=True).stdout.decode("utf-8")
-        except (OSError, subprocess.CalledProcessError) as error:
+        except (OSError, subprocess.CalledProcessError, UnicodeDecodeError) as error:
             raise ReaderError(f"cannot list tracked files: {error}") from error
         tracked: list[str] = []
         for entry in output.split("\0"):

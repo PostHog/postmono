@@ -61,6 +61,18 @@ def test_sources_refuse_a_checkout_git_cannot_list(tmp_path: Path) -> None:
         RepoSources(tmp_path / "missing").tracked()
 
 
+def test_sources_refuse_a_tracked_name_that_is_no_utf8(tmp_path: Path) -> None:
+    root = git_repo(tmp_path, {"a.txt": ""})
+    blob = subprocess.run(
+        ["git", "hash-object", "-w", "a.txt"], cwd=root, check=True, capture_output=True, text=True, env=GIT_ENV
+    ).stdout.strip()
+    # The index takes any bytes as a name, also ones no file system here would store.
+    entry = f"100644,{blob},".encode() + b"caf\xe9.txt"
+    subprocess.run([b"git", b"update-index", b"--add", b"--cacheinfo", entry], cwd=root, check=True, env=GIT_ENV)
+    with pytest.raises(ReaderError, match="cannot list tracked files"):
+        RepoSources(root).tracked()
+
+
 def test_literal_assignment_reads_the_first_module_level_literal() -> None:
     text = "def f():\n    NAME = 1\nNAME = ('a', 'b')\nNAME = 2\n"
     assert literal_assignment(text, "NAME", "x.py") == ("a", "b")
@@ -574,6 +586,12 @@ def test_a_workspace_glob_with_too_many_wildcards_is_unreadable(glob: str) -> No
     workspace = WORKSPACE.replace("  - common/*\n", f"  - common/*\n  - {glob}\n")
 
     assert unchanged_lockfile_reach(LockfileSide(parse_lockfile(LOCKFILE), WORKSPACE), "web") == LockfileReach(False)
+    assert unchanged_lockfile_reach(LockfileSide(parse_lockfile(LOCKFILE), workspace), "web") is None
+
+
+def test_a_workspace_glob_that_compiles_to_no_regex_is_unreadable() -> None:
+    # A `?` keeps its regex meaning, so a leading one repeats nothing.
+    workspace = WORKSPACE.replace("  - common/*\n", "  - common/*\n  - ?/packages\n")
     assert unchanged_lockfile_reach(LockfileSide(parse_lockfile(LOCKFILE), workspace), "web") is None
 
 

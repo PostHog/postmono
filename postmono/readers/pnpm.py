@@ -6,6 +6,7 @@ it links, and which of its dependencies a lockfile change reaches. Anything it c
 the caller reads its answer as unknown.
 """
 
+import re
 from dataclasses import dataclass, field
 
 from postmono.readers.js import (
@@ -311,7 +312,12 @@ def importer_prints(lockfile: dict[str, Section], workspace: str, importer: str)
     globs = parse_workspace_globs(workspace)
     if not readable_globs(globs):
         raise LockfileWalkError(f"a workspace glob has more than {MAX_GLOB_WILDCARDS} wildcards")
-    prints = Fingerprints(lockfile, WorkspaceMatcher(globs))
+    try:
+        matcher = WorkspaceMatcher(globs)
+    except re.error as error:
+        # A `?` keeps its regex meaning, so a valid glob can still be no valid regex.
+        raise LockfileWalkError(f"a workspace glob does not compile: {error}") from error
+    prints = Fingerprints(lockfile, matcher)
     prints.check(importer)
     return ImporterPrints(importer=prints.of(importer), root=prints.of(ROOT_IMPORTER))
 
