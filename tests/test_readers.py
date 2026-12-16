@@ -15,6 +15,9 @@ from postmono.readers import (
     RepoSources,
     TestlessUnits,
     UnitTreeReader,
+    WorkflowInputs,
+    WorkflowInputsReader,
+    WorkflowText,
     literal_assignment,
 )
 
@@ -209,3 +212,64 @@ def test_cargo_build_refuses_what_it_cannot_follow(path: str, text: str) -> None
         del files["rust/Cargo.toml"]
     with pytest.raises(ReaderError):
         cargo_build(files).paths(["rust/a/py"])
+
+
+# --- Workflows ---
+
+CI_WORKFLOW = """jobs:
+    test:
+        env:
+            COMPOSE_FILE: docker-compose.dev.yml
+        steps:
+            - uses: ./.github/actions/setup
+            - run: |
+                  python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheels" ./parser
+                  npm ci --omit=dev --prefix web/builder
+"""
+CI_FILES = {
+    ".depot/workflows/ci.yml": CI_WORKFLOW,
+    ".depot/actions/setup/action.yml": "runs:\n    steps:\n        - uses: ./.github/actions/uv\n",
+    ".depot/actions/uv/action.yml": "runs: {}\n",
+    "docker-compose.dev.yml": "services:\n    db:\n        extends:\n            file: docker-compose.base.yml\n",
+    "docker-compose.base.yml": "services:\n    db: {}\n",
+    "parser/setup.py": "",
+    "web/builder/package.json": "{}",
+}
+
+
+def read_workflow_inputs(root: Path) -> WorkflowInputs:
+    path = ".depot/workflows/ci.yml"
+    return WorkflowInputsReader(RepoSources(root)).read(WorkflowText(path, (root / path).read_text()))
+
+
+def test_workflow_inputs_follow_actions_compose_files_and_built_packages(tmp_path: Path) -> None:
+    assert read_workflow_inputs(git_repo(tmp_path, CI_FILES)) == WorkflowInputs(
+        actions=(".depot/actions/setup", ".depot/actions/uv"),
+        compose_files=("docker-compose.base.yml", "docker-compose.dev.yml"),
+        packages=("parser", "web/builder"),
+    )
+
+
+@pytest.mark.parametrize(
+    "path, old, new",
+    [
+        (".depot/actions/setup/action.yml", "./.github/actions/uv", "./.github/actions/gone"),
+        ("docker-compose.dev.yml", "extends:\n            file: docker-compose.base.yml", "extends: { file: x.yml }"),
+        ("docker-compose.base.yml", "services:", "include:\n    - other.yml\nservices:"),
+        (".depot/workflows/ci.yml", "./parser", "./$PARSER"),
+    ],
+    ids=["action-without-action-file", "inline-extends", "include", "package-path-not-literal"],
+)
+def test_workflow_inputs_refuse_what_they_cannot_read_as_tracked_paths(
+    tmp_path: Path, path: str, old: str, new: str
+) -> None:
+    files = {**CI_FILES, path: CI_FILES[path].replace(old, new)}
+    with pytest.raises(ReaderError):
+        read_workflow_inputs(git_repo(tmp_path, files))
+
+
+def test_workflow_text_keeps_a_job_with_its_comments_and_refuses_an_ambiguous_one() -> None:
+    text = "jobs:\n    a:\n        # marker\n        steps: []\n    b:\n        steps: []\n"
+    assert WorkflowText("ci.yml", text).job("a") == ["    a:", "        # marker", "        steps: []"]
+    with pytest.raises(ReaderError, match="0 jobs named 'c'"):
+        WorkflowText("ci.yml", text).job("c")
