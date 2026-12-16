@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from postmono.inputs import InputError
 from postmono.pathgates.expressions import ExpressionError, OutputExpression, StepOutput
 from postmono.pathgates.gates import EVERY, QUANTIFIERS, SOME, FilterOutput, LocatedGate, PathGlob, TriggerPaths
 
@@ -42,7 +43,8 @@ class FilterAction:
     """An action that runs a paths filter, as a step's `uses` names it, without the `@<version>`.
 
     `quantifier` says how the entries of an output combine. None reads the step's `predicate-quantifier` input, as
-    `dorny/paths-filter` does, and takes `some` without it. A copy of the action that combines entries its own way
+    `dorny/paths-filter` does, and takes `some` without it. The action fails the step on any value but `some` and
+    `every`, so `quantifier_of` raises ValueError for one. A copy of the action that combines entries its own way
     names its quantifier, such as `veto`.
 
     `filter_files` maps an input whose value names a YAML file of more filters to the key that holds them in that file,
@@ -59,8 +61,12 @@ class FilterAction:
     def quantifier_of(self, with_: dict[str, Any]) -> str:
         if self.quantifier is not None:
             return self.quantifier
-        quantifier = str(with_.get(QUANTIFIER_INPUT, SOME)).strip().lower()
-        return quantifier if quantifier in (SOME, EVERY) else SOME
+        raw = with_.get(QUANTIFIER_INPUT)
+        # The action toolkit trims an input, and the action takes an empty one as `some`.
+        quantifier = (str(raw).strip() if raw is not None else "") or SOME
+        if quantifier not in (SOME, EVERY):
+            raise ValueError(f"has {QUANTIFIER_INPUT} {quantifier!r}, which {self.uses} refuses")
+        return quantifier
 
 
 DORNY = FilterAction(DORNY_USES)
@@ -223,8 +229,14 @@ class FilterStepReader:
             step_id = step["id"] if isinstance(step.get("id"), str) else None
             reference = f"step id '{step_id}'" if step_id is not None else f"step[{index}]"
             location = f"job '{job}' {reference}" if job is not None else reference
-            quantifier = action.quantifier_of(with_)
-            found.append(FilterStep(self.source, location, job, with_, filters, quantifier, files, step_id))
+            try:
+                quantifier = action.quantifier_of(with_)
+                step = FilterStep(self.source, location, job, with_, filters, quantifier, files, step_id)
+                # The action fails a step it cannot read, so the step gates nothing and a check of it proves nothing.
+                step.outputs()
+            except ValueError as error:
+                raise InputError(f"cannot read {self.source} {location}: {error}") from error
+            found.append(step)
         return found
 
 
@@ -235,6 +247,7 @@ class WorkflowReader:
         self.source = source
         self.workflow = workflow if isinstance(workflow, dict) else {}
         self.steps = FilterStepReader(source, syntax)
+        self._filter_steps: list[FilterStep] | None = None
 
     def events(self) -> dict[str, object]:
         """Each event the workflow runs on, with its settings. A string or a list of events gives each one None."""
@@ -254,7 +267,12 @@ class WorkflowReader:
         return {str(name): job for name, job in jobs.items() if isinstance(job, dict)}
 
     def filter_steps(self) -> list[FilterStep]:
-        return [step for name, job in self.jobs().items() for step in self.steps.read(job.get("steps"), name)]
+        """Every paths-filter step, parsed once: each coverage rule that names a job of the workflow reads them."""
+        if self._filter_steps is None:
+            self._filter_steps = [
+                step for name, job in self.jobs().items() for step in self.steps.read(job.get("steps"), name)
+            ]
+        return self._filter_steps
 
     def job_filters(self, job: str) -> dict[str, FilterOutput] | None:
         """The outputs of the job's paths-filter steps, a later step's output over an earlier one of the same name.

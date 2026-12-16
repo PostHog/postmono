@@ -91,6 +91,10 @@ class Engine:
             return Pick(0, None, f"{self.executable} exited 0 but wrote no readable plan: {error}")
         if not isinstance(plan, dict):
             return Pick(0, None, f"{self.executable} exited 0 but its plan is not a JSON object")
+        # The report reads both fields as objects, so a plan with another shape is a failed pick, not a crash.
+        for field in ("inputs", "targets"):
+            if not isinstance(plan.get(field, {}), dict):
+                return Pick(0, None, f"{self.executable} exited 0 but its plan's {field} is not a JSON object")
         # The two policies come from two checkouts, so their digests differ even when every table is the same.
         plan.get("inputs", {}).pop("config", None)
         return Pick(0, plan, "")

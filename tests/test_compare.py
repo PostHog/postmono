@@ -200,19 +200,25 @@ def test_a_comparison_that_plans_nothing_writes_no_answer(
 
 
 @pytest.mark.parametrize(
-    ("write", "error"),
-    [(False, "cannot run"), (True, "wrote no readable plan")],
-    ids=["engine-missing", "plan-unreadable"],
+    ("plan", "error"),
+    [
+        (None, "cannot run"),
+        ("{", "wrote no readable plan"),
+        ('{"inputs": null}', "plan's inputs is not a JSON object"),
+        ('{"targets": []}', "plan's targets is not a JSON object"),
+    ],
+    ids=["engine-missing", "plan-unreadable", "inputs-null", "targets-list"],
 )
 def test_an_engine_that_cannot_plan_fails_the_comparison(
-    repo: Path, capsys: pytest.CaptureFixture[str], write: bool, error: str
+    repo: Path, capsys: pytest.CaptureFixture[str], plan: str | None, error: str
 ) -> None:
     tmp = repo.parent
     stages = model(tmp / "model.json", ["ready"])
     broken = tmp / "broken"
-    if write:
+    if plan is not None:
         broken.write_text(
-            f"#!{sys.executable}\nimport sys\nargs = dict(zip(sys.argv[2::2], sys.argv[3::2]))\nopen(args['--out'], 'w').write('{{')\n"
+            f"#!{sys.executable}\nimport sys\nargs = dict(zip(sys.argv[2::2], sys.argv[3::2]))\n"
+            f"open(args['--out'], 'w').write({plan!r})\n"
         )
         broken.chmod(0o755)
     exit_code, lines = run_compare(capsys, repo, fake_engine(tmp / "old"), stages, broken, stages)

@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 
+from postmono.inputs import InputError
 from postmono.pathgates import (
     DORNY,
     EVERY,
@@ -78,10 +79,23 @@ COPY_SYNTAX = GateSyntax(json.loads, FILTER_FILES.get, (COPY, DORNY), ("parallel
         ("src/\\[id\\]/**", "src/i/page.ts", False),
         ("!lib/**", "lib/x.py", False),
         ("./lib/*.py", "lib/x.py", True),
+        ("src/*/**", "src/foo.py", False),
+        ("src/*/**", "src/a/foo.py", True),
+        ("src/a*/**", "src/ab", False),
+        ("src/?/**", "src/a", True),
+        ("src/@(a|**)/x", "src/a/b/x", False),
+        ("src/@(a|**)/x", "src/b/x", True),
+        ("src/{app}/**", "src/app/main.py", False),
+        ("src/{app}/**", "src/{app}/main.py", True),
     ],
 )
 def test_picomatch_glob(glob: str, path: str, expected: bool) -> None:
     assert PicomatchGlob(glob).match(path) is expected
+
+
+def test_a_glob_without_a_regex_is_an_input_error() -> None:
+    with pytest.raises(InputError, match=r"cannot read the glob 'src/\[z-a\]/\*\*'"):
+        PicomatchGlob("src/[z-a]/**").match("src/a/b")
 
 
 @pytest.mark.parametrize(
@@ -261,6 +275,40 @@ def test_workflow_reader_reads_filter_steps_in_step_lists_and_block_strings() ->
         ("on.pull_request.paths", "a/**", True),
         ("on.pull_request.paths", "!a/x/**", True),
     ]
+
+
+@pytest.mark.parametrize(
+    ("with_", "refusal"),
+    [
+        ({"filters": {"a": ["a/**"]}, "predicate-quantifier": "evrey"}, "predicate-quantifier 'evrey'"),
+        ({"filters": {"a": ["a/**"]}, "predicate-quantifier": "Every"}, "predicate-quantifier 'Every'"),
+        ({"filters": {"a": ["a/**", 123]}}, "the entry 123"),
+        ({"filters": {"a": None}}, "the entry None"),
+        ({"filters": {"a": [{"added": ["a/**", 1]}]}}, "maps 'added' to 1"),
+    ],
+    ids=["misspelled-quantifier", "capitalized-quantifier", "number-entry", "empty-output", "number-glob"],
+)
+def test_workflow_reader_refuses_a_filter_step_the_action_fails(with_: dict[str, Any], refusal: str) -> None:
+    jobs = {"changes": {"steps": [{"uses": "dorny/paths-filter@v3", "with": with_}]}}
+    with pytest.raises(InputError, match=f"ci.yml job 'changes' step\\[0\\]: .*{refusal}"):
+        WorkflowReader("ci.yml", {"jobs": jobs}, SYNTAX).filter_steps()
+
+
+def test_workflow_reader_parses_each_filters_block_once() -> None:
+    parsed: list[str] = []
+
+    def load_yaml(text: str) -> object:
+        parsed.append(text)
+        return json.loads(text)
+
+    jobs = {
+        name: {"steps": [{"uses": "dorny/paths-filter@v3", "with": {"filters": f'{{"{name}": ["{name}/**"]}}'}}]}
+        for name in ("a", "b")
+    }
+    reader = WorkflowReader("ci.yml", {"jobs": jobs}, GateSyntax(load_yaml))
+    for _ in range(3):
+        assert reader.job_filters("a") is not None and reader.job_filters("b") is not None
+    assert len(parsed) == 2
 
 
 def test_without_step_lists_a_parallel_group_is_one_step_of_no_action() -> None:

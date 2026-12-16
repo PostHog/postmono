@@ -204,6 +204,30 @@ def test_uv_sources_refuse_a_source_they_cannot_place(old: str, new: str, refusa
         uv_sources(files).directories()
 
 
+@pytest.mark.parametrize("project", ["/opt/app", "../app"])
+def test_uv_sources_refuse_a_project_outside_the_repo(project: str) -> None:
+    files = {**UV_FILES, f"{project}/pyproject.toml": '[project]\nname = "app"\n'}
+    with pytest.raises(UvSourcesError, match="no path inside the repo"):
+        uv_sources(files).directories(project)
+
+
+def test_uv_sources_read_a_recursive_member_glob_and_each_pyproject_once() -> None:
+    files = {
+        **UV_FILES,
+        "pyproject.toml": ROOT_PYPROJECT.replace('"packages/*"', '"packages/**/app"'),
+        "packages/nested/more/app/pyproject.toml": '[project]\nname = "deep"\n[tool.uv.sources]\nowners_yaml = { workspace = true }\n',
+    }
+    loaded: list[str] = []
+
+    def load(path: str) -> dict[str, Any] | None:
+        loaded.append(path)
+        return tomllib.loads(files[path]) if path in files else None
+
+    sources = UvSources(load, [path for path in files if path.endswith("pyproject.toml")])
+    assert sources.directories("packages/nested/more/app") == ["rust/vm/python", "tools/owners", "vendor/torch"]
+    assert len(loaded) == len(set(loaded))
+
+
 def test_uv_sources_need_the_pyproject_list_for_a_member_glob() -> None:
     with pytest.raises(UvSourcesError, match="is a glob"):
         UvSources(lambda path: tomllib.loads(UV_FILES[path]) if path in UV_FILES else None).directories()
