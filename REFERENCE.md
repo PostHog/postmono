@@ -140,7 +140,7 @@ The test answer reads evidence from `--evidence-dir` as `pick` does, so without 
 The output is Markdown that reads raw in a terminal and renders on GitHub: per path, a `### <path>` heading, then a **Lanes** and a **Tests** section, each a bullet list, with paths, globs, rule ids and lane and target names in backticks.
 Every list of names in it, in a note too, shows at most eight names, then `and <n> more`; a list of every target reads `every target`. The JSON keeps every name.
 Its lanes part shows the step that decides, and each step that widens the change while a fact is unknown (an `add` step whose lane cannot be named, or a `crate` step without the crate inventory), after one bullet that names the other steps that matched the path and passed it on; `--steps` prints each of those steps in full too, with its lanes and notes as nested bullets.
-`--json` prints a list with one object per path: `path`; `lanes` (null without a `[lanes]` table) with `alias`, `steps` and `widens`, each step with `step`, `id`, `pattern`, `kind`, `refs`, `lanes`, `then` (`decides`, `goes_on`, `may_go_on` or `may_widen`) and `unknown`; and `tests` with `starts`, `admitted_by`, `matched_rules`, `independent_unit` (the path's unit when `[units] independent` holds, else null), `evidence`, `diagnostics`, `obligations`, `stages` and `rows`. With `--plan`, `lanes` is null.
+`--json` prints a list with one object per path: `path`; `lanes` (null without a `[lanes]` table) with `alias`, `steps` and `widens`, each step with `step`, `id`, `pattern`, `kind`, `refs`, `lanes`, `then` (`decides`, `goes_on`, `may_go_on` or `may_widen`) and `unknown`; and `tests` with `starts`, `admitted_by`, `matched_rules`, `independent_unit` (the unit of an admitted path when `[units] independent` holds, which no other unit imports, else null; other rules can still claim the path, so the stages say what runs), `evidence`, `diagnostics`, `obligations`, `stages` and `rows`. With `--plan`, `lanes` is null.
 Its notes spell names as the policy writes them, without backticks.
 A target list is `"all"` when it holds every target.
 
@@ -184,7 +184,7 @@ So a `!` pattern removes what earlier patterns matched, and a later pattern adds
 A placed file of a unit then gives that unit `changed` and nothing more: the plan reads no graph and walks no importers, so a test file cascades nowhere, and a deleted file inside a unit widens nothing.
 Files outside the units keep their rules: a `[run_all]`, `[[inputs]]` or reach rule claims them as usual, and an unclaimed admitted file is still `uncertain` for every target.
 A suite gets nothing from a unit's change either, so a suite in such a policy runs only for what `[run_all]`, a reach source or `uncertain` gives it.
-A deleted unit directory is no unit, so its deleted files are unclaimed and `uncertain`, a unit nested in another one included: its files do not fall to the outer unit.
+A deleted unit directory is no unit, and nothing names what read a whole unit, so each of its deleted files makes every target `uncertain` (`deleted_under_unit`), whatever rule also matches it. That holds for a unit nested in another too: its files do not fall to the outer unit.
 The policy may not hold what would reach past a unit: a graph evidence source, `[shared]` paths, `[[imports]]` rows or a `contract = true` input.
 The key holds for every unit of the policy, so a repo whose other units import each other keeps the independent ones in a [plan](#plans) of their own.
 `lanes` does not read it: the lanes take a unit's reach from their own evidence.
@@ -543,7 +543,7 @@ A plan that nothing started lists no diagnostics: nothing started, so no obligat
 | `links_unknown`           | the links source             | the links evidence is missing or malformed                                                    |
 | `graph_unusable`          | the graph source, or `graph` | a unit file changed and no usable graph exists                                                |
 | `unit_not_in_graph`       | the unit                     | the graph's units table leaves out a unit whose file changed                                  |
-| `deleted_under_unit`      | the deleted file             | a deleted file under a unit, while the plan walks importers ([Deleted files](#deleted-files)) |
+| `deleted_under_unit`      | the deleted file             | a deleted file under a unit, while the plan walks importers ([Deleted files](#deleted-files)), or a deleted file of a whole [independent unit](#independent-units) |
 | `shared_without_graph`    | the graph source, or `graph` | a `[shared]` file changed and no usable graph exists                                          |
 | `shared_selects_nothing`  | the `[shared]` file          | a trusted selector selects no test for a suite ([Empty subsets](#empty-subsets))              |
 | `reach_unknown`           | the reach source             | a reach source was triggered, and its file is missing or incomplete                           |

@@ -406,6 +406,18 @@ class ConfigReader(TableReader):
         builder = self._optional_name(model, "builder", where) or "its model builder"
         raise ConfigError(f"{what}: build the model with `{builder}` and pass --model")
 
+    def plan_builder(self, data: dict[str, Any], plan_id: str) -> str | None:
+        """The builder that the plan's own `[model]` names, or None when it names none. A key the plan does not know
+        is refused, a misspelled builder key too, so a reader that skips built plans never skips a broken one."""
+        where = f"[plans.{plan_id}]"
+        table = data["plans"][plan_id]
+        self._keys(table, PLAN_KEYS, where)
+        if "model" not in table:
+            return None
+        model = self._table(table, "model", f"{where} model")
+        self._keys(model, MODEL_KEYS, f"{where} model")
+        return self._optional_name(model, "builder", f"{where} model") or "its model builder"
+
     def _main(self, data: dict[str, Any], raw: bytes) -> Config:
         plan_ids = self.plan_ids(data)
         if plan_ids and "units" not in data:
@@ -420,8 +432,11 @@ class ConfigReader(TableReader):
             raise ConfigError(f"{self.path} has no plan {plan_id!r}; its plans: {named}")
         where = f"[plans.{plan_id}]"
         table = data["plans"][plan_id]
-        self._keys(table, PLAN_KEYS, where)
-        self._refuse_builder(table, f"{where} model", f"plan {plan_id!r} holds decisions only")
+        builder = self.plan_builder(data, plan_id)
+        if builder is not None:
+            raise ConfigError(
+                f"plan {plan_id!r} holds decisions only: build the model with `{builder}` and pass --model"
+            )
         # The plan's own tables, so an edit elsewhere in the file leaves its digest, as the lanes' digest does.
         normalized = json.dumps({"plans": {plan_id: table}}, sort_keys=True, default=str).encode()
         try:

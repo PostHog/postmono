@@ -401,7 +401,7 @@ def test_a_plan_explains_its_tests_and_leaves_the_lanes_to_the_main_policy(
     code, out = explain(tmp_path, capsys, ["apps/gamma/api.py"], ["--plan", "vendors"], edits)
     assert code == 0
     assert "- plan `vendors` holds no lanes: run without `--plan` to see them" in out
-    assert "- `[units] independent`: a change in `gamma` runs that unit alone" in out
+    assert "- `[units] independent`: no other unit imports `gamma`" in out
     assert "- `review`: run: `gamma`" in out
     [explanation] = json.loads(
         explain(tmp_path, capsys, ["apps/gamma/api.py"], ["--plan", "vendors", "--json"], edits)[1]

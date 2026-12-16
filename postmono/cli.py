@@ -210,7 +210,7 @@ class ExplainMarkdown:
         lines = ["**Tests**", "", self._admission(tests)]
         if tests["independent_unit"] is not None:
             independent = name("[units] independent")
-            lines.append(f"- {independent}: a change in {name(tests['independent_unit'])} runs that unit alone")
+            lines.append(f"- {independent}: no other unit imports {name(tests['independent_unit'])}")
         lines += self._evidence(tests["evidence"])
         lines += [self._diagnostic(record) for record in tests["diagnostics"]]
         for obligation in tests["obligations"]:
@@ -416,8 +416,8 @@ class Cli:
         """The checks that need the repo: every unit a row names has a directory, and the globs match tracked files.
         `where` names the plan first, as its parse errors do."""
         checker = ConfigChecker(config)
-        inventory = Inventory.scan(root, config)
         try:
+            inventory = Inventory.scan(root, config)
             checker.check_units(inventory.ids)
             checker.check_unit_ids([unit.directory for unit in inventory.units])
         except ConfigError as error:

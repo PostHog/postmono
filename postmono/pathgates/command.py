@@ -70,7 +70,7 @@ class PolicyFile:
         data = self.data()
         plans: dict[str, Config] = {}
         for plan_id in reader.plan_ids(data):
-            if "model" in data[PLANS][plan_id]:
+            if reader.plan_builder(data, plan_id) is not None:
                 continue
             plans[plan_id] = reader.read_model(plan_id) if self.model else reader.read(plan_id)
         return plans

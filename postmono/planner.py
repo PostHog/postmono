@@ -182,6 +182,27 @@ class ObligationBuilder:
         self._trust()
         return self.obligations
 
+    def _in_a_deleted_unit(self, file: str) -> bool:
+        """Whether the deepest directory above `file` that a unit glob matches is no unit any more, as when a change
+        deleted a unit nested in another. Its files would otherwise fall to the outer unit."""
+        directory = PurePosixPath(file).parent
+        while str(directory) != ".":
+            if self.unit_glob_set.match(str(directory)):
+                return str(directory) not in self.unit_directories
+            directory = directory.parent
+        return False
+
+    def _deleted_with_its_unit(self, file: str) -> bool:
+        """Whether a policy of independent units lost the unit of this deleted file. Nothing names what read a whole
+        unit, so the file widens every target, and it belongs to no unit: not to an outer unit it was nested in."""
+        return self.config.independent and file in self.changes.deleted and self._in_a_deleted_unit(file)
+
+    def owner(self, file: str) -> str | None:
+        """The unit that owns a changed file, or None."""
+        if self._deleted_with_its_unit(file):
+            return None
+        return self.inventory.owner_of(file)
+
     def models_changed(self) -> bool:
         """Whether any changed file of the diff, admitted or not, is a model file that `[units] models` names."""
         return any(self._is_model_file(file) for file in self.changes.files)
@@ -190,7 +211,7 @@ class ObligationBuilder:
         """Whether the diff changed a file that belongs to no unit and matches neither `[units] data` nor
         `[units] tests_beside`, admitted or not. Such a file can reach any target by a path no evidence names."""
         for file in self.changes.files:
-            if self.inventory.owner_of(file) is not None:
+            if self.owner(file) is not None:
                 continue
             if self.config.data.match(file) or self.config.tests_beside.match(file):
                 continue
@@ -224,27 +245,13 @@ class ObligationBuilder:
             return False
         return not (self.config.data.match(file) or self.config.tests_beside.match(file))
 
-    def _in_a_deleted_unit(self, file: str) -> bool:
-        """Whether the deepest directory above `file` that a unit glob matches is no unit any more, as when a change
-        deleted a unit nested in another. Its files would otherwise fall to the outer unit."""
-        directory = PurePosixPath(file).parent
-        while str(directory) != ".":
-            if self.unit_glob_set.match(str(directory)):
-                return str(directory) not in self.unit_directories
-            directory = directory.parent
-        return False
-
-    def _owner(self, file: str) -> str | None:
-        """The unit that owns a placed file. With independent units a deleted unit's file has none, so it is
-        unclaimed: nothing walks importers there, and a deleted unit may still be read by targets no rule names."""
-        owner = self.inventory.owner_of(file)
-        if owner is None or not self.config.independent or file not in self.changes.deleted:
-            return owner
-        return None if self._in_a_deleted_unit(file) else owner
-
     def _place(self, file: str, unit_files: dict[str, list[str]], shared_files: list[str], data_applies: bool) -> None:
         claimed = self._claim_by_rules(file)
-        owner = self._owner(file)
+        if self._deleted_with_its_unit(file):
+            witness = f"{file} is deleted with its unit, and nothing names what read that unit"
+            self._uncertain_all(Cause.DELETED_UNDER_UNIT, file, [witness])
+            return
+        owner = self.owner(file)
         if owner is not None:
             claimed = True
             self.obligations.add(owner, "changed", [file])
@@ -369,7 +376,7 @@ class ObligationBuilder:
         if not any(self.config.tests.match(file) for file in files):
             return False
         for file in self.changes.files:
-            if self.inventory.owner_of(file) is not None and self.config.tests.match(file):
+            if self.owner(file) is not None and self.config.tests.match(file):
                 continue
             if self.config.data.match(file) or self.config.tests_beside.match(file):
                 continue
@@ -475,7 +482,7 @@ class ObligationBuilder:
                 if file in self.changes.deleted:
                     return False
                 continue
-            if self.inventory.owner_of(file) is not None:
+            if self.owner(file) is not None:
                 continue
             if suite.empty_ok_beside.match(file) and not self.config.admits(file):
                 continue
@@ -649,7 +656,7 @@ class FileReport:
         rules += [f"inputs:{rule.path}" for rule in config.inputs if rule.paths.match(file)]
         if config.shared.match(file):
             rules.append("shared")
-        owner = self.builder.inventory.owner_of(file)
+        owner = self.builder.owner(file)
         if owner is not None:
             rules.append(f"unit:{owner}")
         named = (

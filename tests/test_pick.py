@@ -1366,6 +1366,13 @@ def test_check_reads_one_plan_with_plan_and_every_plan_without(
     ghost_config = policy_with(tmp_path / "ghost", ghost)
     assert Cli().run(["check", "--root", str(MODEL_REPO), "--config", str(ghost_config)]) == EXIT_NO_PLAN
     assert "[plans.vendors] [[inputs]] 'apps/alpha/data.json' names ghost" in capsys.readouterr().err
+    for builder, message in [
+        ("\n[plans.vendors]\nmodel = false\n", "[plans.vendors] model must be a table"),
+        ('\n[plans.vendors.model]\nbiulder = "b"\n', "[plans.vendors] model has unknown keys biulder"),
+    ]:
+        misspelled = policy_with(tmp_path / "builder", builder)
+        assert Cli().run(["check", "--config", str(misspelled)]) == EXIT_NO_PLAN
+        assert message in capsys.readouterr().err
     broken = policy_with(tmp_path / "broken", VENDOR_PLAN.replace('"**/*.md"', '"/docs"'))
     assert Cli().run(["check", "--config", str(broken)]) == EXIT_NO_PLAN
     assert "[plans.vendors] [admit] start_only names '/docs'" in capsys.readouterr().err

@@ -7,7 +7,8 @@ each other, such as a directory of warehouse vendors, could not narrow to the ch
 with no usable graph every unit change was `uncertain` for every target, and a graph made a deleted file widen the
 plan. `independent = true` declares that no unit imports another, so a placed file gives its unit `changed` and
 nothing more, the plan reads no graph and walks no importers, and a deleted file inside a live unit widens nothing.
-Files outside the units keep their rules. The key holds for every unit of the policy and is refused beside a graph
+Files outside the units keep their rules, and a deleted file of a whole unit, nested in another or not, makes every
+target `uncertain`, since nothing names what read that unit. The key holds for every unit of the policy and is refused beside a graph
 source, `[shared]` paths, `[[imports]]` rows or a `contract = true` input, which would all reach past a unit. `explain`
 names the independent unit of a path, and its JSON gains `independent_unit`. `lanes` does not read the key. A policy
 without it plans what it did. See [Independent units](REFERENCE.md#independent-units).

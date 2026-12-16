@@ -522,7 +522,8 @@ class StageExplainer:
             "starts": self.config.starts(path),
             "admitted_by": record["admitted_by"],
             "matched_rules": record["matched_rules"],
-            # The unit an admitted path belongs to when `[units] independent` keeps a change in it to that unit alone.
+            # The unit of an admitted path when `[units] independent` says no other unit imports it. Other rules can
+            # still claim the path, so the stages say what runs.
             "independent_unit": owner if self.config.independent and self.config.admits(path) else None,
             "evidence": plans[0]["evidence"],
             "diagnostics": started[0]["diagnostics"] if started else [],
