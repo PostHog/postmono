@@ -5,10 +5,14 @@
 **`postmono.readers` reads the formats an adapter builds its policy from.** An adapter that builds the policy from the
 repo had to keep its own readers for formats many repos share, and PostHog's adapter kept copies of them: the
 checkout, pytest's config, the unit tree, Cargo builds, CI workflows as text and pnpm's lockfile. They now live here,
-one module per format family, with the names and answers they had, and only the repo's own conventions stay in the
+one module per format family, with the names they had, and only the repo's own conventions stay in the
 adapter: which line a comment marks, which subtrees a conftest skips, which lockfile importer to read. A reader
-that cannot read its whole source raises `ReaderError`. `CargoBuild` shares `CargoManifests` with the gate checks, so
-the repo has one Cargo reader. No plan, lane or gate answer changes. See [Reader helpers](REFERENCE.md#reader-helpers).
+that cannot read its whole source raises `ReaderError`. The copies answered short for some valid layouts, which the
+readers now follow or refuse: the members of a Cargo workspace, a `[package] workspace` key, `.cargo` config
+overrides, commands in composite actions and on continued lines, Compose's default files, a `working-directory`, and
+shell operators after a pytest command. `CargoBuild` takes the `.cargo` config texts in place of the tracked file
+list. `CargoBuild` shares `CargoManifests` with the gate checks, so the repo has one Cargo reader. No plan, lane or
+gate answer changes. See [Reader helpers](REFERENCE.md#reader-helpers).
 
 **`postmono.evidence` stamps evidence and writes the links answer.** The stamps and the links format are PostMono's,
 but each repo had to write its own stamp step and links producer. `StampedEvidenceWriter` and `AnswerStamper` write a
