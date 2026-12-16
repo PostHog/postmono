@@ -61,6 +61,8 @@ VALUE_OPTIONS = frozenset(
 END_OF_OPTIONS = "--"
 # Characters that make a shell word expand to something other than its own text.
 EXPANDING = set("$`*?[{")
+# The characters of shell operators such as `&&`, `;`, `|` and `>`, which end a command's arguments.
+SHELL_OPERATOR_CHARACTERS = frozenset("();<>|&")
 
 
 @dataclass(frozen=True)
@@ -307,7 +309,8 @@ class PytestCommandLines:
 
     An array no pytest line expands proves nothing, an array whose assignment it cannot read expands to nothing, a word
     after an option it does not know may be that option's value and counts as no target, and so does any other operand
-    with a `$`, so the list can only be shorter than what runs, never longer.
+    with a `$`. A shell operator such as `&&`, `;` or `|` ends the pytest command, and each line's words are read
+    alone, so the list can only be shorter than what runs, never longer.
     """
 
     def __init__(self, lines: list[str]) -> None:
@@ -320,9 +323,25 @@ class PytestCommandLines:
         except ValueError:
             return []
 
+    @staticmethod
+    def _command_words(text: str) -> list[str]:
+        """The words of the command that `text` starts with: the words after a shell operator belong to another
+        program."""
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        words: list[str] = []
+        try:
+            for word in lexer:
+                if set(word) <= SHELL_OPERATOR_CHARACTERS:
+                    break
+                words.append(word)
+        except ValueError:
+            return []
+        return words
+
     def targets(self) -> list[str]:
         arrays: dict[str, list[str]] = {}
-        words: list[str] = []
+        targets: list[str] = []
         for line in self.lines:
             stripped = line.strip()
             array = SHELL_ARRAY.match(stripped)
@@ -335,7 +354,9 @@ class PytestCommandLines:
                 continue
             if not stripped.startswith("pytest "):
                 continue
-            for word in self._words(stripped.removeprefix("pytest ").rstrip("\\")):
+            words: list[str] = []
+            for word in self._command_words(stripped.removeprefix("pytest ").rstrip("\\")):
                 expansion = ARRAY_EXPANSION.match(word)
                 words.extend(arrays.get(expansion.group(1), []) if expansion is not None else [word])
-        return [normal_path(word) for word in Operands.of(words).known if "$" not in word]
+            targets.extend(normal_path(word) for word in Operands.of(words).known if "$" not in word)
+        return targets

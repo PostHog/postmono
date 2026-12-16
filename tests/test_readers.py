@@ -173,6 +173,19 @@ def test_pytest_command_lines_count_no_comment_and_no_value_of_an_unknown_option
     assert PytestCommandLines(lines).targets() == ["new", "core"]
 
 
+@pytest.mark.parametrize(
+    "lines, targets",
+    [
+        (["pytest ./apps/a && echo ./apps/b"], ["apps/a"]),
+        (["pytest core; echo done", "pytest jobs | tee log/out"], ["core", "jobs"]),
+        (["pytest -- core", "pytest --ignore tests/slow tools"], ["core", "tools"]),
+    ],
+    ids=["and-list", "semicolon-and-pipe", "end-of-options-stays-on-its-line"],
+)
+def test_pytest_command_lines_read_each_command_alone(lines: list[str], targets: list[str]) -> None:
+    assert PytestCommandLines(lines).targets() == targets
+
+
 # --- The unit tree ---
 
 
