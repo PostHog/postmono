@@ -15,6 +15,7 @@ from postmono.readers.checkout import ReaderError, RepoSources
 from postmono.readers.pnpm import (
     LockfileReach,
     LockfileSide,
+    Section,
     lockfile_reach,
     parse_lockfile,
     parse_workspace_globs,
@@ -33,7 +34,14 @@ from postmono.readers.pytest import (
 )
 from postmono.readers.python import NOT_ASSIGNED, literal_assignment
 from postmono.readers.units import UnitTree, UnitTreeReader
-from postmono.readers.workflows import WorkflowInputs, WorkflowInputsReader, WorkflowText
+from postmono.readers.workflows import (
+    WorkflowInputs,
+    WorkflowInputsReader,
+    WorkflowText,
+    indent_of,
+    is_content,
+    nested_lines,
+)
 
 __all__ = [
     "NOT_ASSIGNED",
@@ -48,15 +56,19 @@ __all__ = [
     "PytestTargets",
     "ReaderError",
     "RepoSources",
+    "Section",
     "TestlessUnits",
     "UnitTree",
     "UnitTreeReader",
     "WorkflowInputs",
     "WorkflowInputsReader",
     "WorkflowText",
+    "indent_of",
+    "is_content",
     "literal_assignment",
     "literal_words",
     "lockfile_reach",
+    "nested_lines",
     "normal_path",
     "parse_lockfile",
     "parse_workspace_globs",
