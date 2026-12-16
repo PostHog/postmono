@@ -294,6 +294,23 @@ def test_workflow_reader_refuses_a_filter_step_the_action_fails(with_: dict[str,
         WorkflowReader("ci.yml", {"jobs": jobs}, SYNTAX).filter_steps()
 
 
+def test_workflow_reader_parses_each_filters_block_once() -> None:
+    parsed: list[str] = []
+
+    def load_yaml(text: str) -> object:
+        parsed.append(text)
+        return json.loads(text)
+
+    jobs = {
+        name: {"steps": [{"uses": "dorny/paths-filter@v3", "with": {"filters": f'{{"{name}": ["{name}/**"]}}'}}]}
+        for name in ("a", "b")
+    }
+    reader = WorkflowReader("ci.yml", {"jobs": jobs}, GateSyntax(load_yaml))
+    for _ in range(3):
+        assert reader.job_filters("a") is not None and reader.job_filters("b") is not None
+    assert len(parsed) == 2
+
+
 def test_without_step_lists_a_parallel_group_is_one_step_of_no_action() -> None:
     steps = [{"parallel": [{"uses": "dorny/paths-filter@v3", "with": {"filters": {"a": ["a/**"]}}}]}]
     action = {"runs": {"steps": steps}}

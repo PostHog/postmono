@@ -247,6 +247,7 @@ class WorkflowReader:
         self.source = source
         self.workflow = workflow if isinstance(workflow, dict) else {}
         self.steps = FilterStepReader(source, syntax)
+        self._filter_steps: list[FilterStep] | None = None
 
     def events(self) -> dict[str, object]:
         """Each event the workflow runs on, with its settings. A string or a list of events gives each one None."""
@@ -266,7 +267,12 @@ class WorkflowReader:
         return {str(name): job for name, job in jobs.items() if isinstance(job, dict)}
 
     def filter_steps(self) -> list[FilterStep]:
-        return [step for name, job in self.jobs().items() for step in self.steps.read(job.get("steps"), name)]
+        """Every paths-filter step, parsed once: each coverage rule that names a job of the workflow reads them."""
+        if self._filter_steps is None:
+            self._filter_steps = [
+                step for name, job in self.jobs().items() for step in self.steps.read(job.get("steps"), name)
+            ]
+        return self._filter_steps
 
     def job_filters(self, job: str) -> dict[str, FilterOutput] | None:
         """The outputs of the job's paths-filter steps, a later step's output over an earlier one of the same name.
