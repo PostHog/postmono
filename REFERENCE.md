@@ -766,7 +766,7 @@ PostHog's adapter, [`tools/postmono-posthog`](https://github.com/PostHog/posthog
 An adapter often needs a check that PostMono already makes, such as whether a builder's glob can cancel another, or which units a lib change reaches.
 `postmono.adapters` exports those checks, so the adapter calls them and its answers cannot drift from the core's.
 A minor release keeps these names and what they answer; any other module of the package may change in any release.
-PostMono has no required dependencies, so a script that otherwise runs on the standard library alone can depend on it.
+Installing PostMono adds one package, PyYAML, and `postmono.adapters` imports no third-party package, so a script that otherwise runs on the standard library alone can depend on it.
 
 - **`is_repo_path(path)`.** Whether `path` is spelled as git spells a repo path: relative, with no empty, `.` or `..` segment. The policy refuses any other path, because it would match nothing.
 - **`GlobOverlap(left, right).exists()`.** Whether one path can match both globs. `**` spans directories and a `[...]` class counts as any one character, so it can answer yes when no path fits both, never no when one does.

@@ -21,22 +21,23 @@ that `[admit]` does admit, and a filter coverage proof could miss a veto. No pla
 
 **`postmono gates` checks CI path gates against the repo, from a `[gates]` table.** Workflow trigger paths and
 paths-filter outputs decide which CI jobs start, and nothing updates them when code moves, so a gate that names an old
-path stops starting its job with no error. PostHog's workflow lint and its adapter checked this with lint rules and
-glob matchers of their own; the new command does it from config, so a repo keeps a `[gates]` table and one CI call. It
-reads the repo's workflows and composite actions in GitHub Actions syntax, as GitHub Actions and Depot CI run it,
-from `.github/` and `.depot/` unless `workflows` and `actions` say otherwise, and runs three checks: `dead_globs` (a glob of the CI
-files, of the filters files their steps name, of the policy itself or of a `[[gates.globs]]` file anchors on no tracked
-path), `crate_closure` (a gate that names a Cargo crate misses a local crate it depends on) and `filter_coverage` (the
-paths-filter outputs a `[[gates.coverage]]` rule names miss a file the policy admits). `[[gates.filters]]` names the
-copies of the paths-filter action, each with its quantifier (`some`, `every`, or `veto` for a copy whose `!` entries
-veto) and the inputs that name extra filters files; `dorny/paths-filter` is always known. `step_lists` names step keys
-that hold a list of steps, `parallel` and Depot CI's `sequential` unless set. It prints one line per finding, or `--json`, exits 1 on a finding and 0 with `--warn-only`.
-CI files are YAML, so the command reads them with PyYAML (see the next entry). `postmono check` refuses a `[gates]`
-table the command would refuse. Each glob reads in the dialect CI runs it in: GitHub Actions' for triggers, which Depot CI runs too, and picomatch 4 for
+path stops starting its job with no error. PostHog's workflow lint and its adapter checked this with lint rules and glob
+matchers of their own; the new command does it from config, so a repo keeps a `[gates]` table and one CI call. It reads
+the repo's workflows and composite actions in GitHub Actions syntax, as GitHub Actions and Depot CI run it, from
+`.github/` and `.depot/` unless `workflows` and `actions` say otherwise, and runs three checks: `dead_globs` (a glob of
+the CI files, of the filters files their steps name, of the policy itself or of a `[[gates.globs]]` file anchors on no
+tracked path), `crate_closure` (a gate that names a Cargo crate misses a local crate it depends on) and
+`filter_coverage` (the paths-filter outputs a `[[gates.coverage]]` rule names miss a file the policy admits).
+`[[gates.filters]]` names the copies of the paths-filter action, each with its quantifier (`some`, `every`, or `veto`
+for a copy whose `!` entries veto) and the inputs that name extra filters files; `dorny/paths-filter` is always known.
+`step_lists` names step keys that hold a list of steps, `parallel` and Depot CI's `sequential` unless set. It prints one
+line per finding, or `--json`, exits 1 on a finding and 0 with `--warn-only`. CI files are YAML, so the command reads
+them with PyYAML (see the next entry). `postmono check` refuses a `[gates]` table the command would refuse. Each glob
+reads in the dialect CI runs it in: GitHub Actions' for triggers, which Depot CI runs too, and picomatch 4 for
 paths-filter outputs, where the earlier copies did not match it (a class negates with `^` only, a bare `(a|b)` is a
 group, a backslash escapes, a trailing `/**` also matches its directory, a `**` inside a segment stays in one
-directory). `postmono.pathgates` keeps the dialects, the readers and each check public for an adapter. The planner
-does not read `[gates]`, so no plan or lane answer changes. See [Path gates](REFERENCE.md#path-gates).
+directory). `postmono.pathgates` keeps the dialects, the readers and each check public for an adapter. The planner does
+not read `[gates]`, so no plan or lane answer changes. See [Path gates](REFERENCE.md#path-gates).
 
 **PostMono depends on PyYAML.** `postmono gates` reads YAML CI files, and the standard library has no YAML reader.
 PyYAML is a regular dependency with a loose bound, `pyyaml>=6`, so it installs next to a repo's own pin of it. It is
