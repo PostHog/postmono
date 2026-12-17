@@ -6,7 +6,7 @@ from typing import Any
 from postmono.adapters import UvSources, UvSourcesError
 from postmono.paths import is_repo_path
 from postmono.readers.checkout import ReaderError, RepoSources
-from postmono.readers.pnpm import parse_lockfile, workspace_links
+from postmono.readers.pnpm import importer_dependencies, parse_lockfile, workspace_links
 
 PNPM_LOCKFILE = "pnpm-lock.yaml"
 PACKAGE_JSON = "package.json"
@@ -44,7 +44,14 @@ class PackageInstalls:
         major = version.split(".")[0]
         if not major.isdigit() or int(major) < NESTED_IMPORTERS_FORMAT:
             raise ReaderError(f"{PNPM_LOCKFILE} has lockfile format {version!r}, older than this reader can follow")
-        for importer in importers.entries:
+        for importer, entry in importers.entries.items():
+            # An injected workspace package, or another local directory, is a `file:` dependency, which pnpm copies
+            # instead of linking, so the links below would miss it.
+            copied = [
+                dependency.name for dependency in importer_dependencies(entry) if dependency.version.startswith("file:")
+            ]
+            if copied:
+                raise ReaderError(f"{PNPM_LOCKFILE} importer {importer} installs {copied[0]} as a file: copy")
             links = workspace_links(lockfile, importer) or {}
             for directory in links:
                 if not is_repo_path(directory):

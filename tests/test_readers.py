@@ -818,6 +818,10 @@ def test_package_installs_keep_every_source_of_a_project_whose_dependencies_a_ba
             {"pnpm-lock.yaml": INSTALLS_LOCKFILE.replace("link:../crates/native", "link:../../elsewhere")},
             "outside the repo",
         ),
+        (
+            {"pnpm-lock.yaml": INSTALLS_LOCKFILE.replace("link:../crates/native", "file:crates/native")},
+            "as a file: copy",
+        ),
         ({"pyproject.toml": '[project]\nname = "root"\n[tool.uv.sources]\nx = { path = "../x" }\n'}, "x"),
         (
             {
@@ -837,6 +841,7 @@ def test_package_installs_keep_every_source_of_a_project_whose_dependencies_a_ba
         "lockfile-without-importers",
         "lockfile-with-an-empty-importers-section",
         "pnpm-link-outside-the-repo",
+        "pnpm-injected-file-dependency",
         "uv-source-outside-the-repo",
         "lockfile-format-without-nested-importers",
         "uv-project-installing-the-repo-root",
