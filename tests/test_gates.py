@@ -756,6 +756,7 @@ GIT_TREE = [
         "main.py/\n/lib/[!m]*",
         "/lib/**.py",
         "/lib/**/main.py",
+        "[z-a]/\nv[[:nope:]]/\n/lib/",
     ],
 )
 def test_a_non_cone_set_checks_out_what_git_checks_out(tmp_path: Path, sparse: str) -> None:

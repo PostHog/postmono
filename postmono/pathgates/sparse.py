@@ -24,7 +24,6 @@ SPARSE_INPUT = "sparse-checkout"
 CONE_INPUT = "sparse-checkout-cone-mode"
 # A step that checks out this repository may say so by naming it.
 THIS_REPOSITORY = "${{ github.repository }}"
-WILDCARDS = "*?["
 # The characters git reads specially in a pattern segment.
 GIT_SPECIAL = "*?[\\"
 # POSIX character classes git accepts inside brackets, as regex class contents.
@@ -206,13 +205,22 @@ def _regex(glob: str) -> str:
     return "".join(out)
 
 
+def _compile(glob: str) -> re.Pattern[str]:
+    """The glob as a regex. A class git accepts but no path can match, such as `[z-a]` or an unknown POSIX class,
+    matches nothing, as in git."""
+    try:
+        return re.compile(_regex(glob))
+    except re.error:
+        return re.compile("(?!)")
+
+
 class SparsePattern:
     """A non-cone entry as git reads it: it matches one path, a directory or a file, by its whole path when anchored
     and by its last name when not. A directory-only entry matches directories only."""
 
     def __init__(self, entry: SparseEntry) -> None:
         self.entry = entry
-        self.regex = re.compile(_regex(entry.body.strip("/")))
+        self.regex = _compile(entry.body.strip("/"))
 
     def matches(self, path: str, directory: bool) -> bool:
         if self.entry.directory_only and not directory:
@@ -279,9 +287,9 @@ class SparseIndex:
     def _candidates(self, entry: SparseEntry) -> list[str]:
         """The tracked files with a name the entry may match: an unanchored entry is one name, maybe with a slash."""
         name = entry.body.rstrip("/")
-        if not any(character in name for character in WILDCARDS):
+        if not any(character in name for character in GIT_SPECIAL):
             return self._names().get(name, [])
-        matcher = re.compile(_regex(name))
+        matcher = _compile(name)
         names = [known for known in self._names() if matcher.fullmatch(known)]
         return sorted({file for known in names for file in self._names()[known]})
 
