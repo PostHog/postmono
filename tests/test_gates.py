@@ -992,12 +992,13 @@ def test_sparse_coverage_reports_a_rule_that_names_no_workflow() -> None:
                 "# check: picomatch reads 'pkg/[ab]/**' otherwise than git; its classes, groups and braces differ",
                 "/pkg/[ab]/",
                 "!/lib/docs/",
-                "/.github/actions/**",
                 "# check: the policy reads 'ci/[ab].sh' otherwise than git; its classes differ",
                 "/ci/[ab].sh",
                 "# check: the gate may start files that this removes",
                 "!/.github/actions/old/**",
                 "/.github/actions/build/**",
+                # The job runs the action at .github/actions, so its entry keeps its last place, after the negation.
+                "/.github/actions/**",
             ],
         ),
         (
@@ -1031,8 +1032,15 @@ def test_sparse_coverage_reports_a_rule_that_names_no_workflow() -> None:
             ],
         ),
         ([TriggerPaths([], ["docs/**"])], [], [], ["/*", "!/docs/"]),
+        # A repeat after a negation adds files back, so it keeps its last place.
+        (
+            [TriggerPaths(["lib/**"])],
+            ["tools/**", "!tools/old/**", "tools/**"],
+            [],
+            ["/lib/", "# check: the gate may start files that this removes", "!/tools/old/**", "/tools/**"],
+        ),
     ],
-    ids=["veto-output", "some-output-and-trigger", "trigger-order", "trigger-ignores-only"],
+    ids=["veto-output", "some-output-and-trigger", "trigger-order", "trigger-ignores-only", "tooling-repeat"],
 )
 def test_sparse_suggestion_translates_what_git_reads_alike_and_marks_the_rest(
     gates: list[PathGate], tooling: list[str], actions: list[str], lines: list[str]

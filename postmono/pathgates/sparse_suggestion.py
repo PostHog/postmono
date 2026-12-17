@@ -131,11 +131,10 @@ class SparseSuggestion:
     def entries(self) -> list[SuggestedEntry]:
         gate = [entry for gate in self.gates for entry in self._includes(gate)] + self._negation_entries()
         actions = [SuggestedEntry(f"/{directory}/**") for directory in self.actions]
-        # Each entry once, where it first stands.
-        by_entry: dict[str, SuggestedEntry] = {}
-        for entry in [*gate, *self._tooling_entries(), *actions]:
-            by_entry.setdefault(entry.entry, entry)
-        return list(by_entry.values())
+        # Each entry once, where it last stands: git's last match decides, so a repeat after a negation adds files back.
+        ordered = [*gate, *self._tooling_entries(), *actions]
+        last = {entry.entry: index for index, entry in enumerate(ordered)}
+        return [entry for index, entry in enumerate(ordered) if last[entry.entry] == index]
 
     def lines(self) -> list[str]:
         """The entries one per line, each `# check:` line before the entry it is about."""
