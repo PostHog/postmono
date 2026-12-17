@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 **A reach source can walk the importers of the units it names.** A Rust lockfile change rebuilds some crates, and
 their importers have to run too, among them a test harness that starts the rebuilt services as processes, an edge
