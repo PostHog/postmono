@@ -112,9 +112,9 @@ class GateSettings:
     filter_actions: tuple[FilterAction, ...]
     glob_files: tuple[GlobFile, ...]
     coverage: tuple[CoverageRule, ...]
-    sparse: tuple[SparseRule, ...] = ()
     # The checks whose findings fail the run. None: every check that runs.
     blocking: tuple[str, ...] | None = None
+    sparse: tuple[SparseRule, ...] = ()
 
     def blocks(self, check: str) -> bool:
         return self.blocking is None or check in self.blocking

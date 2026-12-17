@@ -335,7 +335,7 @@ class GatesCommand:
         gates, problems = GateChecks(inputs).sparse_gates(rule)
         if problems:
             raise ConfigError(f"the [[gates.sparse]] rule for job '{job}' of {workflow} {'; '.join(problems)}")
-        actions = inputs.sources.workflows[workflow].local_actions(job)
+        actions = inputs.sources.local_actions(workflow, job)
         lines = SparseSuggestion(gates, rule.tooling, actions).lines()
         if as_json:
             out.write(json.dumps({"workflow": workflow, "job": job, "entries": lines}, indent=2) + "\n")

@@ -10,6 +10,9 @@ from postmono.pathgates.gates import FilterOutput, LocatedGate, PathGlob
 from postmono.pathgates.sparse import SparseCheckout
 from postmono.pathgates.workflows import ActionReader, FilterFile, FilterStep, GateSyntax, WorkflowReader
 
+# The files GitHub Actions and Depot CI read a local action from, in its directory.
+ACTION_FILES = ("action.yml", "action.yaml")
+
 
 class GateSources:
     """The parsed workflows and composite actions of a repo, by repo path, read with the repo's `GateSyntax`."""
@@ -48,6 +51,22 @@ class GateSources:
     def file_references(self) -> list[PathGlob]:
         """Each filters file that a step names, where the step names it."""
         return [reference for step in self.filter_steps() for reference in step.file_references()]
+
+    def local_actions(self, workflow: str, job: str) -> list[str]:
+        """The repo directory of each local action a workflow job runs, and of each local action those run in turn, as
+        far as `actions` reads them. Each directory once, so an action that runs itself again ends the walk."""
+        pending = list(self.workflows[workflow].local_actions(job))
+        found: list[str] = []
+        while pending:
+            directory = pending.pop(0)
+            if directory in found:
+                continue
+            found.append(directory)
+            for name in ACTION_FILES:
+                reader = self.actions.get(f"{directory}/{name}")
+                if reader is not None:
+                    pending += reader.local_actions()
+        return found
 
     def sparse_checkouts(self) -> list[SparseCheckout]:
         """The sparse set of every checkout step of this repository, in the workflows' jobs and the actions' steps,

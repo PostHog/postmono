@@ -289,7 +289,12 @@ class GateChecks:
         gates, problems = self.sparse_gates(rule)
         if problems:
             return [Finding(SPARSE_COVERAGE, rule.workflow, rule.location(), problem) for problem in problems]
-        checkouts = self.inputs.sources.workflows[rule.workflow].job_sparse_checkouts(rule.job)
+        reader = self.inputs.sources.workflows[rule.workflow]
+        full = reader.job_full_checkouts(rule.job)
+        if full:
+            message = "checks out every tracked file; give it a sparse set or drop the rule"
+            return [Finding(SPARSE_COVERAGE, rule.workflow, full[0], message)]
+        checkouts = reader.job_sparse_checkouts(rule.job)
         if not checkouts:
             message = "has no sparse checkout of this repository, so the rule checks nothing; drop the rule"
             return [Finding(SPARSE_COVERAGE, rule.workflow, rule.location(), message)]

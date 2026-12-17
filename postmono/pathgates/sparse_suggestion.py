@@ -1,8 +1,10 @@
 """Suggests a non-cone sparse set for a job from the gate that starts it, so that the job checks out what starts it.
 
-Each glob becomes an entry anchored at the repo root: a trailing `/**` becomes the directory, as in `/lib/`, and any
-other glob gets a leading `/`. The includes come first, then the negations, since git lets the last entry that matches
-decide. A glob that git may read differently from its own dialect, and a negation that may remove a file the gate
+Each glob becomes an entry anchored at the repo root: a trailing `/**` of a gate glob becomes the directory, as in
+`/lib/`, and any other glob gets a leading `/`. Git lets the last entry that matches decide, so the gate's includes come
+first, then its negations, and then the tooling and the local actions, which a negation of the gate must not remove.
+Those keep a trailing `/**`, which matches each file below the directory, since a negation such as `!/**/*.yml` decides
+at the file and a directory entry would not override it there. A glob that git may read differently from its own dialect, and a negation that may remove a file the gate
 starts, is still written, after a `# check:` line that says why. Git reads such a line as a comment.
 """
 
@@ -46,9 +48,14 @@ def _mid_segment_globstar(glob: str) -> bool:
     return any("**" in segment and segment != "**" for segment in glob.split("/"))
 
 
+def _file_entry(glob: str) -> str:
+    """The glob anchored at the root, with a trailing `/**` kept, so that it decides each file below."""
+    return "/" + glob.removeprefix("./").lstrip("/")
+
+
 class SparseSuggestion:
-    """The entries of a non-cone sparse set for a job: the `tooling` globs, the gate's positive globs, each local
-    action directory the job runs, and then the gate's negations."""
+    """The entries of a non-cone sparse set for a job: the gate's positive globs, its negations, the `tooling` globs,
+    and each local action directory the job runs."""
 
     def __init__(self, gates: Sequence[PathGate], tooling: Sequence[str], actions: Sequence[str]) -> None:
         self.gates = gates
@@ -104,28 +111,29 @@ class SparseSuggestion:
                     if check is None and len(self.gates) > 1:
                         check = "another gate of the job may start files that this removes"
                     entries.append(SuggestedEntry(f"!{_entry(alternative)}", check))
-        for glob in self.tooling:
-            if glob.startswith("!"):
-                entries.append(SuggestedEntry(f"!{_entry(glob[1:])}", "the gate may start files that this removes"))
         return entries
 
     def _tooling_entries(self) -> list[SuggestedEntry]:
         entries: list[SuggestedEntry] = []
         for glob in self.tooling:
             if glob.startswith("!"):
+                # It comes after the gate's entries, so it removes what the gate starts too.
+                entries.append(
+                    SuggestedEntry(f"!{_file_entry(glob[1:])}", "the gate may start files that this removes")
+                )
                 continue
             check = None
             if any(character in glob for character in POLICY_SPECIAL):
                 check = f"the policy reads '{glob}' otherwise than git; its classes differ"
-            entries.append(SuggestedEntry(_entry(glob), check))
+            entries.append(SuggestedEntry(_file_entry(glob), check))
         return entries
 
     def entries(self) -> list[SuggestedEntry]:
-        includes = [*self._tooling_entries(), *(entry for gate in self.gates for entry in self._includes(gate))]
-        includes += [SuggestedEntry(f"/{directory}/") for directory in self.actions]
+        gate = [entry for gate in self.gates for entry in self._includes(gate)] + self._negation_entries()
+        actions = [SuggestedEntry(f"/{directory}/**") for directory in self.actions]
         # Each entry once, where it first stands.
         by_entry: dict[str, SuggestedEntry] = {}
-        for entry in [*includes, *self._negation_entries()]:
+        for entry in [*gate, *self._tooling_entries(), *actions]:
             by_entry.setdefault(entry.entry, entry)
         return list(by_entry.values())
 

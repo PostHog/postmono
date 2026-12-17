@@ -42,6 +42,17 @@ def _no_file(path: str) -> object:
     return None
 
 
+def local_action_directories(steps: object, job: str | None, step_lists: tuple[str, ...]) -> list[str]:
+    """The repo directory of each local action that `steps` run, as a step's `uses: ./<directory>` names it."""
+    found: list[str] = []
+    for located in located_steps(steps, job, step_lists):
+        uses = located.step.get("uses")
+        directory = uses.removeprefix("./").strip("/") if isinstance(uses, str) and uses.startswith("./") else ""
+        if directory:
+            found.append(directory)
+    return list(dict.fromkeys(found))
+
+
 @dataclass(frozen=True)
 class FilterAction:
     """An action that runs a paths filter, as a step's `uses` names it, without the `@<version>`.
@@ -273,16 +284,14 @@ class WorkflowReader:
         """The sparse set of every checkout step of this repository in one job."""
         return self.checkouts.read(self.jobs().get(job, {}).get("steps"), job)
 
+    def job_full_checkouts(self, job: str) -> list[str]:
+        """Where each checkout step of this repository without a sparse set is in one job."""
+        return self.checkouts.full(self.jobs().get(job, {}).get("steps"), job)
+
     def local_actions(self, job: str) -> list[str]:
-        """The repo directory of each local action the job runs, as a step's `uses: ./<directory>` names it. The job
-        reads the action's files to run it, so a sparse set must check them out."""
-        found: list[str] = []
-        for located in located_steps(self.jobs().get(job, {}).get("steps"), job, self.step_lists):
-            uses = located.step.get("uses")
-            directory = uses.removeprefix("./").strip("/") if isinstance(uses, str) and uses.startswith("./") else ""
-            if directory:
-                found.append(directory)
-        return list(dict.fromkeys(found))
+        """The repo directory of each local action the job's own steps run. The job reads the action's files to run
+        it, so a sparse set must check them out."""
+        return local_action_directories(self.jobs().get(job, {}).get("steps"), job, self.step_lists)
 
     def trigger_paths(self, event: str) -> TriggerPaths | None:
         """The `paths` and `paths-ignore` of the event's trigger, or None when the workflow does not run on the event.
@@ -364,6 +373,11 @@ class ActionReader:
         self.raw_steps = runs.get("steps") if isinstance(runs, dict) else None
         self.steps = FilterStepReader(source, syntax)
         self.checkouts = CheckoutReader(source, syntax.step_lists)
+        self.step_lists = syntax.step_lists
+
+    def local_actions(self) -> list[str]:
+        """The repo directory of each local action the composite action's steps run."""
+        return local_action_directories(self.raw_steps, None, self.step_lists)
 
     def filter_steps(self) -> list[FilterStep]:
         return self.steps.read(self.raw_steps, None)

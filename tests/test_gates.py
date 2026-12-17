@@ -902,6 +902,23 @@ def test_sparse_coverage_reads_the_union_of_the_jobs_sparse_sets() -> None:
                 "it; set sparse-checkout-cone-mode: false to check the set",
             ),
         ),
+        # A checkout of another repository reads none of this one, and one with a path still reads all of it.
+        (
+            SPARSE_ROW,
+            [
+                {"uses": "actions/checkout@v6", "with": {"repository": "example/tools"}},
+                checkout("/lib/", **NO_CONE),
+                {"uses": "actions/checkout@v6", "with": {"path": "other"}},
+            ],
+            None,
+            ("job 'build' step[2]", "checks out every tracked file; give it a sparse set or drop the rule"),
+        ),
+        (
+            SPARSE_ROW,
+            [{"uses": "actions/checkout@v4"}],
+            None,
+            ("job 'build' step[0]", "checks out every tracked file; give it a sparse set or drop the rule"),
+        ),
         # Without filter_job the outputs are those of the job itself.
         (
             {"job": "changes", "outputs": ["backend"]},
@@ -937,7 +954,16 @@ def test_sparse_coverage_reads_the_union_of_the_jobs_sparse_sets() -> None:
             ("job 'build' sparse-checkout", "sets trigger, but the workflow does not run on pull_request"),
         ),
     ],
-    ids=["cone-mode", "no-sparse-checkout", "job-gone", "filter-job-without-filter", "output-gone", "no-trigger"],
+    ids=[
+        "cone-mode",
+        "full-checkout-to-a-path",
+        "full-checkout",
+        "no-sparse-checkout",
+        "job-gone",
+        "filter-job-without-filter",
+        "output-gone",
+        "no-trigger",
+    ],
 )
 def test_sparse_coverage_reports_a_rule_it_cannot_check(
     row: dict[str, Any], build: list[object] | None, on: object, finding: tuple[str, str]
@@ -960,18 +986,18 @@ def test_sparse_coverage_reports_a_rule_that_names_no_workflow() -> None:
             [".github/actions/**", "ci/[ab].sh", "!.github/actions/old/**"],
             [".github/actions/build", ".github/actions"],
             [
-                "/.github/actions/",
-                "# check: the policy reads 'ci/[ab].sh' otherwise than git; its classes differ",
-                "/ci/[ab].sh",
                 "/lib/",
                 "/src/a/*.py",
                 "/src/b/*.py",
                 "# check: picomatch reads 'pkg/[ab]/**' otherwise than git; its classes, groups and braces differ",
                 "/pkg/[ab]/",
-                "/.github/actions/build/",
                 "!/lib/docs/",
+                "/.github/actions/**",
+                "# check: the policy reads 'ci/[ab].sh' otherwise than git; its classes differ",
+                "/ci/[ab].sh",
                 "# check: the gate may start files that this removes",
-                "!/.github/actions/old/",
+                "!/.github/actions/old/**",
+                "/.github/actions/build/**",
             ],
         ),
         (
@@ -1070,12 +1096,12 @@ def test_gates_suggests_a_sparse_set_that_git_checks_out_as_the_gate_starts(
     git(root, "commit", "-qm", "tree")
     assert run_gates(root, "--sparse", ".github/workflows/ci.yml:build", "--json") == 0
     suggested = json.loads(capsys.readouterr().out)
-    # The tooling, the gate's includes, the local action the job runs, then the gate's negation.
-    entries = ["/pyproject.toml", "/.github/actions/setup/action.yml", "/lib/", "/crates/app/src/", "/crates/dep/src/"]
+    # The gate's includes and negation, then the tooling and the local action the job runs.
+    gate = ["/lib/", "/crates/app/src/", "/crates/dep/src/", "!/crates/dep/src/skip.rs"]
     assert suggested == {
         "workflow": ".github/workflows/ci.yml",
         "job": "build",
-        "entries": [*entries, "/.github/actions/setup/", "!/crates/dep/src/skip.rs"],
+        "entries": [*gate, "/pyproject.toml", "/.github/actions/setup/action.yml", "/.github/actions/setup/**"],
     }
     git(tmp_path, "clone", "-q", "--no-checkout", str(root), "clone")
     subprocess.run(
@@ -1163,3 +1189,71 @@ def test_sparse_coverage_walks_only_the_files_below_a_positive_entry_and_finds_w
         (entry, len(paths), paths[0]) for entry, paths in by_walk.items()
     }
     assert found
+
+
+def git_checkout(tmp_path: Path, tree: list[str], sparse: list[str]) -> list[str]:
+    """The files of `tree` that real git checks out with the non-cone sparse set `sparse`."""
+    source = tmp_path / "source"
+    for path in tree:
+        (source / path).parent.mkdir(parents=True, exist_ok=True)
+        (source / path).write_text("")
+    git(source.parent, "init", "-q", str(source))
+    git(source, "add", "-A")
+    git(source, "commit", "-qm", "tree")
+    git(tmp_path, "clone", "-q", "--no-checkout", str(source), "clone")
+    subprocess.run(
+        ["git", "sparse-checkout", "set", "--no-cone", "--stdin"],
+        cwd=tmp_path / "clone",
+        input="\n".join(sparse),
+        text=True,
+        check=True,
+        capture_output=True,
+    )
+    git(tmp_path / "clone", "checkout", "-q")
+    return sorted(path for path in tree if (tmp_path / "clone" / path).is_file())
+
+
+@pytest.mark.parametrize(
+    ("gate", "tooling", "actions", "checked_out"),
+    [
+        (
+            TriggerPaths(["src/**", "!**/*.yml"]),
+            [],
+            [".github/actions/setup"],
+            [".github/actions/setup/action.yml", "src/a.py"],
+        ),
+        (
+            FilterOutput(["lib/**", "!lib/docs/**"], VETO),
+            ["lib/docs/**"],
+            [],
+            ["lib/a.py", "lib/docs/a.yml", "lib/docs/guide.md"],
+        ),
+    ],
+    ids=["trigger-negation-and-local-action", "veto-negation-and-tooling"],
+)
+def test_a_gate_negation_keeps_the_tooling_and_local_actions(
+    tmp_path: Path, gate: PathGate, tooling: list[str], actions: list[str], checked_out: list[str]
+) -> None:
+    # src/b.yml is the one file the gate's negation keeps out, and other.txt is outside every entry.
+    tree = [*checked_out, "src/b.yml", "other.txt"]
+    assert git_checkout(tmp_path, tree, SparseSuggestion([gate], tooling, actions).lines()) == checked_out
+
+
+def test_local_actions_follow_composite_actions_once_each() -> None:
+    runs = {"uses": "./.github/actions/a"}
+    workflow = {"on": "pull_request", "jobs": {"build": {"steps": [runs, {"parallel": [runs]}]}}}
+    actions = {
+        ".github/actions/a/action.yml": {"runs": {"using": "composite", "steps": [{"uses": "./.github/actions/b"}]}},
+        # Each directory is read once, so an action that runs an earlier one ends the walk.
+        ".github/actions/b/action.yaml": {
+            "runs": {"using": "composite", "steps": [{"uses": "./.github/actions/a"}, {"uses": "./.github/actions/c"}]}
+        },
+    }
+    sources = GateSources({CI: workflow}, actions, settings({}).syntax(json.loads, FILES.get))
+    assert sources.local_actions(CI, "build") == [".github/actions/a", ".github/actions/b", ".github/actions/c"]
+
+
+def test_gate_settings_keep_blocking_in_its_place_for_positional_callers() -> None:
+    read = settings({})
+    fields = (read.checks, read.workflows, read.actions, read.step_lists, read.filter_actions, read.glob_files, ())
+    assert GateSettings(*fields, ("dead_globs",)).blocking == ("dead_globs",)

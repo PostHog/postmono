@@ -130,6 +130,19 @@ class CheckoutReader:
         lines = [str(line).strip() for line in (value if isinstance(value, list) else str(value).splitlines())]
         return [line for line in lines if line and not line.startswith("#") and "${{" not in line]
 
+    def full(self, steps: object, job: str | None) -> list[str]:
+        """Where each checkout step of this repository without a sparse set is. Such a step checks out every tracked
+        file, wherever its `path` puts them."""
+        found: list[str] = []
+        for located in located_steps(steps, job, self.step_lists):
+            if not _runs_checkout(located.step.get("uses")):
+                continue
+            with_ = located.step.get("with")
+            with_ = with_ if isinstance(with_, dict) else {}
+            if with_.get(SPARSE_INPUT) is None and not self._other_repository(with_):
+                found.append(located.location)
+        return found
+
     def read(self, steps: object, job: str | None) -> list[SparseCheckout]:
         found: list[SparseCheckout] = []
         for located in located_steps(steps, job, self.step_lists):
