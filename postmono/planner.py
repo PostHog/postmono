@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Any
@@ -156,6 +157,8 @@ class ObligationBuilder:
         # The changed files each unit reads through a `contract = true` [[inputs]] row, which count as its contract.
         self.contract_inputs: dict[str, list[str]] = {}
         self.importers_walked = False
+        # The reach sources whose answer names the units whose build changed, so the plan walks their importers.
+        self.walking_reach = {source.name: source.walk_importers for source in config.evidence_of_kind("reach")}
         self.unit_directories = frozenset(unit.directory for unit in inventory.units)
         self.unit_glob_set = GlobSet(config.unit_globs)
 
@@ -175,8 +178,9 @@ class ObligationBuilder:
         for owner, files in sorted(unit_files.items()):
             self._unit_cascade(owner, files, bool(shared_files), tests_only)
         self._shared(shared_files)
-        self._deleted()
+        # A reach source can walk importers, which makes a deleted import target matter, so it runs first.
         self._reach()
+        self._deleted()
         self._selected()
         self._cascade_selects_nothing()
         self._trust()
@@ -531,6 +535,22 @@ class ObligationBuilder:
                     self.obligations.add(target, "reach", files)
                 else:
                     self._uncertain_all(Cause.REACH_UNKNOWN_TARGET, name, [f"{name} names unknown target {target}"])
+            if self.walking_reach.get(name):
+                self._reach_importers(reach.targets, files)
+
+    def _reach_importers(self, targets: Iterable[str], files: list[str]) -> None:
+        """Reaches the importers of each unit a walking reach source names, as a contract change of that unit does.
+        The source names the units whose build changed, so what imports them can change too."""
+        units = set(targets) & self.unit_ids
+        if not units:
+            return
+        graph = self.evidence.graph
+        if not graph.usable():
+            self._uncertain_all(Cause.GRAPH_UNUSABLE, self._source_name("graph"), files)
+            return
+        self.importers_walked = True
+        for importer, hops in graph.importers(units).items():
+            self.obligations.add(importer, "dependent" if hops == 1 else "transitive_dependent", files)
 
     def _selector(self, name: str | None) -> SelectorEvidence | None:
         if name is None:

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**A reach source can walk the importers of the units it names.** A Rust lockfile change rebuilds some crates, and
+their importers have to run too, among them a test harness that starts the rebuilt services as processes, an edge
+only the policy's `[[imports]]` rows know. A reach answer reached no importer, so its producer had to walk the
+graph itself and could not see those rows. `walk_importers = true` on a reach source reads its answer as the units
+whose build changed: each one reaches its importers through the graph and `[[imports]]`, as a contract change does,
+and without a usable graph every target is `uncertain`. The key is refused on other kinds, beside
+`[units] independent`, and in a policy with no graph evidence source. A reach source without it plans what it did.
+See [Reach evidence](REFERENCE.md#reach-evidence).
+
 **`CargoBuild` paths match a .cargo config that a change deletes or adds.** The reader listed the tracked
 `.cargo/config.toml` and `.cargo/config` files above each crate. A pull request that deleted one, or added one where
 none was, left no listed path to match, so a plan built from those paths could run nothing for a change that alters

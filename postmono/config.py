@@ -70,7 +70,7 @@ SUITE_KEYS = ("variants", "subset_from", "empty_ok", "empty_ok_beside", "subset_
 PATHS_KEYS = ("paths",)
 INPUT_KEYS = ("path", "units", "contract")
 IMPORT_KEYS = ("unit", "imports")
-EVIDENCE_KEYS = ("kind", "file", "triggers")
+EVIDENCE_KEYS = ("kind", "file", "triggers", "walk_importers")
 STAGE_KEYS = ("name", "defer", "after_full_pass", "everything")
 ROW_KEYS = (
     "id",
@@ -187,6 +187,9 @@ class EvidenceSource:
     file: str
     kind: str
     triggers: GlobSet
+    # A reach answer that names the units whose build changed, not every unit the change reaches, so the plan walks
+    # their importers as for a contract change.
+    walk_importers: bool = False
 
 
 @dataclass(frozen=True)
@@ -594,7 +597,12 @@ class ConfigReader(TableReader):
         triggers = self._globs(table, "triggers", where)
         if kind == "reach" and not triggers:
             raise ConfigError(f"reach {where} needs triggers")
-        return EvidenceSource(name=name, file=file, kind=kind, triggers=GlobSet(triggers))
+        walk_importers = self._flag(table, "walk_importers", where)
+        if walk_importers and kind != "reach":
+            raise ConfigError(f"{where} has kind {kind!r}, and only a reach source can walk importers")
+        return EvidenceSource(
+            name=name, file=file, kind=kind, triggers=GlobSet(triggers), walk_importers=walk_importers
+        )
 
     def _stage(self, table: dict[str, Any]) -> Stage:
         name = table.get("name")
@@ -671,6 +679,9 @@ class ConfigChecker:
         contract = [rule.path for rule in self.config.inputs if rule.contract]
         if contract:
             raise ConfigError(f"{where}, so [[inputs]] {contract[0]!r} cannot be a contract input")
+        walking = [source.name for source in self.config.evidence_of_kind("reach") if source.walk_importers]
+        if walking:
+            raise ConfigError(f"{where}, so reach {walking[0]!r} cannot walk importers")
 
     def check(self) -> None:
         self._check_independent()
@@ -740,6 +751,9 @@ class ConfigChecker:
             raise ConfigError("only one graph evidence source is allowed")
         if len(self.config.evidence_of_kind("links")) > 1:
             raise ConfigError("only one links evidence source is allowed")
+        walking = [source.name for source in self.config.evidence_of_kind("reach") if source.walk_importers]
+        if walking and not self.config.evidence_of_kind("graph"):
+            raise ConfigError(f"reach {walking[0]!r} walks importers, so the policy needs a graph evidence source")
 
     def _check_suites(self) -> None:
         selectors = {source.name for source in self.config.evidence_of_kind("selector")}

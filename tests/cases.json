@@ -1011,6 +1011,67 @@
         "stage": "review",
         "diff": ["M\tapps/beta/owners.yaml"]
     },
+    "reach_names_delta_without_walk_review": {
+        "stage": "review",
+        "diff": ["M\tshared/schema.json"],
+        "policy_edits": [
+            ["paths = [\"shared/**\", \"templates/**\"]", "paths = [\"shared/**\", \"!shared/schema.json\", \"templates/**\"]"]
+        ],
+        "evidence": {
+            "schema-reach.json": {
+                "format": 1,
+                "complete": true,
+                "targets": ["delta"]
+            }
+        }
+    },
+    "reach_walks_importers_beside_a_deleted_module_review": {
+        "stage": "review",
+        "diff": ["M\tshared/schema.json", "D\tapps/alpha/web/sub/old.py"],
+        "policy_edits": [
+            ["paths = [\"shared/**\", \"templates/**\"]", "paths = [\"shared/**\", \"!shared/schema.json\", \"templates/**\"]"],
+            ["\"apps/*/vendor/fixtures/schema.json\"] }", "\"apps/*/vendor/fixtures/schema.json\"], walk_importers = true }"]
+        ],
+        "evidence": {
+            "schema-reach.json": {
+                "format": 1,
+                "complete": true,
+                "targets": ["delta"]
+            }
+        }
+    },
+    "reach_walks_importers_review": {
+        "stage": "review",
+        "diff": ["M\tshared/schema.json"],
+        "policy_edits": [
+            ["paths = [\"shared/**\", \"templates/**\"]", "paths = [\"shared/**\", \"!shared/schema.json\", \"templates/**\"]"],
+            ["\"apps/*/vendor/fixtures/schema.json\"] }", "\"apps/*/vendor/fixtures/schema.json\"], walk_importers = true }"],
+            ["[evidence]\n", "[[imports]]\nunit = \"gamma\"\nimports = [\"delta\"]\n\n[evidence]\n"]
+        ],
+        "evidence": {
+            "schema-reach.json": {
+                "format": 1,
+                "complete": true,
+                "targets": ["delta"]
+            }
+        }
+    },
+    "reach_walks_importers_without_graph_review": {
+        "stage": "review",
+        "diff": ["M\tshared/schema.json"],
+        "policy_edits": [
+            ["paths = [\"shared/**\", \"templates/**\"]", "paths = [\"shared/**\", \"!shared/schema.json\", \"templates/**\"]"],
+            ["\"apps/*/vendor/fixtures/schema.json\"] }", "\"apps/*/vendor/fixtures/schema.json\"], walk_importers = true }"]
+        ],
+        "evidence": {
+            "graph.json": null,
+            "schema-reach.json": {
+                "format": 1,
+                "complete": true,
+                "targets": ["delta"]
+            }
+        }
+    },
     "run_all_local": {
         "stage": "local",
         "diff": ["M\tbuild.lock"]

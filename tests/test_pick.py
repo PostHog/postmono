@@ -529,6 +529,12 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
         ("[evidence]\n", '[[imports]]\nimports = ["delta"]\n\n[evidence]\n', "an \\[\\[imports\\]\\] row needs a unit"),
         ("[evidence]\n", '[[imports]]\nunit = "gamma"\nimports = []\n\n[evidence]\n', "names no imported units"),
         ("[evidence]\n", '[[imports]]\nunit = "gamma"\nimport = ["delta"]\n\n[evidence]\n', "unknown keys import"),
+        (
+            'links = { kind = "links", file = "links.json" }',
+            'links = { kind = "links", file = "links.json", walk_importers = true }',
+            "only a reach source can walk importers",
+        ),
+        ('schema-reach.json", triggers', 'schema-reach.json", walk_importers = 1, triggers', "walk_importers must be"),
     ],
     ids=[
         "unknown-kind",
@@ -581,6 +587,8 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
         "imports-without-a-unit",
         "imports-names-nothing",
         "imports-unknown-key",
+        "walk-importers-not-reach",
+        "walk-importers-not-a-bool",
     ],
 )
 def test_config_check_refuses_unsound_policy(old: str, new: str, message: str, tmp_path: Path) -> None:
@@ -1405,6 +1413,18 @@ def test_check_reads_one_plan_with_plan_and_every_plan_without(
 INDEPENDENT = ['glob = ["apps/*", "libs/*"]', GLOB_WITH + "independent = true"]
 NO_SHARED = ['[shared]\npaths = ["shared/**", "templates/**"]\n\n', ""]
 NO_GRAPH = ['imports = { kind = "graph", file = "graph.json" }\n', ""]
+WALKING_REACH = [
+    '"apps/*/vendor/fixtures/schema.json"] }',
+    '"apps/*/vendor/fixtures/schema.json"], walk_importers = true }',
+]
+
+
+def test_a_reach_source_that_walks_importers_needs_a_graph(tmp_path: Path) -> None:
+    config = edited_policy(MODEL_REPO / "postmono.toml", [NO_GRAPH, WALKING_REACH], tmp_path)
+    with pytest.raises(
+        ConfigError, match="reach 'schema' walks importers, so the policy needs a graph evidence source"
+    ):
+        ConfigReader(config).read()
 
 
 @pytest.mark.parametrize(
@@ -1426,8 +1446,9 @@ NO_GRAPH = ['imports = { kind = "graph", file = "graph.json" }\n', ""]
             r"\[\[inputs\]\] 'apps/alpha/catalog/\*\*' cannot be a contract input",
         ),
         ([[INDEPENDENT[0], GLOB_WITH + 'independent = "yes"']], "independent must be true or false"),
+        ([INDEPENDENT, NO_SHARED, NO_GRAPH, WALKING_REACH], "so reach 'schema' cannot walk importers"),
     ],
-    ids=["graph", "shared", "imports", "contract-input", "not-a-bool"],
+    ids=["graph", "shared", "imports", "contract-input", "not-a-bool", "walking-reach"],
 )
 def test_independent_units_refuse_what_would_reach_past_them(
     edits: list[list[str]], message: str, tmp_path: Path
