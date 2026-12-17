@@ -766,9 +766,16 @@ importers:
 def test_package_installs_name_the_manifests_that_install_each_directory(tmp_path: Path) -> None:
     files = {
         "pnpm-lock.yaml": INSTALLS_LOCKFILE,
-        "pyproject.toml": '[project]\nname = "root"\n[tool.uv.sources]\next = { path = "crates/ext" }\n',
-        "crates/ext/pyproject.toml": '[project]\nname = "ext"\n[tool.uv.sources]\nhelper = { path = "../helper" }\n',
+        "pyproject.toml": (
+            '[project]\nname = "root"\ndependencies = ["Ext>=1"]\n[tool.uv.sources]\next = { path = "crates/ext" }\n'
+            '[tool.uv.workspace]\nmembers = ["tools/cli"]\n'
+        ),
+        "crates/ext/pyproject.toml": (
+            '[project]\nname = "ext"\n[dependency-groups]\ndev = ["helper"]\n[tool.uv.sources]\nhelper = { path = "../helper" }\n'
+        ),
         "crates/helper/pyproject.toml": '[project]\nname = "helper"\n',
+        # A workspace member gets the root's sources, but uv applies one only to a package the member depends on.
+        "tools/cli/pyproject.toml": '[project]\nname = "cli"\n',
     }
     consumers = PackageInstalls(RepoSources(git_repo(tmp_path, files))).consumers()
     assert consumers == {

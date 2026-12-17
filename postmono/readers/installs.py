@@ -1,5 +1,6 @@
 """The local packages a package manager installs from the checkout, and the manifest that installs each."""
 
+import re
 from typing import Any
 
 from postmono.adapters import UvSources, UvSourcesError
@@ -13,12 +14,14 @@ PYPROJECT = "pyproject.toml"
 # pnpm writes each importer dependency as a nested `specifier` and `version` from lockfile format 6 on. An older
 # lockfile writes `name: link:...` on one line, which the importer reader would not see.
 NESTED_IMPORTERS_FORMAT = 6
+REQUIREMENT_NAME = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+NAME_SEPARATORS = re.compile(r"[-_.]+")
 
 
 class PackageInstalls:
     """Reads which manifest installs each local directory: the pnpm importers that link it, from the root
     `pnpm-lock.yaml`, and the uv projects whose `[tool.uv.sources]` name it, directly or through another local
-    package. A directory a manifest installs is read when that manifest's project builds, so a change in it is a
+    package, for a package the project or that local package depends on. A directory a manifest installs is read when that manifest's project builds, so a change in it is a
     change to what the manifest installs."""
 
     def __init__(self, sources: RepoSources) -> None:
@@ -50,6 +53,55 @@ class PackageInstalls:
             return None
         return self.sources.toml(path)
 
+    @staticmethod
+    def _normalized(name: str) -> str:
+        """A package name as PEP 503 compares it."""
+        return NAME_SEPARATORS.sub("-", name).lower()
+
+    def _requirement_names(self, requirements: Any) -> set[str]:
+        if not isinstance(requirements, list):
+            return set()
+        names = set()
+        for requirement in requirements:
+            match = REQUIREMENT_NAME.match(requirement) if isinstance(requirement, str) else None
+            if match:
+                names.add(self._normalized(match.group(1)))
+        return names
+
+    def _declared(self, pyproject: dict[str, Any] | None) -> set[str]:
+        """The packages a project depends on: its dependencies, optional dependencies and dependency groups."""
+        if pyproject is None:
+            return set()
+        project = pyproject.get("project", {})
+        project = project if isinstance(project, dict) else {}
+        lists = [project.get("dependencies")]
+        for table in (project.get("optional-dependencies"), pyproject.get("dependency-groups")):
+            if isinstance(table, dict):
+                lists += list(table.values())
+        return set().union(*(self._requirement_names(requirements) for requirements in lists))
+
+    def _name(self, directory: str) -> str | None:
+        """The normalized project name of a local package, or None when it has no pyproject.toml with a name."""
+        pyproject = self._load_pyproject(self._manifest(directory, PYPROJECT))
+        project = pyproject.get("project") if pyproject is not None else None
+        name = project.get("name") if isinstance(project, dict) else None
+        return self._normalized(name) if isinstance(name, str) else None
+
+    def _installed(self, project: str, directories: list[str]) -> list[str]:
+        """The directories the project installs: uv applies a source only to a package that the project, or a
+        local package it installs, depends on. A directory without a project name may be any package, so it counts."""
+        wanted = self._declared(self._load_pyproject(self._manifest(project, PYPROJECT)))
+        installed: list[str] = []
+        pending = list(directories)
+        while True:
+            found = [directory for directory in pending if self._name(directory) in wanted | {None}]
+            if not found:
+                return installed
+            for directory in found:
+                installed.append(directory)
+                pending.remove(directory)
+                wanted |= self._declared(self._load_pyproject(self._manifest(directory, PYPROJECT)))
+
     def _uv(self, consumers: dict[str, list[str]]) -> None:
         pyprojects = [path for path in self.sources.tracked() if path.rsplit("/", 1)[-1] == PYPROJECT]
         uv = UvSources(self._load_pyproject, pyprojects)
@@ -62,6 +114,7 @@ class PackageInstalls:
             for directory in directories:
                 if not is_repo_path(directory):
                     raise ReaderError(f"{pyproject} installs the repo root, which no consumers key can name")
+            for directory in self._installed(project, directories):
                 consumers.setdefault(directory, []).append(pyproject)
 
     def consumers(self) -> dict[str, list[str]]:
