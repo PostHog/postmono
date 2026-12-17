@@ -15,15 +15,22 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from postmono.pathgates.gates import PathGlob
 from postmono.pathgates.steps import located_steps
 from postmono.pathgates.tracked import TrackedPaths
 
 CHECKOUT_USES = "actions/checkout"
 SPARSE_INPUT = "sparse-checkout"
 CONE_INPUT = "sparse-checkout-cone-mode"
-# A step that checks out this repository may say so by naming it.
-THIS_REPOSITORY = "${{ github.repository }}"
+# A step that checks out this repository may say so by naming it, written here without spaces.
+THIS_REPOSITORY = "${{github.repository}}"
+# A `ref` that checks out the revision under check, written without spaces.
+THIS_REVISION = (
+    "${{github.sha}}",
+    "${{github.ref}}",
+    "${{github.head_ref}}",
+    "${{github.event.pull_request.head.sha}}",
+    "${{github.event.pull_request.head.ref}}",
+)
 # The characters git reads specially in a pattern segment.
 GIT_SPECIAL = "*?[\\"
 # POSIX character classes git accepts inside brackets, as regex class contents.
@@ -75,25 +82,22 @@ class SparseEntry:
         start or in its middle."""
         return self.cone or "/" in self.body.rstrip("/")
 
-    def path_glob(self) -> PathGlob:
-        """The entry as a repo glob with the same anchor, so `dead_globs` reads it as it reads a gate's globs: an
-        anchored entry from its literal directories, an unanchored one as `**`, which never anchors on a missing path.
+    def anchor(self) -> str:
+        """The literal path git reads the entry from, which must be tracked: an anchored entry up to its first segment
+        with a wildcard or a backslash, without `.` segments. `""` for an entry with none, such as an unanchored one or
+        the repo root, which cone mode names `.`; such an entry is never dead.
 
-        The literal part stops before the first segment with a wildcard, a backslash or a brace: git reads braces as
-        text, where the glob dialects expand them.
-        """
-        if self.body.strip("/") in ("", "."):
-            # The repo root, which `.` names in cone mode, always exists.
-            return PathGlob(self.source, self.location, "**")
+        Git reads every other character as text, braces and `+` included, so the anchor is read here and not by a
+        glob dialect."""
+        if not self.anchored:
+            return ""
         literal: list[str] = []
-        if self.anchored:
-            for segment in self.body.strip("/").split("/"):
-                if any(character in segment for character in GIT_SPECIAL + "{"):
-                    break
+        for segment in self.body.strip("/").split("/"):
+            if any(character in segment for character in GIT_SPECIAL):
+                break
+            if segment not in ("", "."):
                 literal.append(segment)
-        complete = self.anchored and len(literal) == len(self.body.strip("/").split("/"))
-        body = "/".join(literal) if complete else "/".join([*literal, "**"])
-        return PathGlob(self.source, self.location, f"!{body}" if self.negated else body)
+        return "/".join(literal)
 
 
 @dataclass(frozen=True)
@@ -114,14 +118,24 @@ class CheckoutReader:
         self.step_lists = step_lists
 
     @staticmethod
-    def _other_repository(with_: dict[str, Any]) -> bool:
+    def _expression(value: str) -> str:
+        """The value with the spaces inside `${{ }}` taken out, so `${{github.sha}}` reads as `${{ github.sha }}`."""
+        return re.sub(r"\s+", "", value)
+
+    def _other_repository(self, with_: dict[str, Any]) -> bool:
         repository = with_.get("repository")
-        return isinstance(repository, str) and repository.strip() not in ("", THIS_REPOSITORY)
+        return isinstance(repository, str) and self._expression(repository) not in ("", THIS_REPOSITORY)
+
+    def _other_revision(self, with_: dict[str, Any]) -> bool:
+        """Whether the step checks out a revision whose tree may differ from the one under check, such as a tag or the
+        base of a pull request, where a path HEAD lost can still exist."""
+        ref = with_.get("ref")
+        return isinstance(ref, str) and self._expression(ref) not in ("", *THIS_REVISION)
 
     @staticmethod
     def _cone(with_: dict[str, Any]) -> bool:
-        # The action reads the input as a boolean, true unless it is `false`.
-        return str(with_.get(CONE_INPUT, "true")).strip().lower() != "false"
+        # The action turns cone mode on only for `true`, any case, and takes `true` when the input is empty.
+        return (str(with_.get(CONE_INPUT, "")).strip() or "true").upper() == "TRUE"
 
     @staticmethod
     def _patterns(value: object) -> list[str]:
@@ -134,7 +148,7 @@ class CheckoutReader:
             with_ = located.step.get("with")
             if not _runs_checkout(located.step.get("uses")) or not isinstance(with_, dict):
                 continue
-            if with_.get(SPARSE_INPUT) is None or self._other_repository(with_):
+            if with_.get(SPARSE_INPUT) is None or self._other_repository(with_) or self._other_revision(with_):
                 continue
             cone = self._cone(with_)
             where = f"{located.location} {SPARSE_INPUT}"
@@ -152,24 +166,41 @@ def _bracket(glob: str, start: int) -> tuple[str, int] | None:
     negate = index < len(glob) and glob[index] in "!^"
     index += negate
     members: list[str] = []
+    # The last plain member, which a following `-` makes the start of a range.
+    previous: str | None = None
     first = True
     while index < len(glob):
         character = glob[index]
         if character == "]" and not first:
-            return f"[{'^' if negate else ''}{''.join(members)}]", index + 1
+            # Git never lets a class match the `/` between directories.
+            return f"(?!/)[{'^' if negate else ''}{''.join(members)}]", index + 1
         if glob.startswith("[:", index) and ":]" in glob[index + 2 :]:
             close = glob.index(":]", index + 2)
             members.append(POSIX_CLASSES.get(glob[index + 2 : close], ""))
             index = close + 2
         elif character == "\\" and index + 1 < len(glob):
             members.append(re.escape(glob[index + 1]))
+            previous = glob[index + 1]
             index += 2
-        elif character == "-" and members and index + 1 < len(glob) and glob[index + 1] != "]":
-            members.append("-")
-            index += 1
+            first = False
+            continue
+        elif character == "-" and previous is not None and index + 1 < len(glob) and glob[index + 1] != "]":
+            end = glob[index + 1]
+            # Git compares the start of a range as a plain member first, so a reversed range such as `[z-a]`
+            # matches its start alone.
+            if end >= previous:
+                members.append(f"-{re.escape(end)}")
+            index += 2
+            previous = None
+            first = False
+            continue
         else:
             members.append(re.escape(character))
+            previous = character
             index += 1
+            first = False
+            continue
+        previous = None
         first = False
     return None
 
