@@ -276,9 +276,10 @@ The rules sit in the policy's `[lanes]` table, and the same safety rule holds: a
 A path gate is a path list that decides whether a CI job starts: the `paths` of a workflow trigger, or an output of a paths-filter step.
 `postmono gates` reads workflows and composite actions in GitHub Actions syntax, as GitHub Actions and Depot CI run it, from `.github/` and `.depot/`, and checks their gates against the files git tracks:
 
-- `dead_globs`: a glob points at a path that no longer exists. This covers the CI files, the policy itself, and other files of globs that the policy names.
+- `dead_globs`: a glob points at a path that no longer exists. This covers the CI files, the sparse sets of their checkout steps, the policy itself, and other files of globs that the policy names.
 - `crate_closure`: a gate names a Cargo crate and misses a local crate it depends on.
 - `filter_coverage`: a paths-filter output misses a file that the policy says it has to start for.
+- `sparse_anchors`: a sparse set entry such as `proto/`, with no leading or middle slash, also checks out every `proto/` directory below the root.
 
 The policy's `[gates]` table says which files to read, which actions are copies of paths-filter and how each combines its entries, and which checks run.
 A repo that wants only these checks needs no other table.

@@ -29,6 +29,7 @@ from postmono.pathgates.gates import (
 )
 from postmono.pathgates.settings import CHECKS, CoverageRule, GateSettings, GateSettingsReader, GlobFile
 from postmono.pathgates.sources import GateSources
+from postmono.pathgates.sparse import CheckoutReader, LooseEntry, SparseCheckout, SparseEntry, SparseIndex
 from postmono.pathgates.tracked import TrackedPaths
 from postmono.pathgates.workflows import (
     DORNY,
@@ -53,6 +54,7 @@ __all__ = [
     "ActionReader",
     "Braces",
     "CargoManifests",
+    "CheckoutReader",
     "ClosureGap",
     "Coverage",
     "CoverageRule",
@@ -77,12 +79,16 @@ __all__ = [
     "GithubGlob",
     "GlobFile",
     "LocatedGate",
+    "LooseEntry",
     "MissedFile",
     "OutputExpression",
     "PathGate",
     "PathGlob",
     "PicomatchGlob",
     "RustGlob",
+    "SparseCheckout",
+    "SparseEntry",
+    "SparseIndex",
     "StepOutput",
     "TrackedPaths",
     "TriggerPaths",

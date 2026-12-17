@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+**`postmono gates` reads the sparse sets of checkout steps.** A job's `sparse-checkout` list names the paths it
+checks out by hand, as a gate does, and nothing updates it when code moves. An entry that names the old path checks
+out nothing, and the job fails, or passes having read less. `dead_globs` now reads each entry of an
+`actions/checkout` step with the anchor git gives it, and an entry without one is dead when it matches no tracked
+path at any depth. A new check, `sparse_anchors`, finds a non-cone entry with no leading or middle slash, such as
+`proto/`, that git matches at any depth, so the set checks out every `proto/` directory, where the root one was
+meant. `/proto/` keeps the root, `**/package.json` says every depth is meant. A policy that runs every check, the
+default, runs the new one too, so `[gates] blocking` decides whether its findings fail the run. See [Path
+gates](REFERENCE.md#path-gates).
+
 **A tree and a crate claim what their consumers claim.** The lanes of a proto tree and the binding lanes of a crate
 were lists in the policy: a repo stated which crate compiles a tree, which runtimes import its stubs, and which
 lanes a binding crate reaches, and a guard test had to check each list against the code. The checked-in stubs and the

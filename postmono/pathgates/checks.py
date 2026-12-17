@@ -1,8 +1,10 @@
 """Runs the path gate checks that `[gates]` turns on, over values the shell read, and says what each finding means.
 
-- `dead_globs`: every glob of the CI files, of the policy and of the `[[gates.globs]]` files anchors on a tracked path.
+- `dead_globs`: every glob of the CI files, sparse set entries included, of the policy and of the `[[gates.globs]]`
+  files anchors on a tracked path.
 - `crate_closure`: a gate that names a Cargo crate starts for the local crates it depends on.
 - `filter_coverage`: the paths-filter outputs a `[[gates.coverage]]` rule names start every file its policy globs admit.
+- `sparse_anchors`: a sparse set entry without a leading or middle slash checks out no tracked path below the root.
 """
 
 from collections.abc import Mapping
@@ -13,8 +15,17 @@ from postmono.pathgates.coverage import FilterCoverage
 from postmono.pathgates.dead_globs import DeadGlob, DeadGlobs, UnreadableGlob
 from postmono.pathgates.expressions import ExpressionError
 from postmono.pathgates.gates import CHANGE_TYPES, FilterOutput, PathGlob
-from postmono.pathgates.settings import CRATE_CLOSURE, DEAD_GLOBS, FILTER_COVERAGE, CoverageRule, GateSettings, GlobFile
+from postmono.pathgates.settings import (
+    CRATE_CLOSURE,
+    DEAD_GLOBS,
+    FILTER_COVERAGE,
+    SPARSE_ANCHORS,
+    CoverageRule,
+    GateSettings,
+    GlobFile,
+)
 from postmono.pathgates.sources import GateSources
+from postmono.pathgates.sparse import LooseEntry, SparseIndex
 from postmono.pathgates.tracked import TrackedPaths
 from postmono.readers.cargo import CargoManifests
 
@@ -140,6 +151,22 @@ class GateChecks:
             if not self.inputs.tracked.is_file(reference.glob)
         ]
 
+    def _dead_sparse_entries(self) -> list[Finding]:
+        """A sparse entry whose literal anchor is no tracked path checks out nothing there. A negation removes paths,
+        so it is not checked."""
+        found: list[Finding] = []
+        for checkout in self.inputs.sources.sparse_checkouts():
+            for entry in checkout.entries:
+                anchor = entry.anchor()
+                if entry.negated or not anchor or anchor in self.inputs.tracked:
+                    continue
+                message = (
+                    f"'{entry.pattern}' anchors on '{anchor}', which is no tracked path; repoint it to where the code "
+                    "moved, or delete it"
+                )
+                found.append(Finding(DEAD_GLOBS, entry.source, entry.location, message))
+        return found
+
     def dead_globs(self) -> list[Finding]:
         file_globs, problems = self._glob_file_globs()
         globs = [*self.inputs.sources.path_globs(), *self._policy_globs(), *file_globs]
@@ -147,7 +174,7 @@ class GateChecks:
             Finding(DEAD_GLOBS, finding.path_glob.source, finding.path_glob.location, self._dead_message(finding))
             for finding in DeadGlobs(self.inputs.tracked).findings(globs)
         ]
-        return findings + self._missing_filters_files() + problems
+        return findings + self._dead_sparse_entries() + self._missing_filters_files() + problems
 
     @staticmethod
     def _gap_message(gap: ClosureGap) -> str:
@@ -215,8 +242,32 @@ class GateChecks:
                     findings.append(Finding(FILTER_COVERAGE, rule.workflow, location, message))
         return findings
 
+    @staticmethod
+    def _loose_message(loose: LooseEntry) -> str:
+        entry = loose.entry
+        paths = f"{loose.count} tracked paths" if loose.count > 1 else "a tracked path"
+        every_depth = "**/" + entry.body.strip("/") + ("/" if entry.directory_only else "")
+        return (
+            f"'{entry.pattern}' has no leading or middle slash, so git matches it at any depth and checks out {paths} "
+            f"below the root, such as {loose.example}; write '/{entry.body}' for the root only, or '{every_depth}' for "
+            "every depth"
+        )
+
+    def sparse_anchors(self) -> list[Finding]:
+        index = SparseIndex(self.inputs.tracked)
+        return [
+            Finding(SPARSE_ANCHORS, loose.entry.source, loose.entry.location, self._loose_message(loose))
+            for checkout in self.inputs.sources.sparse_checkouts()
+            for loose in index.loose_entries(checkout)
+        ]
+
     def findings(self) -> list[Finding]:
         """The findings of every check `[gates] checks` turns on, in the order of `CHECKS`, each once."""
-        runs = {DEAD_GLOBS: self.dead_globs, CRATE_CLOSURE: self.crate_closure, FILTER_COVERAGE: self.filter_coverage}
+        runs = {
+            DEAD_GLOBS: self.dead_globs,
+            CRATE_CLOSURE: self.crate_closure,
+            FILTER_COVERAGE: self.filter_coverage,
+            SPARSE_ANCHORS: self.sparse_anchors,
+        }
         found = [finding for check in self.inputs.settings.checks for finding in runs[check]()]
         return list(dict.fromkeys(found))

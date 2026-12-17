@@ -1,5 +1,5 @@
 """Every path gate of a repo's CI files: the workflows, the composite actions, and the filters files their
-paths-filter steps name.
+paths-filter steps name. Also the sparse sets of their checkout steps, which name paths by hand as a gate does.
 
 A filters file that several steps name is read once, so a finding in it is reported once, at the file.
 """
@@ -7,6 +7,7 @@ A filters file that several steps name is read once, so a finding in it is repor
 from collections.abc import Mapping
 
 from postmono.pathgates.gates import FilterOutput, LocatedGate, PathGlob
+from postmono.pathgates.sparse import SparseCheckout
 from postmono.pathgates.workflows import ActionReader, FilterFile, FilterStep, GateSyntax, WorkflowReader
 
 
@@ -16,6 +17,7 @@ class GateSources:
     def __init__(self, workflows: Mapping[str, object], actions: Mapping[str, object], syntax: GateSyntax) -> None:
         self.workflows = {path: WorkflowReader(path, data, syntax) for path, data in workflows.items()}
         self.actions = {path: ActionReader(path, data, syntax) for path, data in actions.items()}
+        self._sparse_checkouts: list[SparseCheckout] | None = None
 
     def filter_steps(self) -> list[FilterStep]:
         steps = [step for reader in self.workflows.values() for step in reader.filter_steps()]
@@ -46,6 +48,14 @@ class GateSources:
     def file_references(self) -> list[PathGlob]:
         """Each filters file that a step names, where the step names it."""
         return [reference for step in self.filter_steps() for reference in step.file_references()]
+
+    def sparse_checkouts(self) -> list[SparseCheckout]:
+        """The sparse set of every checkout step of this repository, in the workflows' jobs and the actions' steps,
+        read once."""
+        if self._sparse_checkouts is None:
+            readers = [*self.workflows.values(), *self.actions.values()]
+            self._sparse_checkouts = [checkout for reader in readers for checkout in reader.sparse_checkouts()]
+        return self._sparse_checkouts
 
     def path_globs(self) -> list[PathGlob]:
         """Every glob of the triggers and paths-filter outputs, filters files included."""

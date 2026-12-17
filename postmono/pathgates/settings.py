@@ -18,7 +18,8 @@ from postmono.paths import is_repo_path
 DEAD_GLOBS = "dead_globs"
 CRATE_CLOSURE = "crate_closure"
 FILTER_COVERAGE = "filter_coverage"
-CHECKS = (DEAD_GLOBS, CRATE_CLOSURE, FILTER_COVERAGE)
+SPARSE_ANCHORS = "sparse_anchors"
+CHECKS = (DEAD_GLOBS, CRATE_CLOSURE, FILTER_COVERAGE, SPARSE_ANCHORS)
 # GitHub Actions reads workflows and local actions from .github, Depot CI from .depot. Both run the same syntax.
 DEFAULT_WORKFLOWS = (
     ".github/workflows/*.yml",
