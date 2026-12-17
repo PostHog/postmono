@@ -221,11 +221,14 @@ class SparsePattern:
     def __init__(self, entry: SparseEntry) -> None:
         self.entry = entry
         self.regex = _compile(entry.body.strip("/"))
+        # Read once: a gate check calls `matches` for every path prefix of every checked-out file.
+        self.directory_only = entry.directory_only
+        self.anchored = entry.anchored
 
     def matches(self, path: str, directory: bool) -> bool:
-        if self.entry.directory_only and not directory:
+        if self.directory_only and not directory:
             return False
-        return self.regex.fullmatch(path if self.entry.anchored else path.rsplit("/", 1)[-1]) is not None
+        return self.regex.fullmatch(path if self.anchored else path.rsplit("/", 1)[-1]) is not None
 
 
 class NonConeSet:
