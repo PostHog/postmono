@@ -16,14 +16,15 @@ from dataclasses import dataclass
 from typing import Any
 
 from postmono.pathgates.gates import PathGlob
+from postmono.pathgates.steps import located_steps
 from postmono.pathgates.tracked import TrackedPaths
-from postmono.pathgates.workflows import GateSyntax, flatten_steps
 
 CHECKOUT_USES = "actions/checkout"
 SPARSE_INPUT = "sparse-checkout"
 CONE_INPUT = "sparse-checkout-cone-mode"
 # A step that checks out this repository may say so by naming it.
 THIS_REPOSITORY = "${{ github.repository }}"
+WILDCARDS = "*?["
 
 
 def _runs_checkout(uses: object) -> bool:
@@ -60,9 +61,58 @@ class SparseEntry:
 
     def path_glob(self) -> PathGlob:
         """The entry as a repo glob with the same anchor, so `dead_globs` reads it as it reads a gate's globs: an
-        anchored entry from the root, an unanchored one under `**/`, which is never dead."""
+        anchored entry from the root, an unanchored one under `**/`, which never anchors on a missing path."""
         body = self.body.strip("/") if self.anchored else f"**/{self.body.rstrip('/')}"
         return PathGlob(self.source, self.location, f"!{body}" if self.negated else body)
+
+
+@dataclass(frozen=True)
+class SparseCheckout:
+    """One checkout step's sparse set, where it is written."""
+
+    source: str
+    location: str
+    entries: tuple[SparseEntry, ...]
+    cone: bool
+
+
+class CheckoutReader:
+    """Finds the `actions/checkout` steps with a sparse set in a list of steps, and reads their entries."""
+
+    def __init__(self, source: str, step_lists: tuple[str, ...]) -> None:
+        self.source = source
+        self.step_lists = step_lists
+
+    @staticmethod
+    def _other_repository(with_: dict[str, Any]) -> bool:
+        repository = with_.get("repository")
+        return isinstance(repository, str) and repository.strip() not in ("", THIS_REPOSITORY)
+
+    @staticmethod
+    def _cone(with_: dict[str, Any]) -> bool:
+        # The action reads the input as a boolean, true unless it is `false`.
+        return str(with_.get(CONE_INPUT, "true")).strip().lower() != "false"
+
+    @staticmethod
+    def _patterns(value: object) -> list[str]:
+        lines = [str(line).strip() for line in (value if isinstance(value, list) else str(value).splitlines())]
+        return [line for line in lines if line and not line.startswith("#") and "${{" not in line]
+
+    def read(self, steps: object, job: str | None) -> list[SparseCheckout]:
+        found: list[SparseCheckout] = []
+        for located in located_steps(steps, job, self.step_lists):
+            with_ = located.step.get("with")
+            if not _runs_checkout(located.step.get("uses")) or not isinstance(with_, dict):
+                continue
+            if with_.get(SPARSE_INPUT) is None or self._other_repository(with_):
+                continue
+            cone = self._cone(with_)
+            where = f"{located.location} {SPARSE_INPUT}"
+            patterns = self._patterns(with_[SPARSE_INPUT])
+            entries = tuple(SparseEntry(self.source, where, pattern, cone) for pattern in patterns)
+            if entries:
+                found.append(SparseCheckout(self.source, located.location, entries, cone))
+        return found
 
 
 def _regex(glob: str) -> str:
@@ -102,136 +152,89 @@ class SparsePattern:
         # A directory-only entry matches a directory, so a path below it, never the file itself.
         tail = "/.+" if entry.directory_only else "(?:/.*)?"
         self._root = re.compile(f"{body}{tail}")
-        self._below = re.compile(f".+/{body}{tail}")
-        self.name = re.compile(_regex(entry.body.rstrip("/")))
+        # Only an unanchored entry also matches from a directory below the root.
+        self._below = None if entry.anchored else re.compile(f".+/{body}{tail}")
+
+    def matches_from_root(self, path: str) -> bool:
+        return self._root.fullmatch(path) is not None
+
+    def matches_below_root(self, path: str) -> bool:
+        return self._below is not None and self._below.fullmatch(path) is not None
 
     def matches(self, path: str) -> bool:
-        if self._root.fullmatch(path):
-            return True
-        return not self.entry.anchored and self._below.fullmatch(path) is not None
-
-    def matches_only_below_root(self, path: str) -> bool:
-        """Whether an unanchored entry matches the path below the root, and not from the root."""
-        return not self.entry.anchored and not self._root.fullmatch(path) and self._below.fullmatch(path) is not None
-
-
-@dataclass(frozen=True)
-class SparseCheckout:
-    """One checkout step's sparse set, where it is written."""
-
-    source: str
-    location: str
-    entries: tuple[SparseEntry, ...]
-    cone: bool
-
-
-class NonConeSet:
-    """A non-cone sparse set read as git reads it: the last entry that matches a path decides whether git checks it
-    out."""
-
-    def __init__(self, checkout: SparseCheckout) -> None:
-        self.patterns = [SparsePattern(entry) for entry in checkout.entries]
-
-    def checks_out(self, path: str) -> bool:
-        included = False
-        for pattern in self.patterns:
-            if pattern.matches(path):
-                included = not pattern.entry.negated
-        return included
-
-
-class CheckoutReader:
-    """Finds the `actions/checkout` steps with a sparse set in a list of steps, and reads their entries."""
-
-    def __init__(self, source: str, syntax: GateSyntax) -> None:
-        self.source = source
-        self.syntax = syntax
-
-    @staticmethod
-    def _other_repository(with_: dict[str, Any]) -> bool:
-        repository = with_.get("repository")
-        return isinstance(repository, str) and repository.strip() not in ("", THIS_REPOSITORY)
-
-    @staticmethod
-    def _cone(with_: dict[str, Any]) -> bool:
-        # The action reads the input as a boolean, true unless it is `false`.
-        return str(with_.get(CONE_INPUT, "true")).strip().lower() != "false"
-
-    @staticmethod
-    def _patterns(value: object) -> list[str]:
-        lines = value if isinstance(value, list) else str(value).splitlines()
-        return [str(line).strip() for line in lines if str(line).strip() and not str(line).strip().startswith("#")]
-
-    def read(self, steps: object, job: str | None) -> list[SparseCheckout]:
-        if not isinstance(steps, list):
-            return []
-        found: list[SparseCheckout] = []
-        for index, step in enumerate(flatten_steps(steps, self.syntax.step_lists)):
-            if not isinstance(step, dict) or not _runs_checkout(step.get("uses")):
-                continue
-            with_ = step.get("with")
-            if not isinstance(with_, dict) or with_.get(SPARSE_INPUT) is None or self._other_repository(with_):
-                continue
-            step_id = step["id"] if isinstance(step.get("id"), str) else None
-            reference = f"step id '{step_id}'" if step_id is not None else f"step[{index}]"
-            location = f"job '{job}' {reference}" if job is not None else reference
-            cone = self._cone(with_)
-            entries = tuple(
-                SparseEntry(self.source, f"{location} {SPARSE_INPUT}", pattern, cone)
-                for pattern in self._patterns(with_[SPARSE_INPUT])
-                if "${{" not in pattern
-            )
-            if entries:
-                found.append(SparseCheckout(self.source, location, entries, cone))
-        return found
+        return self.matches_from_root(path) or self.matches_below_root(path)
 
 
 @dataclass(frozen=True)
 class LooseEntry:
-    """An unanchored entry that checks out tracked paths below the root: how many, and the first of them."""
+    """An unanchored entry through which its set checks out tracked paths below the root: how many, and the first."""
 
     entry: SparseEntry
-    nested: int
+    count: int
     example: str
 
 
-class SparseAnchors:
-    """Finds the non-cone entries that match below the root, where the set checks out those paths.
+class SparseIndex:
+    """Finds the unanchored entries of the non-cone sparse sets through which a set checks out tracked paths below
+    the root. Such an entry is often written for the root alone, as in `proto/`, and then checks out every directory
+    of that name. Where every depth is meant, as `package.json` for a pnpm install, `**/package.json` says so.
 
-    Such an entry is often written for the root alone, as in `proto/`, and then checks out every directory of that name.
-    Where every depth is meant, as `package.json` for a pnpm install, `**/package.json` says so. An entry that matches
-    only at the root is fine as it is.
+    An unanchored entry that matches nothing is not dead, as `**/tox.ini` in a gate is not: it checks out a file of
+    that name once one exists.
     """
 
     def __init__(self, tracked: TrackedPaths) -> None:
-        # Each tracked file under every name it or a directory above it has, so an entry looks up its candidates.
-        self._by_name: dict[str, list[str]] = {}
-        for file in tracked.files:
-            for part in dict.fromkeys(file.split("/")):
-                self._by_name.setdefault(part, []).append(file)
+        self.tracked = tracked
+        self._by_name: dict[str, list[str]] | None = None
 
-    def _candidates(self, pattern: SparsePattern) -> list[str]:
-        # An unanchored entry is one name, with at most a slash after it.
-        name = pattern.entry.body.rstrip("/")
-        if not any(character in name for character in "*?["):
-            return self._by_name.get(name, [])
-        names = [name for name in self._by_name if pattern.name.fullmatch(name)]
-        return sorted({file for name in names for file in self._by_name[name]})
+    def _names(self) -> dict[str, list[str]]:
+        """Each tracked file under every name it or a directory above it has, built on first use."""
+        if self._by_name is None:
+            self._by_name = {}
+            for file in self.tracked.files:
+                for part in dict.fromkeys(file.split("/")):
+                    self._by_name.setdefault(part, []).append(file)
+        return self._by_name
 
-    def findings(self, checkout: SparseCheckout) -> list[LooseEntry]:
+    def _candidates(self, entry: SparseEntry) -> list[str]:
+        """The tracked files with a name the entry may match: an unanchored entry is one name, maybe with a slash."""
+        name = entry.body.rstrip("/")
+        if not any(character in name for character in WILDCARDS):
+            return self._names().get(name, [])
+        matcher = re.compile(_regex(name))
+        names = [known for known in self._names() if matcher.fullmatch(known)]
+        return sorted({file for known in names for file in self._names()[known]})
+
+    @staticmethod
+    def _unanchored(checkout: SparseCheckout) -> list[SparseEntry]:
         if checkout.cone:
             return []
+        return [entry for entry in checkout.entries if not entry.anchored and not entry.negated]
+
+    @staticmethod
+    def _checks_out(patterns: list[SparsePattern], path: str) -> bool:
+        """Whether git checks out the path: the last entry that matches it decides."""
+        included = False
+        for pattern in patterns:
+            if pattern.matches(path):
+                included = not pattern.entry.negated
+        return included
+
+    def loose_entries(self, checkout: SparseCheckout) -> list[LooseEntry]:
+        unanchored = self._unanchored(checkout)
+        if not unanchored:
+            return []
+        patterns = [SparsePattern(entry) for entry in checkout.entries]
         found: list[LooseEntry] = []
-        sparse_set = NonConeSet(checkout)
-        for pattern in sparse_set.patterns:
-            entry = pattern.entry
-            if entry.anchored or entry.negated:
-                continue
-            nested = [
+        for entry in unanchored:
+            pattern = SparsePattern(entry)
+            below = [
                 path
-                for path in self._candidates(pattern)
-                if pattern.matches_only_below_root(path) and sparse_set.checks_out(path)
+                for path in self._candidates(entry)
+                if pattern.matches_below_root(path)
+                and not pattern.matches_from_root(path)
+                and self._checks_out(patterns, path)
             ]
-            if nested:
-                found.append(LooseEntry(entry, len(nested), nested[0]))
+            if below:
+                found.append(LooseEntry(entry, len(below), below[0]))
         return found

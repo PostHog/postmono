@@ -25,7 +25,7 @@ from postmono.pathgates.settings import (
     GlobFile,
 )
 from postmono.pathgates.sources import GateSources
-from postmono.pathgates.sparse import LooseEntry, SparseAnchors
+from postmono.pathgates.sparse import LooseEntry, SparseIndex
 from postmono.pathgates.tracked import TrackedPaths
 from postmono.readers.cargo import CargoManifests
 
@@ -228,20 +228,21 @@ class GateChecks:
 
     @staticmethod
     def _loose_message(loose: LooseEntry) -> str:
-        body = loose.entry.body.strip("/")
-        more = f"{loose.nested} tracked paths below the root" if loose.nested > 1 else "a tracked path below the root"
+        entry = loose.entry
+        paths = f"{loose.count} tracked paths" if loose.count > 1 else "a tracked path"
+        every_depth = "**/" + entry.body.strip("/") + ("/" if entry.directory_only else "")
         return (
-            f"'{loose.entry.pattern}' has no leading or middle slash, so git matches it at any depth and checks out "
-            f"{more}, such as {loose.example}; write '/{loose.entry.body}' for the root only, or "
-            f"'**/{body}{'/' if loose.entry.directory_only else ''}' for every depth"
+            f"'{entry.pattern}' has no leading or middle slash, so git matches it at any depth and checks out {paths} "
+            f"below the root, such as {loose.example}; write '/{entry.body}' for the root only, or '{every_depth}' for "
+            "every depth"
         )
 
     def sparse_anchors(self) -> list[Finding]:
-        anchors = SparseAnchors(self.inputs.tracked)
+        index = SparseIndex(self.inputs.tracked)
         return [
             Finding(SPARSE_ANCHORS, loose.entry.source, loose.entry.location, self._loose_message(loose))
             for checkout in self.inputs.sources.sparse_checkouts()
-            for loose in anchors.findings(checkout)
+            for loose in index.loose_entries(checkout)
         ]
 
     def findings(self) -> list[Finding]:

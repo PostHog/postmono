@@ -7,7 +7,7 @@ A filters file that several steps name is read once, so a finding in it is repor
 from collections.abc import Mapping
 
 from postmono.pathgates.gates import FilterOutput, LocatedGate, PathGlob
-from postmono.pathgates.sparse import CheckoutReader, SparseCheckout
+from postmono.pathgates.sparse import SparseCheckout
 from postmono.pathgates.workflows import ActionReader, FilterFile, FilterStep, GateSyntax, WorkflowReader
 
 
@@ -17,7 +17,7 @@ class GateSources:
     def __init__(self, workflows: Mapping[str, object], actions: Mapping[str, object], syntax: GateSyntax) -> None:
         self.workflows = {path: WorkflowReader(path, data, syntax) for path, data in workflows.items()}
         self.actions = {path: ActionReader(path, data, syntax) for path, data in actions.items()}
-        self.syntax = syntax
+        self._sparse_checkouts: list[SparseCheckout] | None = None
 
     def filter_steps(self) -> list[FilterStep]:
         steps = [step for reader in self.workflows.values() for step in reader.filter_steps()]
@@ -50,16 +50,12 @@ class GateSources:
         return [reference for step in self.filter_steps() for reference in step.file_references()]
 
     def sparse_checkouts(self) -> list[SparseCheckout]:
-        """The sparse set of every checkout step of this repository, in the workflows' jobs and the actions' steps."""
-        found: list[SparseCheckout] = []
-        for path, reader in self.workflows.items():
-            checkouts = CheckoutReader(path, self.syntax)
-            found += [
-                checkout for name, job in reader.jobs().items() for checkout in checkouts.read(job.get("steps"), name)
-            ]
-        for path, action in self.actions.items():
-            found += CheckoutReader(path, self.syntax).read(action.raw_steps, None)
-        return found
+        """The sparse set of every checkout step of this repository, in the workflows' jobs and the actions' steps,
+        read once."""
+        if self._sparse_checkouts is None:
+            readers = [*self.workflows.values(), *self.actions.values()]
+            self._sparse_checkouts = [checkout for reader in readers for checkout in reader.sparse_checkouts()]
+        return self._sparse_checkouts
 
     def path_globs(self) -> list[PathGlob]:
         """Every glob of the triggers and paths-filter outputs, filters files included, and every sparse set entry."""

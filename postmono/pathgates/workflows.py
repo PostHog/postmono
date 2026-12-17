@@ -13,6 +13,8 @@ from typing import Any
 from postmono.inputs import InputError
 from postmono.pathgates.expressions import ExpressionError, OutputExpression, StepOutput
 from postmono.pathgates.gates import EVERY, QUANTIFIERS, SOME, FilterOutput, LocatedGate, PathGlob, TriggerPaths
+from postmono.pathgates.sparse import CheckoutReader, SparseCheckout
+from postmono.pathgates.steps import located_steps
 
 DORNY_USES = "dorny/paths-filter"
 QUANTIFIER_INPUT = "predicate-quantifier"
@@ -36,19 +38,6 @@ def _strings(node: object) -> list[str]:
 
 def _no_file(path: str) -> object:
     return None
-
-
-def flatten_steps(steps: list[object], step_lists: tuple[str, ...]) -> list[object]:
-    """The steps in order, each step that holds a list of steps under one of `step_lists` spelled out in its place."""
-    flat: list[object] = []
-    for step in steps:
-        nested = [step.get(key) for key in step_lists] if isinstance(step, dict) else []
-        lists = [value for value in nested if isinstance(value, list)]
-        if lists:
-            flat.extend(flatten_steps([item for value in lists for item in value], step_lists))
-        else:
-            flat.append(step)
-    return flat
 
 
 @dataclass(frozen=True)
@@ -214,26 +203,20 @@ class FilterStepReader:
 
     def read(self, steps: object, job: str | None) -> list[FilterStep]:
         """The paths-filter steps among `steps`, with each step list spelled out in place."""
-        if not isinstance(steps, list):
-            return []
         found: list[FilterStep] = []
-        for index, step in enumerate(flatten_steps(steps, self.syntax.step_lists)):
-            if not isinstance(step, dict) or not isinstance(step.get("with"), dict):
+        for located in located_steps(steps, job, self.syntax.step_lists):
+            with_ = located.step.get("with")
+            action = self.syntax.action(located.step.get("uses"))
+            if not isinstance(with_, dict) or action is None:
                 continue
-            action = self.syntax.action(step.get("uses"))
-            if action is None:
-                continue
-            with_ = step["with"]
             filters, named = self._inline(with_)
             files = tuple((file, self._file_filters(file)) for file in self._files(action, with_, named))
             if not filters and not files:
                 continue
-            step_id = step["id"] if isinstance(step.get("id"), str) else None
-            reference = f"step id '{step_id}'" if step_id is not None else f"step[{index}]"
-            location = f"job '{job}' {reference}" if job is not None else reference
+            location = located.location
             try:
                 quantifier = action.quantifier_of(with_)
-                step = FilterStep(self.source, location, job, with_, filters, quantifier, files, step_id)
+                step = FilterStep(self.source, location, job, with_, filters, quantifier, files, located.step_id)
                 # The action fails a step it cannot read, so the step gates nothing and a check of it proves nothing.
                 step.outputs()
             except ValueError as error:
@@ -249,6 +232,7 @@ class WorkflowReader:
         self.source = source
         self.workflow = workflow if isinstance(workflow, dict) else {}
         self.steps = FilterStepReader(source, syntax)
+        self.checkouts = CheckoutReader(source, syntax.step_lists)
         self._filter_steps: list[FilterStep] | None = None
 
     def events(self) -> dict[str, object]:
@@ -275,6 +259,12 @@ class WorkflowReader:
                 step for name, job in self.jobs().items() for step in self.steps.read(job.get("steps"), name)
             ]
         return self._filter_steps
+
+    def sparse_checkouts(self) -> list[SparseCheckout]:
+        """The sparse set of every checkout step of this repository in the workflow's jobs."""
+        return [
+            checkout for name, job in self.jobs().items() for checkout in self.checkouts.read(job.get("steps"), name)
+        ]
 
     def job_filters(self, job: str) -> dict[str, FilterOutput] | None:
         """The outputs of the job's paths-filter steps, a later step's output over an earlier one of the same name.
@@ -336,16 +326,21 @@ class WorkflowReader:
 
 
 class ActionReader:
-    """The paths-filter steps of one parsed composite action. `source` is its repo path, for messages."""
+    """The paths-filter steps and sparse checkouts of one parsed composite action. `source` is its repo path, for
+    messages."""
 
     def __init__(self, source: str, action: object, syntax: GateSyntax) -> None:
         self.source = source
         runs = action.get("runs") if isinstance(action, dict) else None
         self.raw_steps = runs.get("steps") if isinstance(runs, dict) else None
         self.steps = FilterStepReader(source, syntax)
+        self.checkouts = CheckoutReader(source, syntax.step_lists)
 
     def filter_steps(self) -> list[FilterStep]:
         return self.steps.read(self.raw_steps, None)
+
+    def sparse_checkouts(self) -> list[SparseCheckout]:
+        return self.checkouts.read(self.raw_steps, None)
 
     def gates(self) -> list[LocatedGate]:
         return [gate for step in self.filter_steps() for gate in step.gates()]
