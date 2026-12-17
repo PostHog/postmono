@@ -19,7 +19,8 @@ DEAD_GLOBS = "dead_globs"
 CRATE_CLOSURE = "crate_closure"
 FILTER_COVERAGE = "filter_coverage"
 SPARSE_ANCHORS = "sparse_anchors"
-CHECKS = (DEAD_GLOBS, CRATE_CLOSURE, FILTER_COVERAGE, SPARSE_ANCHORS)
+SPARSE_COVERAGE = "sparse_coverage"
+CHECKS = (DEAD_GLOBS, CRATE_CLOSURE, FILTER_COVERAGE, SPARSE_ANCHORS, SPARSE_COVERAGE)
 # GitHub Actions reads workflows and local actions from .github, Depot CI from .depot. Both run the same syntax.
 DEFAULT_WORKFLOWS = (
     ".github/workflows/*.yml",
@@ -36,10 +37,11 @@ DEFAULT_ACTIONS = (
 # A `parallel` step runs the steps it lists side by side, on GitHub Actions and Depot CI, and a Depot CI `sequential`
 # step inside it runs its own list in order.
 DEFAULT_STEP_LISTS = ("parallel", "sequential")
-GATES_KEYS = ("checks", "blocking", "workflows", "actions", "step_lists", "filters", "globs", "coverage")
+GATES_KEYS = ("checks", "blocking", "workflows", "actions", "step_lists", "filters", "globs", "coverage", "sparse")
 FILTER_KEYS = ("uses", "quantifier", "filter_files")
 GLOB_FILE_KEYS = ("file", "keys", "base")
 COVERAGE_KEYS = ("workflow", "job", "outputs", "job_outputs", "covers", "paths")
+SPARSE_KEYS = ("workflow", "job", "filter_job", "outputs", "job_outputs", "trigger", "tooling")
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,29 @@ class CoverageRule:
 
 
 @dataclass(frozen=True)
+class SparseRule:
+    """A workflow job whose sparse sets may check out only files whose change starts the job, and the gate that
+    starts it.
+
+    The gate is the outputs of the paths-filter steps of `filter_job`, read as a coverage rule reads them, and with
+    `trigger` the path lists of the workflow's own `pull_request` trigger. A file starts the job when one of them
+    starts for it. `tooling` are policy globs for files the job checks out to run, such as a local action, whose
+    change need not start it.
+    """
+
+    workflow: str
+    job: str
+    filter_job: str
+    outputs: tuple[str, ...]
+    job_outputs: tuple[str, ...]
+    trigger: bool
+    tooling: tuple[str, ...]
+
+    def location(self) -> str:
+        return f"job '{self.job}' sparse-checkout"
+
+
+@dataclass(frozen=True)
 class GateSettings:
     checks: tuple[str, ...]
     workflows: GlobSet
@@ -89,6 +114,7 @@ class GateSettings:
     coverage: tuple[CoverageRule, ...]
     # The checks whose findings fail the run. None: every check that runs.
     blocking: tuple[str, ...] | None = None
+    sparse: tuple[SparseRule, ...] = ()
 
     def blocks(self, check: str) -> bool:
         return self.blocking is None or check in self.blocking
@@ -190,6 +216,41 @@ class GateSettingsReader(TableReader):
             tuple(job_outputs),
         )
 
+    def _sparse(self, index: int, table: dict[str, Any]) -> SparseRule:
+        where = f"[[gates.sparse]] {index}"
+        self._keys(table, SPARSE_KEYS, where)
+        job = self._string(table, "job", where)
+        filter_job = self._string(table, "filter_job", where) if "filter_job" in table else job
+        outputs = self._strings(table, "outputs", where)
+        job_outputs = self._strings(table, "job_outputs", where)
+        trigger = table.get("trigger", False)
+        if not isinstance(trigger, bool):
+            raise ConfigError(f"{where} trigger must be true or false")
+        if not outputs and not job_outputs and not trigger:
+            raise ConfigError(f"{where} names no gate; set outputs, job_outputs or trigger = true")
+        if "filter_job" in table and not outputs and not job_outputs:
+            raise ConfigError(f"{where} names filter_job, but no output of it in outputs or job_outputs")
+        return SparseRule(
+            self._path(table, "workflow", where),
+            job,
+            filter_job,
+            tuple(outputs),
+            tuple(job_outputs),
+            trigger,
+            self._globs(table, "tooling", where, from_root=False),
+        )
+
+    def _sparse_rules(self, gates: dict[str, Any]) -> tuple[SparseRule, ...]:
+        rows = self._rows(gates, "sparse", "[[gates.sparse]]")
+        rules = [self._sparse(index, row) for index, row in enumerate(rows)]
+        seen: set[tuple[str, str]] = set()
+        for index, rule in enumerate(rules):
+            # `gates --sparse` suggests a set from the one row of a job, so a second row would be ignored there.
+            if (rule.workflow, rule.job) in seen:
+                raise ConfigError(f"[[gates.sparse]] {index} names job '{rule.job}' of {rule.workflow} again")
+            seen.add((rule.workflow, rule.job))
+        return tuple(rules)
+
     def read(self, data: dict[str, Any]) -> GateSettings | None:
         """The settings, or None when the policy has no `[gates]` table."""
         if "gates" not in data:
@@ -218,4 +279,5 @@ class GateSettingsReader(TableReader):
                 self._coverage(index, row)
                 for index, row in enumerate(self._rows(gates, "coverage", "[[gates.coverage]]"))
             ),
+            sparse=self._sparse_rules(gates),
         )

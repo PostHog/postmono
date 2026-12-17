@@ -280,6 +280,7 @@ A path gate is a path list that decides whether a CI job starts: the `paths` of 
 - `crate_closure`: a gate names a Cargo crate and misses a local crate it depends on.
 - `filter_coverage`: a paths-filter output misses a file that the policy says it has to start for.
 - `sparse_anchors`: a sparse set entry such as `proto/`, with no leading or middle slash, also checks out every `proto/` directory below the root.
+- `sparse_coverage`: a job named in the policy checks out a file whose change does not start the job. `postmono gates --sparse <workflow>:<job>` suggests a sparse set that matches the job's gate.
 
 The policy's `[gates]` table says which files to read, which actions are copies of paths-filter and how each combines its entries, and which checks run.
 A repo that wants only these checks needs no other table.

@@ -371,10 +371,16 @@ class Cli:
         self._policy_arguments(gates)
         gates.add_argument("--json", action="store_true", help="print JSON instead of text")
         gates.add_argument("--warn-only", action="store_true", help="print the findings but exit 0")
-        gates.add_argument(
+        instead = gates.add_mutually_exclusive_group()
+        instead.add_argument(
             "--list-inputs",
             action="store_true",
             help="print the paths and globs of the files the command reads, and check nothing",
+        )
+        instead.add_argument(
+            "--sparse",
+            metavar="WORKFLOW:JOB",
+            help="print a non-cone sparse set from the gate of the job's [[gates.sparse]] rule, and check nothing",
         )
         return parser
 
@@ -480,6 +486,8 @@ class Cli:
                 command = GatesCommand(args.root, self._policy_path(args), args.model is not None)
                 if args.list_inputs:
                     return command.list_inputs(sys.stdout, args.json)
+                if args.sparse is not None:
+                    return command.suggest_sparse(args.sparse, sys.stdout, args.json)
                 return command.run(sys.stdout, args.json, args.warn_only)
             return self._pick(args)
         except (ConfigError, InputError) as error:

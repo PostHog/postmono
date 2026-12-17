@@ -5,28 +5,34 @@
 - `crate_closure`: a gate that names a Cargo crate starts for the local crates it depends on.
 - `filter_coverage`: the paths-filter outputs a `[[gates.coverage]]` rule names start every file its policy globs admit.
 - `sparse_anchors`: a sparse set entry without a leading or middle slash checks out no tracked path below the root.
+- `sparse_coverage`: the job a `[[gates.sparse]]` rule names checks out only files whose change starts it, or that
+  its `tooling` admits.
 """
 
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 
+from postmono.globs import GlobSet
 from postmono.pathgates.cargo import ClosureGap, CrateClosure
 from postmono.pathgates.coverage import FilterCoverage
 from postmono.pathgates.dead_globs import DeadGlob, DeadGlobs, UnreadableGlob
 from postmono.pathgates.expressions import ExpressionError
-from postmono.pathgates.gates import CHANGE_TYPES, FilterOutput, PathGlob
+from postmono.pathgates.gates import CHANGE_TYPES, FilterOutput, PathGate, PathGlob
 from postmono.pathgates.settings import (
     CRATE_CLOSURE,
     DEAD_GLOBS,
     FILTER_COVERAGE,
     SPARSE_ANCHORS,
+    SPARSE_COVERAGE,
     CoverageRule,
     GateSettings,
     GlobFile,
+    SparseRule,
 )
 from postmono.pathgates.sources import GateSources
-from postmono.pathgates.sparse import LooseEntry, SparseIndex
+from postmono.pathgates.sparse import CONE_INPUT, SPARSE_INPUT, LooseEntry, SparseCoverage, SparseIndex, UnstartedEntry
 from postmono.pathgates.tracked import TrackedPaths
+from postmono.pathgates.workflows import PULL_REQUEST
 from postmono.readers.cargo import CargoManifests
 
 
@@ -198,20 +204,23 @@ class GateChecks:
             for gap in closure.gaps(gate.gate)
         ]
 
-    def _outputs(self, rule: CoverageRule) -> tuple[list[FilterOutput], list[str]]:
-        """The filter outputs the rule names, directly or through a job output, and why any of them cannot be read."""
-        reader = self.inputs.sources.workflows.get(rule.workflow)
+    def _outputs(
+        self, workflow: str, job: str, names: tuple[str, ...], job_outputs: tuple[str, ...]
+    ) -> tuple[list[FilterOutput], list[str]]:
+        """The filter outputs a rule names, by name or through an output of the job, and why any of them cannot be
+        read. A coverage rule and a sparse rule read their outputs the same way."""
+        reader = self.inputs.sources.workflows.get(workflow)
         if reader is None:
             return [], ["names no workflow that [gates] workflows reads"]
-        outputs = reader.job_filters(rule.job)
+        outputs = reader.job_filters(job)
         if outputs is None:
-            return [], [f"names job '{rule.job}', which has no paths-filter step"]
-        missing = [name for name in rule.outputs if name not in outputs]
-        problems = [f"names output '{name}', which no paths-filter step of job '{rule.job}' has" for name in missing]
-        found = [outputs[name] for name in rule.outputs if name in outputs]
-        for name in rule.job_outputs:
+            return [], [f"names job '{job}', which has no paths-filter step"]
+        missing = [name for name in names if name not in outputs]
+        problems = [f"names output '{name}', which no paths-filter step of job '{job}' has" for name in missing]
+        found = [outputs[name] for name in names if name in outputs]
+        for name in job_outputs:
             try:
-                found += reader.job_output_filters(rule.job, name).values()
+                found += reader.job_output_filters(job, name).values()
             except ExpressionError as error:
                 problems.append(f"names job output '{name}', which {error}")
         return found, problems
@@ -229,7 +238,7 @@ class GateChecks:
         coverage = FilterCoverage(self.inputs.tracked.files)
         for rule in self.inputs.settings.coverage:
             location = rule.location()
-            outputs, problems = self._outputs(rule)
+            outputs, problems = self._outputs(rule.workflow, rule.job, rule.outputs, rule.job_outputs)
             findings += [Finding(FILTER_COVERAGE, rule.workflow, location, problem) for problem in problems]
             if problems:
                 continue
@@ -261,6 +270,69 @@ class GateChecks:
             for loose in index.loose_entries(checkout)
         ]
 
+    def sparse_gates(self, rule: SparseRule) -> tuple[list[PathGate], list[str]]:
+        """The gates that start the rule's job, and why any of them cannot be read."""
+        reader = self.inputs.sources.workflows.get(rule.workflow)
+        if reader is None:
+            return [], ["names no workflow that [gates] workflows reads"]
+        if rule.job not in reader.jobs():
+            return [], [f"names job '{rule.job}', which the workflow does not have"]
+        gates: list[PathGate] = []
+        problems: list[str] = []
+        if rule.outputs or rule.job_outputs:
+            outputs, problems = self._outputs(rule.workflow, rule.filter_job, rule.outputs, rule.job_outputs)
+            gates += outputs
+        if rule.trigger:
+            trigger = reader.trigger_paths(PULL_REQUEST)
+            if trigger is None:
+                problems.append(f"sets trigger, but the workflow does not run on {PULL_REQUEST}")
+            else:
+                gates.append(trigger)
+        return gates, problems
+
+    @staticmethod
+    def _unstarted_message(unstarted: UnstartedEntry) -> str:
+        files = (
+            f"{unstarted.count} tracked files that do not" if unstarted.count > 1 else "a tracked file that does not"
+        )
+        them = "them" if unstarted.count > 1 else "it"
+        return (
+            f"'{unstarted.entry.pattern}' checks out {files} start the job, such as {unstarted.example}; add {them} "
+            f"to the gate, or list {them} under tooling"
+        )
+
+    def _sparse_rule_findings(self, rule: SparseRule, coverage: SparseCoverage) -> list[Finding]:
+        gates, problems = self.sparse_gates(rule)
+        if problems:
+            return [Finding(SPARSE_COVERAGE, rule.workflow, rule.location(), problem) for problem in problems]
+        reads = self.inputs.sources.job_checkouts(rule.workflow, rule.job)
+        if reads.full:
+            message = "checks out every tracked file; give it a sparse set or drop the rule"
+            return [Finding(SPARSE_COVERAGE, reads.full[0].source, reads.full[0].location, message)]
+        checkouts = list(reads.sparse)
+        if not checkouts:
+            message = "has no sparse checkout of this repository, so the rule checks nothing; drop the rule"
+            return [Finding(SPARSE_COVERAGE, rule.workflow, rule.location(), message)]
+        cone = next((checkout for checkout in checkouts if checkout.cone), None)
+        if cone is not None:
+            message = (
+                "is in cone mode, which checks out every file at the root, so the job reads files that do not start "
+                f"it; set {CONE_INPUT}: false to check the set"
+            )
+            return [Finding(SPARSE_COVERAGE, cone.source, f"{cone.location} {SPARSE_INPUT}", message)]
+        return [
+            Finding(
+                SPARSE_COVERAGE, unstarted.entry.source, unstarted.entry.location, self._unstarted_message(unstarted)
+            )
+            for unstarted in coverage.unstarted(checkouts, gates, GlobSet(rule.tooling))
+        ]
+
+    def sparse_coverage(self) -> list[Finding]:
+        coverage = SparseCoverage(self.inputs.tracked)
+        return [
+            finding for rule in self.inputs.settings.sparse for finding in self._sparse_rule_findings(rule, coverage)
+        ]
+
     def findings(self) -> list[Finding]:
         """The findings of every check `[gates] checks` turns on, in the order of `CHECKS`, each once."""
         runs = {
@@ -268,6 +340,7 @@ class GateChecks:
             CRATE_CLOSURE: self.crate_closure,
             FILTER_COVERAGE: self.filter_coverage,
             SPARSE_ANCHORS: self.sparse_anchors,
+            SPARSE_COVERAGE: self.sparse_coverage,
         }
         found = [finding for check in self.inputs.settings.checks for finding in runs[check]()]
         return list(dict.fromkeys(found))

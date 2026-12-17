@@ -12,6 +12,16 @@ meant. `/proto/` keeps the root, `**/package.json` says every depth is meant. A 
 default, runs the new one too, so `[gates] blocking` decides whether its findings fail the run. See [Path
 gates](REFERENCE.md#path-gates).
 
+**`postmono gates` checks that a job checks out only what starts it.** A job's gate says when it runs and its
+`sparse-checkout` list says what it reads. Both state one fact by hand, and they drift: a test can read files that
+its job's sparse set leaves out, and fail on every run, and a job can read files whose change never starts it. A new
+check, `sparse_coverage`, reads a `[[gates.sparse]]` rule that names a job and its gate: paths-filter outputs, job
+outputs, the workflow's `pull_request` trigger, or several of them. Every tracked file the job's non-cone sparse sets
+check out must start the gate, unless the rule's `tooling` globs admit it, and a finding names the entry that checks
+the others out. Many jobs check out root files on purpose, so only the jobs a rule names are checked, and a policy
+without rules gets no findings. `postmono gates --sparse <workflow>:<job>` prints a sparse set from the rule's gate,
+with a `# check:` line before each entry that git may read otherwise. See [Path gates](REFERENCE.md#path-gates).
+
 **A tree and a crate claim what their consumers claim.** The lanes of a proto tree and the binding lanes of a crate
 were lists in the policy: a repo stated which crate compiles a tree, which runtimes import its stubs, and which
 lanes a binding crate reaches, and a guard test had to check each list against the code. The checked-in stubs and the

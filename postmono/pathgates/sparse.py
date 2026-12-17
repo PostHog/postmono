@@ -12,9 +12,12 @@ An entry with a `${{ }}` expression, and a step that checks out another reposito
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from postmono.globs import GlobSet
+from postmono.pathgates.gates import PathGate
 from postmono.pathgates.steps import located_steps
 from postmono.pathgates.tracked import TrackedPaths
 
@@ -110,6 +113,15 @@ class SparseCheckout:
     cone: bool
 
 
+@dataclass(frozen=True)
+class FullCheckout:
+    """A checkout step of this repository without a sparse set, where it is written. It checks out every tracked
+    file."""
+
+    source: str
+    location: str
+
+
 class CheckoutReader:
     """Finds the `actions/checkout` steps with a sparse set in a list of steps, and reads their entries."""
 
@@ -141,6 +153,37 @@ class CheckoutReader:
     def _patterns(value: object) -> list[str]:
         lines = [str(line).strip() for line in (value if isinstance(value, list) else str(value).splitlines())]
         return [line for line in lines if line and not line.startswith("#") and "${{" not in line]
+
+    def _own_checkouts(self, steps: object, job: str | None) -> list[tuple[str, dict[str, Any]]]:
+        """Where each checkout step of this repository is, with its inputs."""
+        found: list[tuple[str, dict[str, Any]]] = []
+        for located in located_steps(steps, job, self.step_lists):
+            if not _runs_checkout(located.step.get("uses")):
+                continue
+            with_ = located.step.get("with")
+            with_ = with_ if isinstance(with_, dict) else {}
+            if not self._other_repository(with_):
+                found.append((located.location, with_))
+        return found
+
+    def full(self, steps: object, job: str | None) -> list[FullCheckout]:
+        """Each checkout step of this repository without a sparse set. Such a step checks out every tracked file,
+        wherever its `path` puts them."""
+        return [
+            FullCheckout(self.source, location)
+            for location, with_ in self._own_checkouts(steps, job)
+            if with_.get(SPARSE_INPUT) is None
+        ]
+
+    def paths(self, steps: object, job: str | None) -> list[str]:
+        """The directory each checkout step of this repository puts the repo in, by its `path` input, when that is
+        not the workspace itself. A step that runs a local action names it under that directory."""
+        found: list[str] = []
+        for _, with_ in self._own_checkouts(steps, job):
+            path = with_.get("path")
+            if isinstance(path, str) and "${{" not in path and path.strip().removeprefix("./").strip("/"):
+                found.append(path.strip().removeprefix("./").strip("/"))
+        return found
 
     def read(self, steps: object, job: str | None) -> list[SparseCheckout]:
         found: list[SparseCheckout] = []
@@ -350,3 +393,66 @@ class SparseIndex:
             if loose:
                 found.append(LooseEntry(entry, len(loose), loose[0]))
         return found
+
+
+@dataclass(frozen=True)
+class UnstartedEntry:
+    """An entry through which a job checks out tracked files whose change does not start the job: how many, and the
+    first."""
+
+    entry: SparseEntry
+    count: int
+    example: str
+
+
+class SparseCoverage:
+    """Finds the tracked files a job checks out whose change does not start it.
+
+    A gate says when a job runs and the sparse set says what it reads. Both state one fact by hand, and they drift: a
+    file the job reads but whose change does not start it can break the job, or change what it does, with no run to
+    show it.
+    """
+
+    def __init__(self, tracked: TrackedPaths) -> None:
+        self.tracked = tracked
+
+    def _candidates(self, checkouts: Sequence[SparseCheckout]) -> list[str]:
+        """The tracked files that a positive entry may check out, in order. Only a positive entry checks a path out,
+        so the files below no such entry's prefix need no walk, which on a large repo is most of them."""
+        prefixes = {entry.anchor() for checkout in checkouts for entry in checkout.entries if not entry.negated}
+        if "" in prefixes:
+            return self.tracked.files
+        files: set[str] = set()
+        for prefix in prefixes:
+            files.update(self.tracked.files_under(prefix))
+            # An entry that is all literal may name a file itself.
+            if self.tracked.is_file(prefix):
+                files.add(prefix)
+        return sorted(files)
+
+    @staticmethod
+    def _deciding(sets: list[NonConeSet], path: str) -> SparsePattern | None:
+        """The entry that checks the path out in the first set that does, or None when no set checks it out."""
+        for sparse_set in sets:
+            decided = sparse_set.deciding(path)
+            if decided is not None and not decided.entry.negated:
+                return decided
+        return None
+
+    def unstarted(
+        self, checkouts: Sequence[SparseCheckout], gates: Sequence[PathGate], tooling: GlobSet
+    ) -> list[UnstartedEntry]:
+        """The entries of the job's non-cone `checkouts` through which it checks out a tracked file that `tooling`
+        does not admit and that no gate of `gates` starts for, for a modification. A file one of the sets checks out
+        is checked out, and the entry that decides it there is the one reported."""
+        sets = [NonConeSet([SparsePattern(entry) for entry in checkout.entries]) for checkout in checkouts]
+        files: dict[SparseEntry, list[str]] = {}
+        for path in self._candidates(checkouts):
+            decided = self._deciding(sets, path)
+            if decided is None or tooling.match(path):
+                continue
+            if any(gate.fires(path) for gate in gates):
+                continue
+            files.setdefault(decided.entry, []).append(path)
+        entries = dict.fromkeys(entry for checkout in checkouts for entry in checkout.entries if entry in files)
+        return [UnstartedEntry(entry, len(files[entry]), files[entry][0]) for entry in entries]
