@@ -12,6 +12,7 @@ answer. REFERENCE.md lists them under "Reader helpers".
 
 from postmono.readers.cargo import CargoBuild, CargoManifests, CrateGraph
 from postmono.readers.checkout import ReaderError, RepoSources
+from postmono.readers.installs import PackageInstalls
 from postmono.readers.pnpm import (
     LockfileReach,
     LockfileSide,
@@ -23,6 +24,7 @@ from postmono.readers.pnpm import (
     unchanged_lockfile_reach,
     workspace_links,
 )
+from postmono.readers.protoc import ProtocOutputs
 from postmono.readers.pytest import (
     PytestCommandLines,
     PytestConfig,
@@ -50,6 +52,8 @@ __all__ = [
     "CrateGraph",
     "LockfileReach",
     "LockfileSide",
+    "PackageInstalls",
+    "ProtocOutputs",
     "PytestCommandLines",
     "PytestConfig",
     "PytestConfigReader",

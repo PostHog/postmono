@@ -6,6 +6,7 @@ from typing import Any
 
 from postmono.inputs import EvidenceFields, MalformedEvidence, Revisions, WatchedAnswerReader
 from postmono.lanes_model import LaneModel
+from postmono.paths import is_repo_path
 
 FORMAT = 1
 # Hoglint's own `watched` answer, which pick reads too.
@@ -220,6 +221,21 @@ class LaneFacts:
 
     def files(self, name: str) -> frozenset[str] | None:
         return self._get(name, lambda data: frozenset(data.strings("files")))
+
+    def consumers(self, name: str) -> dict[str, tuple[str, ...]] | None:
+        """Each path with the files that consume it. A key or a consumer that is no repo path makes it unknown, since
+        it would match no file and drop a claim."""
+
+        def parse(data: FactData) -> dict[str, tuple[str, ...]]:
+            consumers = {}
+            for path, files in data.string_lists("consumers").items():
+                for entry in (path, *files):
+                    if not is_repo_path(entry):
+                        raise BadFact(f"{data.where} consumers names {entry!r}, which is no repo path")
+                consumers[path] = tuple(files)
+            return consumers
+
+        return self._get(name, parse)
 
     def reached(self, name: str) -> frozenset[str] | None:
         return self._get(name, lambda data: frozenset(data.strings("lanes")))

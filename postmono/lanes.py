@@ -5,6 +5,7 @@ from pathlib import PurePosixPath
 from postmono.inputs import ImportGraph, Inventory
 from postmono.lane_facts import Crate, LaneFacts
 from postmono.lanes_model import DOMAIN_PREFIX, SEGMENT_TEMPLATE, UNIT_TEMPLATE, Domain, LaneModel, LaneRule
+from postmono.paths import is_under
 
 # An internal mark, never part of an answer. A domain whose crate radius only the closure answer can state resolves
 # to CLOSURE. It stays in the resolved set, so an exclude can still remove it, until the run claims the set.
@@ -73,6 +74,9 @@ class LaneEngine:
         self.unit_directories = {unit.id: unit.directory for unit in inventory.units}
         # Domains can share subdomains, so each (domain, file) pair resolves once rather than once per path to it.
         self._domains: dict[tuple[str, str], frozenset[str] | None] = {}
+        # The claim of each consumer path, and the paths whose claim is being worked out, to stop at a cycle.
+        self._consumer_claims: dict[str, frozenset[str] | None] = {}
+        self._claiming: set[str] = set()
 
     # --- Inventories and refs ---
 
@@ -196,19 +200,60 @@ class LaneEngine:
             return None
         return lanes - (narrowable - reached)
 
+    def _tree_names(self) -> set[str] | None:
+        """The trees the policy declares, and each directory under the root that the consumers fact names a path in. A
+        path directly under the root names a tree."""
+        names = set(self.model.trees)
+        if self.model.trees_consumers is None:
+            return names
+        consumers = self.facts.consumers(self.model.trees_consumers)
+        if consumers is None:
+            return None
+        root = self.model.trees_root
+        for path in consumers:
+            segments = path.split("/")
+            if segments[0] == root and len(segments) > 1:
+                names.add(segments[1])
+        return names
+
+    def _tree_lanes(self, name: str, file: str) -> set[str] | None:
+        """The tree's declared lanes plus what a change to each consumer of a path in it claims. A tree with neither
+        has unknown readers."""
+        tree = self.model.trees.get(name)
+        lanes = set() if tree is None else self._resolve_all(tree.lanes, file)
+        if lanes is None or self.model.trees_consumers is None:
+            return None if tree is None else lanes
+        consumers = self.facts.consumers(self.model.trees_consumers)
+        if consumers is None:
+            return None
+        directory = f"{self.model.trees_root}/{name}"
+        paths = [
+            consumer
+            for path, listed in consumers.items()
+            if is_under(path, directory) or is_under(directory, path)
+            for consumer in listed
+        ]
+        if tree is None and not paths:
+            return None
+        claimed = self._consumers_claim(paths)
+        return None if claimed is None else lanes | claimed
+
     def _trees(self, file: str) -> set[str] | None:
         """A file inside one tree claims that tree's lanes. A file directly in the root, or outside it, claims every
-        tree's. A tree the model does not name has unknown readers and widens."""
+        tree's. A tree the model does not name and no consumer reads has unknown readers and widens."""
+        known = self._tree_names()
+        if known is None or self.facts.crates(self.model.crates.evidence) is None:
+            return None
         segments = file.split("/")
         if segments[0] != self.model.trees_root or len(segments) == 2:
-            names = list(self.model.trees)
+            names = sorted(known)
         else:
-            names = [segments[1]] if segments[1] in self.model.trees else []
-        if not names or self.facts.crates(self.model.crates.evidence) is None:
+            names = [segments[1]] if segments[1] in known else []
+        if not names:
             return None
         lanes: set[str] = set()
         for name in names:
-            resolved = self._resolve_all(self.model.trees[name].lanes, file)
+            resolved = self._tree_lanes(name, file)
             if resolved is None:
                 return None
             lanes |= resolved
@@ -311,6 +356,33 @@ class LaneEngine:
         # A file no rule claimed would read as "parallel with everything", which is how conflicts land together.
         return Outcome.WIDEN
 
+    # --- Consumers ---
+
+    def _consumer_claim(self, path: str) -> frozenset[str] | None:
+        """What a change to `path` alone claims, or None when it widens. The importer cascade and the crate closure
+        are steps over the whole change, so a consumer whose claim needs either widens too, and so does a consumer
+        whose claim reads its own consumers again."""
+        if path in self._consumer_claims:
+            return self._consumer_claims[path]
+        if path in self._claiming:
+            return None
+        self._claiming.add(path)
+        run = LaneRun(deleted=frozenset())
+        outcome = self._file(path, run)
+        self._claiming.discard(path)
+        claim = None if outcome == Outcome.WIDEN or run.seeds or run.needs_closure else frozenset(run.targets)
+        self._consumer_claims[path] = claim
+        return claim
+
+    def _consumers_claim(self, paths: list[str]) -> set[str] | None:
+        lanes: set[str] = set()
+        for path in paths:
+            claim = self._consumer_claim(path)
+            if claim is None:
+                return None
+            lanes |= claim
+        return lanes
+
     # --- Partition and linked packages ---
 
     def _package_lanes(self, name: str) -> set[str]:
@@ -377,6 +449,33 @@ class LaneEngine:
             return None
         return answer
 
+    def _claim_crate_consumers(self, run: LaneRun, reached: list[Crate]) -> str:
+        """Each crate in the closure also claims what a change to each file that consumes it claims, such as the
+        manifest that installs it. A consumer that claims a crate outside the closure would need the closure again, so
+        it widens."""
+        name = self.model.crates.consumers
+        if name is None:
+            return Outcome.DONE
+        consumers = self.facts.consumers(name)
+        if consumers is None:
+            return Outcome.WIDEN
+        root = self.model.crates.root
+        paths = [
+            consumer
+            for crate in reached
+            for path, listed in consumers.items()
+            if is_under(f"{root}/{crate.dir}", path)
+            for consumer in listed
+        ]
+        claimed = self._consumers_claim(paths)
+        if claimed is None:
+            return Outcome.WIDEN
+        family = self.model.crates.family
+        if any(lane.startswith(family) and lane not in run.targets for lane in claimed):
+            return Outcome.WIDEN
+        run.targets |= claimed
+        return Outcome.DONE
+
     def _close_crates(self, run: LaneRun) -> str:
         """Claimed crates are seeds; the closure answer names what they reach. A missing answer, or one that omits a
         seed, claims every crate."""
@@ -400,7 +499,7 @@ class LaneEngine:
                 return Outcome.WIDEN
             # The closure is already claimed above, so a binding lane that names it adds no lane.
             run.targets |= lanes - {CLOSURE}
-        return Outcome.DONE
+        return self._claim_crate_consumers(run, [crate for crate in crates if crate.name in reached])
 
     # --- Units ---
 

@@ -1,0 +1,63 @@
+"""The local packages a package manager installs from the checkout, and the manifest that installs each."""
+
+from typing import Any
+
+from postmono.adapters import UvSources, UvSourcesError
+from postmono.paths import is_repo_path
+from postmono.readers.checkout import ReaderError, RepoSources
+from postmono.readers.pnpm import parse_lockfile, workspace_links
+
+PNPM_LOCKFILE = "pnpm-lock.yaml"
+PACKAGE_JSON = "package.json"
+PYPROJECT = "pyproject.toml"
+
+
+class PackageInstalls:
+    """Reads which manifest installs each local directory: the pnpm importers that link it, from the root
+    `pnpm-lock.yaml`, and the uv projects whose `[tool.uv.sources]` name it, directly or through another local
+    package. A directory a manifest installs is read when that manifest's project builds, so a change in it is a
+    change to what the manifest installs."""
+
+    def __init__(self, sources: RepoSources) -> None:
+        self.sources = sources
+
+    def _manifest(self, directory: str, name: str) -> str:
+        return name if directory in ("", ".") else f"{directory}/{name}"
+
+    def _pnpm(self, consumers: dict[str, list[str]]) -> None:
+        if PNPM_LOCKFILE not in self.sources.tracked_set():
+            return
+        lockfile = parse_lockfile(self.sources.text(PNPM_LOCKFILE))
+        importers = lockfile.get("importers") if lockfile else None
+        if importers is None:
+            raise ReaderError(f"{PNPM_LOCKFILE} has no importers pnpm would write")
+        for importer in importers.entries:
+            links = workspace_links(lockfile, importer) or {}
+            for directory in links:
+                if not is_repo_path(directory):
+                    raise ReaderError(f"{PNPM_LOCKFILE} importer {importer} links {directory}, outside the repo")
+                consumers.setdefault(directory, []).append(self._manifest(importer, PACKAGE_JSON))
+
+    def _load_pyproject(self, path: str) -> dict[str, Any] | None:
+        if path not in self.sources.tracked_set():
+            return None
+        return self.sources.toml(path)
+
+    def _uv(self, consumers: dict[str, list[str]]) -> None:
+        pyprojects = [path for path in self.sources.tracked() if path.rsplit("/", 1)[-1] == PYPROJECT]
+        uv = UvSources(self._load_pyproject, pyprojects)
+        for pyproject in pyprojects:
+            project = pyproject.rpartition("/")[0]
+            try:
+                directories = uv.directories(project)
+            except UvSourcesError as error:
+                raise ReaderError(str(error)) from error
+            for directory in directories:
+                consumers.setdefault(directory, []).append(pyproject)
+
+    def consumers(self) -> dict[str, list[str]]:
+        """Each installed directory, with the manifests that install it, both sorted."""
+        consumers: dict[str, list[str]] = {}
+        self._pnpm(consumers)
+        self._uv(consumers)
+        return {directory: sorted(set(consumers[directory])) for directory in sorted(consumers)}

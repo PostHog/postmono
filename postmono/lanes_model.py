@@ -39,11 +39,11 @@ INVENTORIES = ("units",)
 EVIDENCE_KEYS = ("file", "kind")
 RULE_KEYS = ("id", "kind", "paths", "lanes", "unavailable", "from", "fallback_paths", "if_target")
 DOMAIN_KEYS = ("kind", "lanes", "exclude", "narrowable", "evidence", "mapping")
-TREES_KEYS = ("root", "trees")
+TREES_KEYS = ("root", "trees", "consumers")
 TREE_KEYS = ("lanes",)
 PARTITION_KEYS = ("lanes", "root", "owners", "unmapped", "evidence")
 OWNER_KEYS = ("paths", "lane")
-CRATES_KEYS = ("root", "family", "evidence", "affected", "binding_lanes")
+CRATES_KEYS = ("root", "family", "evidence", "affected", "binding_lanes", "consumers")
 UNITS_KEYS = (
     "backend",
     "frontend",
@@ -68,6 +68,7 @@ EVIDENCE_KINDS = (
     "files",
     "reached",
     "crates_affected",
+    "consumers",
     # Hoglint's format 2 `watched` answer, read as it is written rather than in a lane fact envelope.
     "watched",
 )
@@ -159,6 +160,8 @@ class Crates:
     binding_lanes: tuple[str, ...]
     # The lanes of each binding kind, when `binding_lanes` is a table, or empty when it is a list.
     binding_kinds: dict[str, tuple[str, ...]]
+    # The consumers fact whose manifests a crate in the closure also claims, or None.
+    consumers: str | None = None
 
     def binding_refs(self, kinds: tuple[str, ...]) -> tuple[str, ...]:
         """The lanes a binding crate claims: those of the kinds it binds, or every binding lane when it names no kind
@@ -201,6 +204,8 @@ class LaneModel:
     domains: dict[str, Domain]
     trees_root: str
     trees: dict[str, Tree]
+    # The consumers fact a tree also claims the consumers of, or None.
+    trees_consumers: str | None
     partition: Partition
     crates: Crates
     units: Units
@@ -419,6 +424,7 @@ class LaneModelReader(TableReader):
                 name: self._tree(name, table)
                 for name, table in self._table(trees_table, "trees", "[lanes.trees.trees]").items()
             },
+            trees_consumers=self._optional_string(trees_table, "consumers", "[lanes.trees]"),
             partition=self._partition(self._table(data, "partition", "[lanes.partition]")),
             crates=self._crates(self._table(data, "crates", "[lanes.crates]")),
             units=self._units(self._table(data, "units", "[lanes.units]")),
@@ -505,6 +511,7 @@ class LaneModelReader(TableReader):
             affected=self._string(table, "affected", where),
             binding_lanes=lanes,
             binding_kinds=kinds,
+            consumers=self._optional_string(table, "consumers", where),
         )
 
     def _units(self, table: dict[str, Any]) -> Units:
@@ -551,6 +558,8 @@ class LaneModelChecker:
         self._check_refs(self.model.crates.binding_lanes, "[lanes.crates] binding_lanes")
         for name in (self.model.crates.evidence, self.model.crates.affected, self.model.partition.evidence):
             self._check_evidence_name(name, "[lanes.crates] or [lanes.partition]")
+        self._check_consumers(self.model.trees_consumers, "[lanes.trees] consumers")
+        self._check_consumers(self.model.crates.consumers, "[lanes.crates] consumers")
         units = self.model.units
         for name in (units.workspace_evidence, units.graph, units.detached):
             self._check_evidence_name(name, "[lanes.units]")
@@ -582,6 +591,13 @@ class LaneModelChecker:
     def _check_evidence_name(self, name: str | None, where: str) -> None:
         if name is not None and name not in self.model.evidence:
             raise ConfigError(f"{where} reads evidence {name!r}, which [lanes.evidence] does not define")
+
+    def _check_consumers(self, name: str | None, where: str) -> None:
+        if name is None:
+            return
+        self._check_evidence_name(name, where)
+        if self.model.evidence[name].kind != "consumers":
+            raise ConfigError(f"{where} reads {name!r}, which is not of kind 'consumers'")
 
     def _check_rule(self, rule: LaneRule) -> None:
         if rule.kind not in RULE_KINDS:

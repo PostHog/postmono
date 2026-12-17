@@ -261,6 +261,25 @@ def test_a_crate_rule_names_the_binding_lanes_of_each_kind(tmp_path: Path, capsy
     ) in out
 
 
+def test_a_trees_domain_and_a_crate_rule_name_the_consumers_they_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    edits = [
+        ('root = "schemas"', 'root = "schemas"\nconsumers = "schema_consumers"'),
+        ('binding_lanes = ["domain:queue"]', 'consumers = "installs"'),
+        (
+            'graph = { file = "graph.json", kind = "watched" }',
+            'graph = { file = "graph.json", kind = "watched" }\n'
+            'schema_consumers = { file = "schema-consumers.json", kind = "consumers" }\n'
+            'installs = { file = "installs.json", kind = "consumers" }',
+        ),
+    ]
+    code, out = explain(tmp_path, capsys, ["schemas/events/a.proto", "crates/core/src/a.rs"], ["--steps"], edits)
+    assert code == 0
+    assert "plus what a change to each file the `schema_consumers` fact lists for a path in the tree claims" in out
+    assert "plus what a change to each file the `installs` fact lists for a crate among them claims" in out
+
+
 def test_a_run_all_path_runs_every_target(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     tests = explained(tmp_path, capsys, "build.lock")["tests"]
     assert tests["matched_rules"] == ["run_all"]
