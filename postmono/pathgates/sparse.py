@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from postmono.globs import GlobSet
-from postmono.pathgates.gates import PathGate, PathGlob
+from postmono.pathgates.gates import PathGate
 from postmono.pathgates.steps import located_steps
 from postmono.pathgates.tracked import TrackedPaths
 
@@ -389,25 +389,10 @@ class SparseCoverage:
     def __init__(self, tracked: TrackedPaths) -> None:
         self.tracked = tracked
 
-    @staticmethod
-    def _prefix(entry: SparseEntry) -> str:
-        """The literal directories in front of the entry's first segment with a special character, `""` for the whole
-        tree. A path the entry checks out, or a directory above it, starts with them, since only an anchored entry
-        matches from the root."""
-        body = entry.body.strip("/")
-        if not entry.anchored or body in ("", "."):
-            return ""
-        literal: list[str] = []
-        for segment in body.split("/"):
-            if any(character in segment for character in GIT_SPECIAL):
-                break
-            literal.append(segment)
-        return "/".join(literal)
-
     def _candidates(self, checkouts: Sequence[SparseCheckout]) -> list[str]:
         """The tracked files that a positive entry may check out, in order. Only a positive entry checks a path out,
         so the files below no such entry's prefix need no walk, which on a large repo is most of them."""
-        prefixes = {self._prefix(entry) for checkout in checkouts for entry in checkout.entries if not entry.negated}
+        prefixes = {entry.anchor() for checkout in checkouts for entry in checkout.entries if not entry.negated}
         if "" in prefixes:
             return self.tracked.files
         files: set[str] = set()
