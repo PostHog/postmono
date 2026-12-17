@@ -788,8 +788,27 @@ def test_package_installs_name_the_manifests_that_install_each_directory(tmp_pat
             "outside the repo",
         ),
         ({"pyproject.toml": '[project]\nname = "root"\n[tool.uv.sources]\nx = { path = "../x" }\n'}, "x"),
+        (
+            {
+                "pnpm-lock.yaml": "lockfileVersion: 5.4\n\nimporters:\n\n  app:\n    dependencies:\n      native: link:../n\n"
+            },
+            "older than this reader can follow",
+        ),
+        (
+            {
+                "pyproject.toml": '[project]\nname = "root"\n',
+                "apps/client/pyproject.toml": '[project]\nname = "client"\n[tool.uv.sources]\nroot = { path = "../.." }\n',
+            },
+            "installs the repo root",
+        ),
     ],
-    ids=["lockfile-without-importers", "pnpm-link-outside-the-repo", "uv-source-outside-the-repo"],
+    ids=[
+        "lockfile-without-importers",
+        "pnpm-link-outside-the-repo",
+        "uv-source-outside-the-repo",
+        "lockfile-format-without-nested-importers",
+        "uv-project-installing-the-repo-root",
+    ],
 )
 def test_package_installs_refuse_a_source_they_cannot_place(
     tmp_path: Path, files: dict[str, str], message: str

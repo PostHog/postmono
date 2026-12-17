@@ -586,6 +586,32 @@ def test_trees_and_crates_claim_what_their_consumers_claim(
     assert answer(tmp_path, files, [], overrides, CONSUMERS_POLICY) == expected
 
 
+def test_trees_under_a_nested_root_take_their_name_from_the_path_below_it(tmp_path: Path) -> None:
+    text = CONSUMERS_POLICY.replace('root = "schemas"', 'root = "api/schemas"', 1).replace(
+        '{ paths = ["schemas/**"], lanes = ["domain:schemas"] }',
+        '{ paths = ["api/schemas/**"], lanes = ["domain:schemas"] }',
+        1,
+    )
+    overrides = {**consumer_facts({"api/schemas/orders": ["crates/users/build.rs"]}, {}), **affected("users-proto")}
+    assert answer(tmp_path, ["api/schemas/orders/a.proto"], [], overrides, text) == {"crate:users-proto"}
+
+
+def test_a_declared_tree_without_lanes_or_consumers_widens(tmp_path: Path) -> None:
+    text = CONSUMERS_POLICY.replace("[lanes.trees.trees]\n", "[lanes.trees.trees]\norders = { lanes = [] }\n", 1)
+    files = ["schemas/orders/a.proto", "web/a.js"]
+    assert answer(tmp_path, files, [], {**consumer_facts({}, {}), **affected("users-proto")}, text) == UNIVERSE
+
+
+def test_a_consumer_that_claims_no_lane_widens(tmp_path: Path) -> None:
+    text = CONSUMERS_POLICY.replace(
+        '{ paths = ["ci/policy.toml"], lanes = ["domain:all"] },',
+        '{ paths = ["ci/policy.toml"], lanes = ["domain:all"] },\n  { paths = ["ci/extra.yml"], lanes = ["extra"] },',
+        1,
+    )
+    overrides = {**consumer_facts({"schemas/users": ["ci/extra.yml"]}, {}), **affected("users-proto"), **WITHOUT_GAMMA}
+    assert answer(tmp_path, ["schemas/users/a.proto"], [], overrides, text) == UNIVERSE
+
+
 def test_lanes_json_names_a_consumers_fact_it_could_not_read(tmp_path: Path) -> None:
     model = lane_model(tmp_path / "policy", CONSUMERS_POLICY)
     write_facts(tmp_path, consumer_facts(None, {}))

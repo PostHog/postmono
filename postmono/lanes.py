@@ -200,6 +200,11 @@ class LaneEngine:
             return None
         return lanes - (narrowable - reached)
 
+    def _under_trees_root(self, path: str) -> str | None:
+        """The path relative to the trees root, or None when it is not inside the root."""
+        prefix = self.model.trees_root + "/"
+        return path[len(prefix) :] if path.startswith(prefix) else None
+
     def _tree_names(self) -> set[str] | None:
         """The trees the policy declares, and each directory under the root that the consumers fact names a path in. A
         path directly under the root names a tree."""
@@ -209,16 +214,15 @@ class LaneEngine:
         consumers = self.facts.consumers(self.model.trees_consumers)
         if consumers is None:
             return None
-        root = self.model.trees_root
         for path in consumers:
-            segments = path.split("/")
-            if segments[0] == root and len(segments) > 1:
-                names.add(segments[1])
+            relative = self._under_trees_root(path)
+            if relative is not None:
+                names.add(relative.split("/")[0])
         return names
 
     def _tree_lanes(self, name: str, file: str) -> set[str] | None:
-        """The tree's declared lanes plus what a change to each consumer of a path in it claims. A tree with neither
-        has unknown readers."""
+        """The tree's declared lanes plus what a change to each consumer of a path in it claims. A tree that declares no
+        lane and has no consumer has unknown readers."""
         tree = self.model.trees.get(name)
         lanes = set() if tree is None else self._resolve_all(tree.lanes, file)
         if lanes is None or self.model.trees_consumers is None:
@@ -233,7 +237,7 @@ class LaneEngine:
             if is_under(path, directory) or is_under(directory, path)
             for consumer in listed
         ]
-        if tree is None and not paths:
+        if not paths and (tree is None or not tree.lanes):
             return None
         claimed = self._consumers_claim(paths)
         return None if claimed is None else lanes | claimed
@@ -244,11 +248,12 @@ class LaneEngine:
         known = self._tree_names()
         if known is None or self.facts.crates(self.model.crates.evidence) is None:
             return None
-        segments = file.split("/")
-        if segments[0] != self.model.trees_root or len(segments) == 2:
+        relative = self._under_trees_root(file)
+        if relative is None or "/" not in relative:
             names = sorted(known)
         else:
-            names = [segments[1]] if segments[1] in known else []
+            tree = relative.split("/")[0]
+            names = [tree] if tree in known else []
         if not names:
             return None
         lanes: set[str] = set()
@@ -361,7 +366,8 @@ class LaneEngine:
     def _consumer_claim(self, path: str) -> frozenset[str] | None:
         """What a change to `path` alone claims, or None when it widens. The importer cascade and the crate closure
         are steps over the whole change, so a consumer whose claim needs either widens too, and so does a consumer
-        whose claim reads its own consumers again."""
+        whose claim reads its own consumers again. A consumer that claims no lane widens unless it is inert, as a change
+        to it alone would."""
         if path in self._consumer_claims:
             return self._consumer_claims[path]
         if path in self._claiming:
@@ -370,7 +376,10 @@ class LaneEngine:
         run = LaneRun(deleted=frozenset())
         outcome = self._file(path, run)
         self._claiming.discard(path)
-        claim = None if outcome == Outcome.WIDEN or run.seeds or run.needs_closure else frozenset(run.targets)
+        unclaimed = outcome != Outcome.INERT and not run.targets
+        claim = (
+            None if outcome == Outcome.WIDEN or unclaimed or run.seeds or run.needs_closure else frozenset(run.targets)
+        )
         self._consumer_claims[path] = claim
         return claim
 

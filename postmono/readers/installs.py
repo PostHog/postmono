@@ -10,6 +10,9 @@ from postmono.readers.pnpm import parse_lockfile, workspace_links
 PNPM_LOCKFILE = "pnpm-lock.yaml"
 PACKAGE_JSON = "package.json"
 PYPROJECT = "pyproject.toml"
+# pnpm writes each importer dependency as a nested `specifier` and `version` from lockfile format 6 on. An older
+# lockfile writes `name: link:...` on one line, which the importer reader would not see.
+NESTED_IMPORTERS_FORMAT = 6
 
 
 class PackageInstalls:
@@ -31,6 +34,10 @@ class PackageInstalls:
         importers = lockfile.get("importers") if lockfile else None
         if importers is None:
             raise ReaderError(f"{PNPM_LOCKFILE} has no importers pnpm would write")
+        version = lockfile["lockfileVersion"].scalar.strip("'\"") if "lockfileVersion" in lockfile else ""
+        major = version.split(".")[0]
+        if not major.isdigit() or int(major) < NESTED_IMPORTERS_FORMAT:
+            raise ReaderError(f"{PNPM_LOCKFILE} has lockfile format {version!r}, older than this reader can follow")
         for importer in importers.entries:
             links = workspace_links(lockfile, importer) or {}
             for directory in links:
@@ -53,6 +60,8 @@ class PackageInstalls:
             except UvSourcesError as error:
                 raise ReaderError(str(error)) from error
             for directory in directories:
+                if not is_repo_path(directory):
+                    raise ReaderError(f"{pyproject} installs the repo root, which no consumers key can name")
                 consumers.setdefault(directory, []).append(pyproject)
 
     def consumers(self) -> dict[str, list[str]]:
