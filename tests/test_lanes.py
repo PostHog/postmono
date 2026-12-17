@@ -525,7 +525,20 @@ def affected(*crates: str) -> dict[str, Any]:
             {**consumer_facts({"schemas/orders": ["schemas/buf.yaml"]}, {}), **affected("users-proto")},
             UNIVERSE,
         ),
-        (["schemas/users/a.proto"], {**consumer_facts({"schemas/users": ["apps/delta/server/a.py"]}, {})}, UNIVERSE),
+        (
+            ["schemas/users/a.proto"],
+            {**consumer_facts({"schemas/users": ["apps/delta/server/a.py"]}, {}), **affected("users-proto")},
+            {"crate:users-proto", "back:delta", "back:alpha", "back:beta"},
+        ),
+        (
+            ["schemas/users/a.proto"],
+            {
+                **consumer_facts({"schemas/users": ["apps/delta/server/a.py"]}, {}),
+                **affected("users-proto"),
+                "graph.json": None,
+            },
+            {"crate:users-proto"} | BACK_ALL,
+        ),
         (
             ["schemas/users/a.proto"],
             {**consumer_facts({"schemas/users": ["README.md"]}, {}), **affected("users-proto")},
@@ -568,7 +581,8 @@ def affected(*crates: str) -> dict[str, Any]:
         "unknown-consumers-widen-a-declared-tree",
         "consumer-that-widens-widens",
         "consumer-that-reads-the-trees-again-widens",
-        "consumer-that-needs-the-cascade-widens",
+        "consumer-takes-its-importer-cascade",
+        "consumer-without-the-graph-claims-every-backend-lane",
         "inert-consumer-adds-nothing",
         "tree-whose-only-path-has-no-consumer-widens",
         "consumers-fact-with-a-path-outside-the-repo-is-unknown",
@@ -576,7 +590,7 @@ def affected(*crates: str) -> dict[str, Any]:
         "nested-crate-in-an-installed-directory-claims-its-consumers",
         "crate-outside-the-closure-claims-none",
         "unknown-installs-widen-a-closure",
-        "consumer-claiming-a-crate-outside-the-closure-widens",
+        "consumer-whose-closure-reads-the-same-consumers-widens",
         "installed-parent-directory-covers-the-crate",
     ],
 )

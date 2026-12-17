@@ -364,10 +364,9 @@ class LaneEngine:
     # --- Consumers ---
 
     def _consumer_claim(self, path: str) -> frozenset[str] | None:
-        """What a change to `path` alone claims, or None when it widens. The importer cascade and the crate closure
-        are steps over the whole change, so a consumer whose claim needs either widens too, and so does a consumer
-        whose claim reads its own consumers again. A consumer that claims no lane widens unless it is inert, as a change
-        to it alone would."""
+        """What a change to `path` alone claims, with the importer cascade and the crate closure it needs, or None
+        when it widens. A consumer whose claim reads its own consumers again widens, and so does one that claims no
+        lane unless it is inert, as a change to it alone would."""
         if path in self._consumer_claims:
             return self._consumer_claims[path]
         if path in self._claiming:
@@ -375,11 +374,14 @@ class LaneEngine:
         self._claiming.add(path)
         run = LaneRun(deleted=frozenset())
         outcome = self._file(path, run)
+        inert = outcome == Outcome.INERT
+        if outcome != Outcome.WIDEN:
+            outcome = self._cascade(run)
+        if outcome != Outcome.WIDEN:
+            outcome = self._close_crates(run)
         self._claiming.discard(path)
-        unclaimed = outcome != Outcome.INERT and not run.targets
-        claim = (
-            None if outcome == Outcome.WIDEN or unclaimed or run.seeds or run.needs_closure else frozenset(run.targets)
-        )
+        unclaimed = not inert and not run.targets
+        claim = None if outcome == Outcome.WIDEN or unclaimed else frozenset(run.targets)
         self._consumer_claims[path] = claim
         return claim
 
@@ -460,8 +462,7 @@ class LaneEngine:
 
     def _claim_crate_consumers(self, run: LaneRun, reached: list[Crate]) -> str:
         """Each crate in the closure also claims what a change to each file that consumes it claims, such as the
-        manifest that installs it. A consumer that claims a crate outside the closure would need the closure again, so
-        it widens."""
+        manifest that installs it."""
         name = self.model.crates.consumers
         if name is None:
             return Outcome.DONE
@@ -478,9 +479,6 @@ class LaneEngine:
         ]
         claimed = self._consumers_claim(paths)
         if claimed is None:
-            return Outcome.WIDEN
-        family = self.model.crates.family
-        if any(lane.startswith(family) and lane not in run.targets for lane in claimed):
             return Outcome.WIDEN
         run.targets |= claimed
         return Outcome.DONE

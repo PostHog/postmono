@@ -26,6 +26,7 @@ class PackageInstalls:
 
     def __init__(self, sources: RepoSources) -> None:
         self.sources = sources
+        self._pyprojects: dict[str, dict[str, Any] | None] = {}
 
     def _manifest(self, directory: str, name: str) -> str:
         return name if directory in ("", ".") else f"{directory}/{name}"
@@ -35,7 +36,7 @@ class PackageInstalls:
             return
         lockfile = parse_lockfile(self.sources.text(PNPM_LOCKFILE))
         importers = lockfile.get("importers") if lockfile else None
-        if importers is None:
+        if importers is None or not importers.entries:
             raise ReaderError(f"{PNPM_LOCKFILE} has no importers pnpm would write")
         version = lockfile["lockfileVersion"].scalar.strip("'\"") if "lockfileVersion" in lockfile else ""
         major = version.split(".")[0]
@@ -49,9 +50,10 @@ class PackageInstalls:
                 consumers.setdefault(directory, []).append(self._manifest(importer, PACKAGE_JSON))
 
     def _load_pyproject(self, path: str) -> dict[str, Any] | None:
-        if path not in self.sources.tracked_set():
-            return None
-        return self.sources.toml(path)
+        """The parsed pyproject.toml at a repo path, or None when none is tracked there. Each is parsed once."""
+        if path not in self._pyprojects:
+            self._pyprojects[path] = self.sources.toml(path) if path in self.sources.tracked_set() else None
+        return self._pyprojects[path]
 
     @staticmethod
     def _normalized(name: str) -> str:
@@ -74,7 +76,10 @@ class PackageInstalls:
             return set()
         project = pyproject.get("project", {})
         project = project if isinstance(project, dict) else {}
-        lists = [project.get("dependencies")]
+        tool = pyproject.get("tool", {})
+        uv = tool.get("uv", {}) if isinstance(tool, dict) else {}
+        # uv still installs the dev-dependencies of `[tool.uv]`, the list dependency groups replaced.
+        lists = [project.get("dependencies"), uv.get("dev-dependencies") if isinstance(uv, dict) else None]
         for table in (project.get("optional-dependencies"), pyproject.get("dependency-groups")):
             if isinstance(table, dict):
                 lists += list(table.values())

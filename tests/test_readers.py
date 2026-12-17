@@ -774,6 +774,10 @@ def test_package_installs_name_the_manifests_that_install_each_directory(tmp_pat
             '[project]\nname = "ext"\n[dependency-groups]\ndev = ["helper"]\n[tool.uv.sources]\nhelper = { path = "../helper" }\n'
         ),
         "crates/helper/pyproject.toml": '[project]\nname = "helper"\n',
+        "apps/legacy/pyproject.toml": (
+            '[project]\nname = "legacy"\n[tool.uv]\ndev-dependencies = ["helper"]\n'
+            '[tool.uv.sources]\nhelper = { path = "../../crates/helper" }\n'
+        ),
         # A workspace member gets the root's sources, but uv applies one only to a package the member depends on.
         "tools/cli/pyproject.toml": '[project]\nname = "cli"\n',
     }
@@ -782,7 +786,7 @@ def test_package_installs_name_the_manifests_that_install_each_directory(tmp_pat
         "libs/shared": ["app/package.json", "crates/native/package.json", "package.json"],
         "crates/native": ["app/package.json"],
         "crates/ext": ["pyproject.toml"],
-        "crates/helper": ["crates/ext/pyproject.toml", "pyproject.toml"],
+        "crates/helper": ["apps/legacy/pyproject.toml", "crates/ext/pyproject.toml", "pyproject.toml"],
     }
 
 
@@ -790,6 +794,7 @@ def test_package_installs_name_the_manifests_that_install_each_directory(tmp_pat
     ("files", "message"),
     [
         ({"pnpm-lock.yaml": "lockfileVersion: '9.0'\n\npackages: {}\n"}, "no importers"),
+        ({"pnpm-lock.yaml": "lockfileVersion: '9.0'\n\nimporters: {}\n"}, "no importers"),
         (
             {"pnpm-lock.yaml": INSTALLS_LOCKFILE.replace("link:../crates/native", "link:../../elsewhere")},
             "outside the repo",
@@ -811,6 +816,7 @@ def test_package_installs_name_the_manifests_that_install_each_directory(tmp_pat
     ],
     ids=[
         "lockfile-without-importers",
+        "lockfile-with-an-empty-importers-section",
         "pnpm-link-outside-the-repo",
         "uv-source-outside-the-repo",
         "lockfile-format-without-nested-importers",
