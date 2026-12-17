@@ -80,8 +80,8 @@ class PackageInstalls:
         return names
 
     def _declared(self, pyproject: dict[str, Any] | None) -> set[str] | None:
-        """The packages a project depends on: its dependencies, optional dependencies and dependency groups. None when
-        a build backend fills them, so the project may depend on any package."""
+        """The packages a project depends on: its dependencies, optional dependencies, dependency groups and build
+        requirements. None when a build backend fills them, so the project may depend on any package."""
         if pyproject is None:
             return set()
         project = pyproject.get("project", {})
@@ -92,7 +92,10 @@ class PackageInstalls:
         tool = pyproject.get("tool", {})
         uv = tool.get("uv", {}) if isinstance(tool, dict) else {}
         # uv still installs the dev-dependencies of `[tool.uv]`, the list dependency groups replaced.
+        build = pyproject.get("build-system", {})
         lists = [project.get("dependencies"), uv.get("dev-dependencies") if isinstance(uv, dict) else None]
+        # uv builds the project with its build requirements, from the same sources.
+        lists.append(build.get("requires") if isinstance(build, dict) else None)
         for table in (project.get("optional-dependencies"), pyproject.get("dependency-groups")):
             if isinstance(table, dict):
                 lists += list(table.values())

@@ -796,6 +796,17 @@ def test_package_installs_name_the_manifests_that_install_each_directory(tmp_pat
     }
 
 
+def test_package_installs_count_a_local_package_the_project_builds_with(tmp_path: Path) -> None:
+    files = {
+        "pyproject.toml": (
+            '[build-system]\nrequires = ["native>=1"]\n[project]\nname = "root"\n'
+            '[tool.uv.sources]\nnative = { path = "crates/native" }\n'
+        ),
+        "crates/native/pyproject.toml": '[project]\nname = "native"\n',
+    }
+    assert PackageInstalls(RepoSources(git_repo(tmp_path, files))).consumers() == {"crates/native": ["pyproject.toml"]}
+
+
 @pytest.mark.parametrize("dynamic", ["dependencies", "optional-dependencies"])
 def test_package_installs_keep_every_source_of_a_project_whose_dependencies_a_backend_fills(
     tmp_path: Path, dynamic: str
