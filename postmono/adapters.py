@@ -96,6 +96,8 @@ class UvSources:
         self.load = load
         self.pyprojects = pyprojects
         self._loaded: dict[str, Mapping[str, Any] | None] = {}
+        # Each workspace root's directories and members by name, since every member's sources read them again.
+        self._workspaces: dict[str, tuple[list[str], dict[str, str]]] = {}
 
     def _load(self, path: str) -> Mapping[str, Any] | None:
         """The parsed pyproject.toml at `path`. Every project of a workspace reads every member, so each is parsed once."""
@@ -165,6 +167,23 @@ class UvSources:
         segments, none included, for a `**` segment."""
         return cls._parts_match(pattern.split("/"), directory.split("/"))
 
+    def _workspace_members(self, root: str, workspace: Mapping[str, Any]) -> tuple[list[str], dict[str, str]]:
+        """The workspace's directories, its root first, and its members by normalized project name, read once."""
+        if root in self._workspaces:
+            return self._workspaces[root]
+        directories = [root, *self._member_directories(root, workspace)]
+        members: dict[str, str] = {}
+        for member in directories:
+            loaded = self._load(self._file(member))
+            project = loaded.get("project") if loaded is not None else None
+            name = project.get("name") if isinstance(project, Mapping) else None
+            if member != root and not isinstance(name, str):
+                raise UvSourcesError(f"workspace member {self._file(member)} names no project")
+            if isinstance(name, str):
+                members[self._normalized(name)] = member
+        self._workspaces[root] = (directories, members)
+        return directories, members
+
     def _workspace(self, directory: str) -> tuple[str, dict[str, str]] | None:
         """The workspace that `directory` belongs to, as its root and its members by normalized project name, or None.
         Only the closest workspace above is looked at, and a project it does not list, or excludes, belongs to none,
@@ -174,18 +193,9 @@ class UvSources:
             pyproject = self._load(self._file(candidate))
             workspace = self._uv(pyproject).get("workspace") if pyproject is not None else None
             if isinstance(workspace, Mapping):
-                directories = [candidate, *self._member_directories(candidate, workspace)]
+                directories, members = self._workspace_members(candidate, workspace)
                 if directory not in directories:
                     return None
-                members: dict[str, str] = {}
-                for member in directories:
-                    loaded = self._load(self._file(member))
-                    project = loaded.get("project") if loaded is not None else None
-                    name = project.get("name") if isinstance(project, Mapping) else None
-                    if member != candidate and not isinstance(name, str):
-                        raise UvSourcesError(f"workspace member {self._file(member)} names no project")
-                    if isinstance(name, str):
-                        members[self._normalized(name)] = member
                 return candidate, members
             if not candidate:
                 return None

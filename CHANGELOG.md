@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+**A tree and a crate claim what their consumers claim.** The lanes of a proto tree and the binding lanes of a crate
+were lists in the policy: a repo stated which crate compiles a tree, which runtimes import its stubs, and which
+lanes a binding crate reaches, and a guard test had to check each list against the code. The checked-in stubs and the
+manifests that install a crate already state these facts. A lane fact of the new kind `consumers` lists, for a path,
+the files that consume it. `[lanes.trees] consumers` and `[lanes.crates] consumers` read one: a tree also claims what
+a change to each consumer of a path in it claims, and a crate in the closure claims what a change to each consumer of
+its directory claims. The declared tree lanes and `binding_lanes` become optional and add up with what the fact
+gives. An unknown fact widens. Two readers produce the facts: `ProtocOutputs` reads which tracked protoc output was
+generated from which `.proto` file, and `PackageInstalls` reads which pnpm importer or uv project installs each local
+directory. A policy without the keys claims what it did. See [Lanes](REFERENCE.md#lanes) and
+[Reader helpers](REFERENCE.md#reader-helpers).
+
 ## 0.5.0
 
 **A reach source can walk the importers of the units it names.** A Rust lockfile change rebuilds some crates, and

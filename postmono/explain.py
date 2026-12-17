@@ -106,12 +106,20 @@ class LaneRefs:
         name, names = self.style.name, self.style.names
         crates = self.model.crates
         every = names(self.expand(crates.binding_lanes))
+        consumers = ""
+        if crates.consumers is not None:
+            consumers = (
+                f", plus what a change to each file the {name(crates.consumers)} fact lists for a crate among them "
+                "claims (every lane while that fact is unknown)"
+            )
+        if not crates.binding_lanes:
+            return consumers.removeprefix(", ") or "and nothing more"
         if not crates.binding_kinds:
-            return f"plus {every} when a binding crate is among them"
+            return f"plus {every} when a binding crate is among them{consumers}"
         kinds = "; ".join(f"{name(kind)}: {names(self.expand(refs))}" for kind, refs in crates.binding_kinds.items())
         return (
             f"plus, for each binding crate among them, the lanes of each kind it binds ({kinds}), or {every} when it "
-            "names no kind or a kind not listed"
+            f"names no kind or a kind not listed{consumers}"
         )
 
     def _closure_note(self, domain: str) -> str:
@@ -128,10 +136,19 @@ class LaneRefs:
         name, names = self.style.name, self.style.names
         root = self.model.trees_root + "/"
         trees = "; ".join(f"{name(tree.name)}: {names(self.expand(tree.lanes))}" for tree in self.model.trees.values())
+        declared = f" ({trees})" if trees else ""
+        consumers = self.model.trees_consumers
+        if consumers is None:
+            return (
+                f"{name(domain)}: a file in one tree under {name(root)} claims that tree's lanes, and a file directly "
+                f"in {name(root)} or outside it claims every tree's{declared}; a tree the policy does not name, or an "
+                f"unknown {name(self.model.crates.evidence)} fact, cannot be named"
+            )
         return (
             f"{name(domain)}: a file in one tree under {name(root)} claims that tree's lanes, and a file directly in "
-            f"{name(root)} or outside it claims every tree's ({trees}); a tree the policy does not name, or an unknown "
-            f"{name(self.model.crates.evidence)} fact, cannot be named"
+            f"{name(root)} or outside it claims every tree's; a tree's lanes are those the policy declares{declared} "
+            f"plus what a change to each file the {name(consumers)} fact lists for a path in the tree claims; a tree "
+            f"with neither, or an unknown {name(consumers)} or {name(self.model.crates.evidence)} fact, cannot be named"
         )
 
     def _languages_note(self, domain: Domain, name_of_domain: str) -> str:

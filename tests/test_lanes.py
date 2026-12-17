@@ -469,6 +469,179 @@ def test_a_binding_crate_claims_the_lanes_of_the_kinds_it_binds(
     assert answer(tmp_path, ["crates/core/lib.rs"], [], overrides, text) == expected
 
 
+# The trees and the crates also claim what a change to their consumers claims. The policy drops the binding lanes, so
+# what a binding crate claims comes from the installs fact alone.
+CONSUMERS_POLICY = (
+    POLICY.replace(
+        '[lanes.trees]\nroot = "schemas"', '[lanes.trees]\nroot = "schemas"\nconsumers = "schema_consumers"', 1
+    )
+    .replace('binding_lanes = ["domain:queue"]', 'consumers = "installs"', 1)
+    .replace(
+        'graph = { file = "graph.json", kind = "watched" }',
+        'graph = { file = "graph.json", kind = "watched" }\n'
+        'schema_consumers = { file = "schema-consumers.json", kind = "consumers" }\n'
+        'installs = { file = "installs.json", kind = "consumers" }',
+        1,
+    )
+)
+STUBS = {"schemas/events/a.proto": ["web/gen/a.js"], "schemas/orders": ["crates/users/build.rs"]}
+
+
+def consumer_facts(schemas: dict[str, list[str]] | None, installs: dict[str, list[str]] | None) -> dict[str, Any]:
+    """The two consumers facts, each unknown when None."""
+    return {
+        "schema-consumers.json": None if schemas is None else ("consumers", {"consumers": schemas}),
+        "installs.json": None if installs is None else ("consumers", {"consumers": installs}),
+    }
+
+
+def affected(*crates: str) -> dict[str, Any]:
+    return {"affected.json": ("crates_affected", {"crates": list(crates)})}
+
+
+@pytest.mark.parametrize(
+    ("files", "overrides", "expected"),
+    [
+        (
+            ["schemas/events/a.proto"],
+            {**consumer_facts(STUBS, {}), **affected("events-proto")},
+            {"crate:events-proto"} | QUEUE | FRONT_ALL,
+        ),
+        (["schemas/orders/a.proto"], {**consumer_facts(STUBS, {}), **affected("users-proto")}, {"crate:users-proto"}),
+        (["schemas/orders/a.proto"], {**consumer_facts(STUBS, {}), **affected("events-proto")}, CRATES),
+        (
+            ["schemas/buf.yaml"],
+            {**consumer_facts(STUBS, {}), **affected("events-proto", "users-proto")},
+            CRATES - {"crate:core-lib", "crate:core-sub"} | QUEUE | FRONT_ALL,
+        ),
+        (["schemas/users/a.proto"], {**consumer_facts(None, {}), **affected("users-proto")}, UNIVERSE),
+        (
+            ["schemas/users/a.proto"],
+            {**consumer_facts({"schemas/users": ["stray.txt"]}, {}), **affected("users-proto")},
+            UNIVERSE,
+        ),
+        (
+            ["schemas/orders/a.proto"],
+            {**consumer_facts({"schemas/orders": ["schemas/buf.yaml"]}, {}), **affected("users-proto")},
+            UNIVERSE,
+        ),
+        (
+            ["schemas/users/a.proto"],
+            {**consumer_facts({"schemas/users": ["apps/delta/server/a.py"]}, {}), **affected("users-proto")},
+            {"crate:users-proto", "back:delta", "back:alpha", "back:beta"},
+        ),
+        (
+            ["schemas/users/a.proto"],
+            {
+                **consumer_facts({"schemas/users": ["apps/delta/server/a.py"]}, {}),
+                **affected("users-proto"),
+                "graph.json": None,
+            },
+            {"crate:users-proto"} | BACK_ALL,
+        ),
+        (
+            ["schemas/users/a.proto"],
+            {**consumer_facts({"schemas/users": ["README.md"]}, {}), **affected("users-proto")},
+            {"crate:users-proto"},
+        ),
+        (["schemas/new/a.proto"], {**consumer_facts({"schemas/new/x.proto": []}, {})}, UNIVERSE),
+        (["schemas/users/a.proto"], {**consumer_facts({"../schemas/users": ["web/gen/a.js"]}, {})}, UNIVERSE),
+        (
+            ["crates/core/lib.rs"],
+            {**consumer_facts({}, {"crates/core": ["web/package.json"]}), **affected("core-lib")},
+            {"crate:core-lib"} | FRONT_ALL,
+        ),
+        (
+            ["crates/core/sub/lib.rs"],
+            {**consumer_facts({}, {"crates/core": ["web/package.json"]}), **affected("core-sub")},
+            {"crate:core-sub"} | FRONT_ALL,
+        ),
+        (
+            ["crates/users/lib.rs"],
+            {**consumer_facts({}, {"crates/core": ["web/package.json"]}), **affected("users-proto")},
+            {"crate:users-proto"},
+        ),
+        (["crates/core/lib.rs"], {**consumer_facts({}, None), **affected("core-lib")}, UNIVERSE),
+        (
+            ["crates/core/lib.rs"],
+            {**consumer_facts({}, {"crates/core": ["crates/users/build.rs"]}), **affected("core-lib")},
+            UNIVERSE,
+        ),
+        (
+            ["crates/core/lib.rs"],
+            {**consumer_facts({}, {"crates": ["web/package.json"]}), **affected("core-lib")},
+            {"crate:core-lib"} | FRONT_ALL,
+        ),
+    ],
+    ids=[
+        "tree-claims-declared-lanes-and-its-consumers",
+        "tree-only-a-consumer-reads",
+        "consumer-crate-takes-the-closure",
+        "root-file-claims-every-tree-with-the-consumers",
+        "unknown-consumers-widen-a-declared-tree",
+        "consumer-that-widens-widens",
+        "consumer-that-reads-the-trees-again-widens",
+        "consumer-takes-its-importer-cascade",
+        "consumer-without-the-graph-claims-every-backend-lane",
+        "inert-consumer-adds-nothing",
+        "tree-whose-only-path-has-no-consumer-widens",
+        "consumers-fact-with-a-path-outside-the-repo-is-unknown",
+        "crate-in-the-closure-claims-its-consumers",
+        "nested-crate-in-an-installed-directory-claims-its-consumers",
+        "crate-outside-the-closure-claims-none",
+        "unknown-installs-widen-a-closure",
+        "consumer-whose-closure-reads-the-same-consumers-widens",
+        "installed-parent-directory-covers-the-crate",
+    ],
+)
+def test_trees_and_crates_claim_what_their_consumers_claim(
+    tmp_path: Path, files: list[str], overrides: dict[str, Any], expected: Any
+) -> None:
+    assert answer(tmp_path, files, [], overrides, CONSUMERS_POLICY) == expected
+
+
+def test_trees_under_a_nested_root_take_their_name_from_the_path_below_it(tmp_path: Path) -> None:
+    text = CONSUMERS_POLICY.replace('root = "schemas"', 'root = "api/schemas"', 1).replace(
+        '{ paths = ["schemas/**"], lanes = ["domain:schemas"] }',
+        '{ paths = ["api/schemas/**"], lanes = ["domain:schemas"] }',
+        1,
+    )
+    overrides = {**consumer_facts({"api/schemas/orders": ["crates/users/build.rs"]}, {}), **affected("users-proto")}
+    assert answer(tmp_path, ["api/schemas/orders/a.proto"], [], overrides, text) == {"crate:users-proto"}
+
+
+def test_a_declared_tree_without_lanes_or_consumers_widens(tmp_path: Path) -> None:
+    text = CONSUMERS_POLICY.replace("[lanes.trees.trees]\n", "[lanes.trees.trees]\norders = { lanes = [] }\n", 1)
+    files = ["schemas/orders/a.proto", "web/a.js"]
+    assert answer(tmp_path, files, [], {**consumer_facts({}, {}), **affected("users-proto")}, text) == UNIVERSE
+
+
+def test_a_consumer_that_claims_no_lane_widens(tmp_path: Path) -> None:
+    text = CONSUMERS_POLICY.replace(
+        '{ paths = ["ci/policy.toml"], lanes = ["domain:all"] },',
+        '{ paths = ["ci/policy.toml"], lanes = ["domain:all"] },\n  { paths = ["ci/extra.yml"], lanes = ["extra"] },',
+        1,
+    )
+    overrides = {**consumer_facts({"schemas/users": ["ci/extra.yml"]}, {}), **affected("users-proto"), **WITHOUT_GAMMA}
+    assert answer(tmp_path, ["schemas/users/a.proto"], [], overrides, text) == UNIVERSE
+
+
+@pytest.mark.parametrize(("length", "expected"), [(5, FRONT_ALL), (300, UNIVERSE)], ids=["short", "too-deep"])
+def test_a_chain_of_consumers_past_the_depth_bound_widens(tmp_path: Path, length: int, expected: Any) -> None:
+    # Each tree is read by a file in the next one, and the last by a web file.
+    chain = {f"schemas/t{index}": [f"schemas/t{index + 1}/a.proto"] for index in range(length)}
+    chain[f"schemas/t{length}"] = ["web/gen/a.js"]
+    assert answer(tmp_path, ["schemas/t0/a.proto"], [], consumer_facts(chain, {}), CONSUMERS_POLICY) == expected
+
+
+def test_lanes_json_names_a_consumers_fact_it_could_not_read(tmp_path: Path) -> None:
+    model = lane_model(tmp_path / "policy", CONSUMERS_POLICY)
+    write_facts(tmp_path, consumer_facts(None, {}))
+    facts = LaneFacts(model, tmp_path, None, None)
+    LaneEngine(model, facts, inventory({}, {})).answer(["schemas/users/a.proto"], frozenset())
+    assert "schema_consumers" in facts.missing
+
+
 def lanes_cli(tmp_path: Path, files: list[str], extra: list[str] | None = None) -> tuple[int, Path]:
     """Runs `lanes` on the facts already written under tmp_path/facts, with tmp_path as the root."""
     facts = tmp_path / "facts"
@@ -741,6 +914,9 @@ def test_model_checks_shared_domains_once(tmp_path: Path) -> None:
         ),
         ('"back:" = { inventory = "units" }', '"back:" = { evidence = "services" }', "backend_lane"),
         ('glob = ["apps/*", "libs/*"]', "glob = []", "names no unit directories"),
+        ('root = "schemas"', 'root = "schemas"\nconsumers = "nowhere"', "does not define"),
+        ('root = "schemas"', 'root = "schemas"\nconsumers = "services"', "not of kind 'consumers'"),
+        ('binding_lanes = ["domain:queue"]', 'consumers = "crates"', "not of kind 'consumers'"),
     ],
     ids=[
         "undefined-domain",
@@ -764,6 +940,9 @@ def test_model_checks_shared_domains_once(tmp_path: Path) -> None:
         "family-of-two-sources",
         "unit-family-over-a-fact",
         "no-unit-glob",
+        "trees-consumers-undefined",
+        "trees-consumers-of-another-kind",
+        "crates-consumers-of-another-kind",
     ],
 )
 def test_model_refuses_names_it_cannot_resolve(tmp_path: Path, old: str, new: str, message: str) -> None:
