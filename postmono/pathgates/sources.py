@@ -77,7 +77,7 @@ class GateSources:
         return self._sparse_checkouts
 
     def path_globs(self) -> list[PathGlob]:
-        """Every glob of the triggers and paths-filter outputs, filters files included, and every sparse set entry."""
+        """Every glob of the triggers and paths-filter outputs, filters files included."""
         globs = [glob for reader in self.workflows.values() for glob in reader.path_globs()]
         globs += [glob for reader in self.actions.values() for glob in reader.path_globs()]
         # A glob reads the same under any quantifier, so each file's globs are listed once.
@@ -88,4 +88,4 @@ class GateSources:
                 for name, output in outputs.items()
                 for rule in output.rules
             ]
-        return globs + [entry.path_glob() for checkout in self.sparse_checkouts() for entry in checkout.entries]
+        return globs

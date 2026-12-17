@@ -157,6 +157,22 @@ class GateChecks:
             if not self.inputs.tracked.is_file(reference.glob)
         ]
 
+    def _dead_sparse_entries(self) -> list[Finding]:
+        """A sparse entry whose literal anchor is no tracked path checks out nothing there. A negation removes paths,
+        so it is not checked."""
+        found: list[Finding] = []
+        for checkout in self.inputs.sources.sparse_checkouts():
+            for entry in checkout.entries:
+                anchor = entry.anchor()
+                if entry.negated or not anchor or anchor in self.inputs.tracked:
+                    continue
+                message = (
+                    f"'{entry.pattern}' anchors on '{anchor}', which is no tracked path; repoint it to where the code "
+                    "moved, or delete it"
+                )
+                found.append(Finding(DEAD_GLOBS, entry.source, entry.location, message))
+        return found
+
     def dead_globs(self) -> list[Finding]:
         file_globs, problems = self._glob_file_globs()
         globs = [*self.inputs.sources.path_globs(), *self._policy_globs(), *file_globs]
@@ -164,7 +180,7 @@ class GateChecks:
             Finding(DEAD_GLOBS, finding.path_glob.source, finding.path_glob.location, self._dead_message(finding))
             for finding in DeadGlobs(self.inputs.tracked).findings(globs)
         ]
-        return findings + self._missing_filters_files() + problems
+        return findings + self._dead_sparse_entries() + self._missing_filters_files() + problems
 
     @staticmethod
     def _gap_message(gap: ClosureGap) -> str:

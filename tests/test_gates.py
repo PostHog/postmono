@@ -715,6 +715,15 @@ def test_dead_globs_read_each_sparse_set_entry_as_git_anchors_it() -> None:
         },
         checkout("missing/", repository="example/tools"),
         checkout("/also-missing/", repository="${{ github.repository }}", **{"sparse-checkout-cone-mode": "false"}),
+        # Git reads `+` as text and drops a `.` segment; the action turns cone mode on only for `true`.
+        checkout(
+            "/src/c++/gone\n/lib/docs/.\nnothere/",
+            repository="${{github.repository}}",
+            **{"sparse-checkout-cone-mode": "0"},
+        ),
+        # A tag may still hold a path HEAD lost, so that checkout is not read; the pull request head is.
+        checkout("/tagged/", ref="v1"),
+        checkout("/head-gone/", ref="${{github.event.pull_request.head.sha}}"),
     ]
     action = {
         "runs": {
@@ -725,8 +734,10 @@ def test_dead_globs_read_each_sparse_set_entry_as_git_anchors_it() -> None:
     findings = sparse_findings(steps, ["dead_globs"], {".github/actions/build/action.yml": action})
     assert [(finding.source, finding.location, finding.message.split(",")[0]) for finding in findings] == [
         (CI, "job 'build' step[0] sparse-checkout", "'gone' anchors on 'gone'"),
-        (CI, "job 'build' step[1] sparse-checkout", "'old' anchors on 'old'"),
-        (CI, "job 'build' step[3] sparse-checkout", "'also-missing' anchors on 'also-missing'"),
+        (CI, "job 'build' step[1] sparse-checkout", "'/old/' anchors on 'old'"),
+        (CI, "job 'build' step[3] sparse-checkout", "'/also-missing/' anchors on 'also-missing'"),
+        (CI, "job 'build' step[4] sparse-checkout", "'/src/c++/gone' anchors on 'src/c++/gone'"),
+        (CI, "job 'build' step[6] sparse-checkout", "'/head-gone/' anchors on 'head-gone'"),
         (".github/actions/build/action.yml", "step[0] sparse-checkout", "'lib/moved.py' anchors on 'lib/moved.py'"),
     ]
 
@@ -764,6 +775,8 @@ GIT_TREE = [
     "lib/docs/api.md",
     "lib/main.py",
     "lib/sub/main.py",
+    "lib/日本.py",
+    "app/z/file",
     "{foo,bar}/a",
 ]
 
@@ -783,6 +796,8 @@ GIT_TREE = [
         "/lib/**.py",
         "/lib/**/main.py",
         "[z-a]/\nv[[:nope:]]/\n/lib/",
+        "*.py\n!/lib/*[!0-9]*.py",
+        "/lib/日*",
     ],
 )
 def test_a_non_cone_set_checks_out_what_git_checks_out(tmp_path: Path, sparse: str) -> None:
