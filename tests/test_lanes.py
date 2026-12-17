@@ -626,6 +626,14 @@ def test_a_consumer_that_claims_no_lane_widens(tmp_path: Path) -> None:
     assert answer(tmp_path, ["schemas/users/a.proto"], [], overrides, text) == UNIVERSE
 
 
+@pytest.mark.parametrize(("length", "expected"), [(5, FRONT_ALL), (300, UNIVERSE)], ids=["short", "too-deep"])
+def test_a_chain_of_consumers_past_the_depth_bound_widens(tmp_path: Path, length: int, expected: Any) -> None:
+    # Each tree is read by a file in the next one, and the last by a web file.
+    chain = {f"schemas/t{index}": [f"schemas/t{index + 1}/a.proto"] for index in range(length)}
+    chain[f"schemas/t{length}"] = ["web/gen/a.js"]
+    assert answer(tmp_path, ["schemas/t0/a.proto"], [], consumer_facts(chain, {}), CONSUMERS_POLICY) == expected
+
+
 def test_lanes_json_names_a_consumers_fact_it_could_not_read(tmp_path: Path) -> None:
     model = lane_model(tmp_path / "policy", CONSUMERS_POLICY)
     write_facts(tmp_path, consumer_facts(None, {}))

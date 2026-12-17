@@ -10,6 +10,9 @@ from postmono.paths import is_under
 # An internal mark, never part of an answer. A domain whose crate radius only the closure answer can state resolves
 # to CLOSURE. It stays in the resolved set, so an exclude can still remove it, until the run claims the set.
 CLOSURE = "\0closure"
+# How deep consumer claims may nest. Each level recurses through the rule chain, so a long chain of consumers would
+# run out of stack; past this depth the claim widens.
+MAX_CONSUMER_DEPTH = 32
 # How tripwire_claim spells a languages domain that names no single ref for the file.
 WIDENING_REF = "widen"
 
@@ -365,11 +368,11 @@ class LaneEngine:
 
     def _consumer_claim(self, path: str) -> frozenset[str] | None:
         """What a change to `path` alone claims, with the importer cascade and the crate closure it needs, or None
-        when it widens. A consumer whose claim reads its own consumers again widens, and so does one that claims no
-        lane unless it is inert, as a change to it alone would."""
+        when it widens. A consumer whose claim reads its own consumers again widens, and so does one deeper than
+        MAX_CONSUMER_DEPTH consumers, and one that claims no lane unless it is inert, as a change to it alone would."""
         if path in self._consumer_claims:
             return self._consumer_claims[path]
-        if path in self._claiming:
+        if path in self._claiming or len(self._claiming) >= MAX_CONSUMER_DEPTH:
             return None
         self._claiming.add(path)
         run = LaneRun(deleted=frozenset())
