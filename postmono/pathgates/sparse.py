@@ -25,6 +25,23 @@ CONE_INPUT = "sparse-checkout-cone-mode"
 # A step that checks out this repository may say so by naming it.
 THIS_REPOSITORY = "${{ github.repository }}"
 WILDCARDS = "*?["
+# The characters git reads specially in a pattern segment.
+GIT_SPECIAL = "*?[\\"
+# POSIX character classes git accepts inside brackets, as regex class contents.
+POSIX_CLASSES = {
+    "alnum": "a-zA-Z0-9",
+    "alpha": "a-zA-Z",
+    "blank": " \\t",
+    "cntrl": "\\x00-\\x1f\\x7f",
+    "digit": "0-9",
+    "graph": "\\x21-\\x7e",
+    "lower": "a-z",
+    "print": "\\x20-\\x7e",
+    "punct": re.escape("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"),
+    "space": "\\s",
+    "upper": "A-Z",
+    "xdigit": "0-9A-Fa-f",
+}
 
 
 def _runs_checkout(uses: object) -> bool:
@@ -61,8 +78,19 @@ class SparseEntry:
 
     def path_glob(self) -> PathGlob:
         """The entry as a repo glob with the same anchor, so `dead_globs` reads it as it reads a gate's globs: an
-        anchored entry from the root, an unanchored one under `**/`, which never anchors on a missing path."""
-        body = self.body.strip("/") if self.anchored else f"**/{self.body.rstrip('/')}"
+        anchored entry from its literal directories, an unanchored one as `**`, which never anchors on a missing path.
+
+        The literal part stops before the first segment with a wildcard, a backslash or a brace: git reads braces as
+        text, where the glob dialects expand them.
+        """
+        literal: list[str] = []
+        if self.anchored:
+            for segment in self.body.strip("/").split("/"):
+                if any(character in segment for character in GIT_SPECIAL + "{"):
+                    break
+                literal.append(segment)
+        complete = self.anchored and len(literal) == len(self.body.strip("/").split("/"))
+        body = "/".join(literal) if complete else "/".join([*literal, "**"])
         return PathGlob(self.source, self.location, f"!{body}" if self.negated else body)
 
 
@@ -115,6 +143,35 @@ class CheckoutReader:
         return found
 
 
+def _bracket(glob: str, start: int) -> tuple[str, int] | None:
+    """The regex class for the bracket expression at `start` and the index after it, or None when it never closes,
+    so the `[` is text. A `]` first in the class is a member, and `[:digit:]` and its siblings are POSIX classes."""
+    index = start + 1
+    negate = index < len(glob) and glob[index] in "!^"
+    index += negate
+    members: list[str] = []
+    first = True
+    while index < len(glob):
+        character = glob[index]
+        if character == "]" and not first:
+            return f"[{'^' if negate else ''}{''.join(members)}]", index + 1
+        if glob.startswith("[:", index) and ":]" in glob[index + 2 :]:
+            close = glob.index(":]", index + 2)
+            members.append(POSIX_CLASSES.get(glob[index + 2 : close], ""))
+            index = close + 2
+        elif character == "\\" and index + 1 < len(glob):
+            members.append(re.escape(glob[index + 1]))
+            index += 2
+        elif character == "-" and members and index + 1 < len(glob) and glob[index + 1] != "]":
+            members.append("-")
+            index += 1
+        else:
+            members.append(re.escape(character))
+            index += 1
+        first = False
+    return None
+
+
 def _regex(glob: str) -> str:
     """A `.gitignore` glob as a regex body: `*` and `?` stay in one segment, `**` crosses segments."""
     out: list[str] = []
@@ -132,11 +189,12 @@ def _regex(glob: str) -> str:
         elif glob[index] == "?":
             out.append("[^/]")
             index += 1
-        elif glob[index] == "[" and "]" in glob[index + 2 :]:
-            close = glob.index("]", index + 2)
-            group = glob[index + 1 : close]
-            out.append(f"[{'^' + group[1:] if group.startswith('!') else group}]")
-            index = close + 1
+        elif glob[index] == "[" and (bracket := _bracket(glob, index)) is not None:
+            out.append(bracket[0])
+            index = bracket[1]
+        elif glob[index] == "\\" and index + 1 < len(glob):
+            out.append(re.escape(glob[index + 1]))
+            index += 2
         else:
             out.append(re.escape(glob[index]))
             index += 1
@@ -144,25 +202,42 @@ def _regex(glob: str) -> str:
 
 
 class SparsePattern:
-    """A non-cone entry read as git reads it: it matches a path when it matches the path or a directory above it."""
+    """A non-cone entry as git reads it: it matches one path, a directory or a file, by its whole path when anchored
+    and by its last name when not. A directory-only entry matches directories only."""
 
     def __init__(self, entry: SparseEntry) -> None:
         self.entry = entry
-        body = _regex(entry.body.strip("/"))
-        # A directory-only entry matches a directory, so a path below it, never the file itself.
-        tail = "/.+" if entry.directory_only else "(?:/.*)?"
-        self._root = re.compile(f"{body}{tail}")
-        # Only an unanchored entry also matches from a directory below the root.
-        self._below = None if entry.anchored else re.compile(f".+/{body}{tail}")
+        self.regex = re.compile(_regex(entry.body.strip("/")))
 
-    def matches_from_root(self, path: str) -> bool:
-        return self._root.fullmatch(path) is not None
+    def matches(self, path: str, directory: bool) -> bool:
+        if self.entry.directory_only and not directory:
+            return False
+        return self.regex.fullmatch(path if self.entry.anchored else path.rsplit("/", 1)[-1]) is not None
 
-    def matches_below_root(self, path: str) -> bool:
-        return self._below is not None and self._below.fullmatch(path) is not None
 
-    def matches(self, path: str) -> bool:
-        return self.matches_from_root(path) or self.matches_below_root(path)
+class NonConeSet:
+    """A non-cone sparse set read as git reads it. Git walks a path from the root: at each directory and at the
+    file, the last entry that matches that path decides, and a deeper decision overrides one above it. A path no
+    entry decides is not checked out."""
+
+    def __init__(self, patterns: list[SparsePattern]) -> None:
+        self.patterns = patterns
+
+    def deciding(self, path: str) -> SparsePattern | None:
+        parts = path.split("/")
+        decided: SparsePattern | None = None
+        for depth in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:depth])
+            last = None
+            for pattern in self.patterns:
+                if pattern.matches(prefix, directory=depth < len(parts)):
+                    last = pattern
+            decided = last or decided
+        return decided
+
+    def checks_out(self, path: str) -> bool:
+        decided = self.deciding(path)
+        return decided is not None and not decided.entry.negated
 
 
 @dataclass(frozen=True)
@@ -211,30 +286,20 @@ class SparseIndex:
             return []
         return [entry for entry in checkout.entries if not entry.anchored and not entry.negated]
 
-    @staticmethod
-    def _checks_out(patterns: list[SparsePattern], path: str) -> bool:
-        """Whether git checks out the path: the last entry that matches it decides."""
-        included = False
-        for pattern in patterns:
-            if pattern.matches(path):
-                included = not pattern.entry.negated
-        return included
-
     def loose_entries(self, checkout: SparseCheckout) -> list[LooseEntry]:
         unanchored = self._unanchored(checkout)
         if not unanchored:
             return []
         patterns = [SparsePattern(entry) for entry in checkout.entries]
+        written = NonConeSet(patterns)
         found: list[LooseEntry] = []
         for entry in unanchored:
-            pattern = SparsePattern(entry)
-            below = [
-                path
-                for path in self._candidates(entry)
-                if pattern.matches_below_root(path)
-                and not pattern.matches_from_root(path)
-                and self._checks_out(patterns, path)
+            # The same set with this one entry anchored at the root: what it checks out no longer is a loose path.
+            rooted = SparseEntry(entry.source, entry.location, f"/{entry.body}", cone=False)
+            anchored = NonConeSet([SparsePattern(rooted) if p.entry is entry else p for p in patterns])
+            loose = [
+                path for path in self._candidates(entry) if written.checks_out(path) and not anchored.checks_out(path)
             ]
-            if below:
-                found.append(LooseEntry(entry, len(below), below[0]))
+            if loose:
+                found.append(LooseEntry(entry, len(loose), loose[0]))
         return found

@@ -1,5 +1,6 @@
 import json
 import textwrap
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,7 @@ from postmono.pathgates import DORNY, VETO, FilterAction, GateSources, GateSynta
 from postmono.pathgates.checks import Finding, GateChecks, GateInputs
 from postmono.pathgates.command import EXIT_FINDINGS, RepoFiles
 from postmono.pathgates.settings import CHECKS, DEFAULT_WORKFLOWS, FILTER_COVERAGE, GateSettings, GateSettingsReader
-from postmono.pathgates.sparse import SparseEntry, SparsePattern
+from postmono.pathgates.sparse import NonConeSet, SparseEntry, SparsePattern
 from tests.helpers import git
 
 LABELS = ["[admit] paths", "[units] glob"]
@@ -711,6 +712,8 @@ def test_sparse_anchors_report_an_entry_that_checks_out_paths_below_the_root() -
         checkout("proto/\npackage.json\ndocs/\n!/lib/docs/", **no_cone),
         # A directory-only entry does not match a file of that name, and `**/` states every depth on purpose.
         checkout("main.py/\n**/proto/", **no_cone),
+        # The negation takes app/proto out and the last entry puts the file back, so anchoring `proto/` changes nothing.
+        checkout("proto/\n!/app/proto/\n/app/proto/events_pb2.py", **no_cone),
         # Cone mode reads every entry from the root.
         checkout("proto"),
     ]
@@ -724,20 +727,52 @@ def test_sparse_anchors_report_an_entry_that_checks_out_paths_below_the_root() -
     assert {finding.location for finding in findings} == {"job 'build' step[0] sparse-checkout"}
 
 
+GIT_TREE = [
+    "top",
+    "proto/events.proto",
+    "app/proto/events_pb2.py",
+    "app/x",
+    "app/v2/file",
+    "v1/file",
+    "lib/docs/api.md",
+    "lib/main.py",
+    "{foo,bar}/a",
+]
+
+
 @pytest.mark.parametrize(
-    ("pattern", "path", "matches"),
+    "sparse",
     [
-        ("/proto/", "proto/events.proto", True),
-        ("/proto/", "app/proto/events_pb2.py", False),
-        ("proto", "app/proto/events_pb2.py", True),
-        ("proto/", "proto", False),
-        ("/lib/*.py", "lib/main.py", True),
-        ("/lib/*.py", "lib/docs/main.py", False),
-        ("/**/docs/", "lib/docs/api.md", True),
-        ("/lib/[!m]*", "lib/main.py", False),
-        ("*.md", "lib/docs/api.md", True),
+        "/*\n!/*/\n/app/proto/",
+        "proto/\n!/app/",
+        "proto/\n!/app/proto/\n/app/proto/events_pb2.py",
+        "v[[:digit:]]/",
+        "[!]]",
+        "/lib/*.py\n**/docs/",
+        "*.md\n!/lib/",
+        "/{foo,bar}/",
+        "main.py/\n/lib/[!m]*",
     ],
 )
-def test_a_sparse_pattern_matches_as_git_reads_a_gitignore_pattern(pattern: str, path: str, matches: bool) -> None:
-    entry = SparseEntry(CI, "step", pattern, cone=False)
-    assert SparsePattern(entry).matches(path) is matches
+def test_a_non_cone_set_checks_out_what_git_checks_out(tmp_path: Path, sparse: str) -> None:
+    source = tmp_path / "source"
+    for path in GIT_TREE:
+        (source / path).parent.mkdir(parents=True, exist_ok=True)
+        (source / path).write_text("")
+    git(source.parent, "init", "-q", str(source))
+    git(source, "add", "-A")
+    git(source, "commit", "-qm", "tree")
+    git(tmp_path, "clone", "-q", "--no-checkout", str(source), "clone")
+    subprocess.run(
+        ["git", "sparse-checkout", "set", "--no-cone", "--stdin"],
+        cwd=tmp_path / "clone",
+        input=sparse,
+        text=True,
+        check=True,
+        capture_output=True,
+    )
+    git(tmp_path / "clone", "checkout", "-q")
+    by_git = sorted(path for path in GIT_TREE if (tmp_path / "clone" / path).is_file())
+    entries = [SparseEntry(CI, "step", line, cone=False) for line in sparse.splitlines()]
+    sparse_set = NonConeSet([SparsePattern(entry) for entry in entries])
+    assert sorted(path for path in GIT_TREE if sparse_set.checks_out(path)) == by_git
