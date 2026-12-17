@@ -156,6 +156,21 @@ def uv_sources(files: dict[str, str]) -> UvSources:
     return UvSources(load, [path for path in files if path.endswith("pyproject.toml")])
 
 
+def test_uv_sources_read_a_workspace_once_for_all_its_members(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Every member's sources read the workspace, so reading it again per member costs time with the cube of its size.
+    members = {f"packages/m{index}/pyproject.toml": f'[project]\nname = "m{index}"\n' for index in range(20)}
+    files = {"pyproject.toml": '[project]\nname = "root"\n[tool.uv.workspace]\nmembers = ["packages/*"]\n', **members}
+    sources = uv_sources(files)
+    reads = []
+    member_directories = UvSources._member_directories
+    monkeypatch.setattr(
+        UvSources, "_member_directories", lambda self, *args: reads.append(args) or member_directories(self, *args)
+    )
+    for path in files:
+        sources.directories(path.removesuffix("pyproject.toml").rstrip("/"))
+    assert len(reads) == 1
+
+
 def test_uv_sources_name_each_local_package_a_project_installs() -> None:
     assert uv_sources(UV_FILES).directories() == ["rust/vm/python", "tools/owners", "vendor/torch"]
     # A member's own sources count, relative to it, and so do those of the local packages it installs, though
