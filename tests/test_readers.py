@@ -796,6 +796,19 @@ def test_package_installs_name_the_manifests_that_install_each_directory(tmp_pat
     }
 
 
+@pytest.mark.parametrize("dynamic", ["dependencies", "optional-dependencies"])
+def test_package_installs_keep_every_source_of_a_project_whose_dependencies_a_backend_fills(
+    tmp_path: Path, dynamic: str
+) -> None:
+    files = {
+        "pyproject.toml": (
+            f'[project]\nname = "root"\ndynamic = ["{dynamic}"]\n[tool.uv.sources]\next = {{ path = "crates/ext" }}\n'
+        ),
+        "crates/ext/pyproject.toml": '[project]\nname = "ext"\n',
+    }
+    assert PackageInstalls(RepoSources(git_repo(tmp_path, files))).consumers() == {"crates/ext": ["pyproject.toml"]}
+
+
 @pytest.mark.parametrize(
     ("files", "message"),
     [

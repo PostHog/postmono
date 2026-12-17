@@ -16,6 +16,8 @@ PYPROJECT = "pyproject.toml"
 NESTED_IMPORTERS_FORMAT = 6
 REQUIREMENT_NAME = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 NAME_SEPARATORS = re.compile(r"[-_.]+")
+# A build backend fills these at build time, so the pyproject.toml does not tell which packages the project needs.
+DYNAMIC_DEPENDENCIES = {"dependencies", "optional-dependencies"}
 
 
 class PackageInstalls:
@@ -70,12 +72,16 @@ class PackageInstalls:
                 names.add(self._normalized(match.group(1)))
         return names
 
-    def _declared(self, pyproject: dict[str, Any] | None) -> set[str]:
-        """The packages a project depends on: its dependencies, optional dependencies and dependency groups."""
+    def _declared(self, pyproject: dict[str, Any] | None) -> set[str] | None:
+        """The packages a project depends on: its dependencies, optional dependencies and dependency groups. None when
+        a build backend fills them, so the project may depend on any package."""
         if pyproject is None:
             return set()
         project = pyproject.get("project", {})
         project = project if isinstance(project, dict) else {}
+        dynamic = project.get("dynamic", [])
+        if isinstance(dynamic, list) and DYNAMIC_DEPENDENCIES & set(dynamic):
+            return None
         tool = pyproject.get("tool", {})
         uv = tool.get("uv", {}) if isinstance(tool, dict) else {}
         # uv still installs the dev-dependencies of `[tool.uv]`, the list dependency groups replaced.
@@ -94,18 +100,22 @@ class PackageInstalls:
 
     def _installed(self, project: str, directories: list[str]) -> list[str]:
         """The directories the project installs: uv applies a source only to a package that the project, or a
-        local package it installs, depends on. A directory without a project name may be any package, so it counts."""
+        local package it installs, depends on. A directory without a project name may be any package, so it counts,
+        and so does every directory once one of them has dependencies a build backend fills."""
         wanted = self._declared(self._load_pyproject(self._manifest(project, PYPROJECT)))
         installed: list[str] = []
         pending = list(directories)
         while True:
+            if wanted is None:
+                return installed + pending
             found = [directory for directory in pending if self._name(directory) in wanted | {None}]
             if not found:
                 return installed
             for directory in found:
                 installed.append(directory)
                 pending.remove(directory)
-                wanted |= self._declared(self._load_pyproject(self._manifest(directory, PYPROJECT)))
+                declared = self._declared(self._load_pyproject(self._manifest(directory, PYPROJECT)))
+                wanted = None if declared is None or wanted is None else wanted | declared
 
     def _uv(self, consumers: dict[str, list[str]]) -> None:
         pyprojects = [path for path in self.sources.tracked() if path.rsplit("/", 1)[-1] == PYPROJECT]
