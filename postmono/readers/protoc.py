@@ -27,6 +27,11 @@ class ProtocOutputs:
             raise ReaderError(f"{output} is named as protoc output but names no source .proto in its header")
         return match.group(1) or match.group(2)
 
+    @staticmethod
+    def _join(root: str, source: str) -> str:
+        """The source under the root, as a repo path. `""` and `.` are the repo root."""
+        return source if root in ("", ".") else f"{root}/{source}"
+
     def _place(self, output: str, source: str, roots: tuple[str, ...]) -> str | None:
         """The source as a repo path, or None when no tracked file has its name, so the checkout does not hold it. A
         generator run with another include path names the source relative to that path, so a source that a tracked
@@ -34,7 +39,7 @@ class ProtocOutputs:
         tracked = self.sources.tracked_set()
         if not is_repo_path(source):
             raise ReaderError(f"{output} names the source {source}, which is no relative path")
-        places = [f"{root}/{source}" for root in roots if f"{root}/{source}" in tracked]
+        places = [place for place in (self._join(root, source) for root in roots) if place in tracked]
         if len(places) == 1:
             return places[0]
         if places or any(path == source or path.endswith(f"/{source}") for path in tracked):

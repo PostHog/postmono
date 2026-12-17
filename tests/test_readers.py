@@ -722,6 +722,12 @@ def test_protoc_outputs_name_each_source_under_a_root_and_skip_a_source_the_chec
     }
 
 
+@pytest.mark.parametrize("root", ["", "."])
+def test_protoc_outputs_place_a_source_under_the_repo_root(tmp_path: Path, root: str) -> None:
+    files = {"a.proto": "syntax = 'proto3';\n", "gen/a_pb2.py": "# source: a.proto\n"}
+    assert ProtocOutputs(RepoSources(git_repo(tmp_path, files))).by_source((root,)) == {"a.proto": ["gen/a_pb2.py"]}
+
+
 @pytest.mark.parametrize(
     ("files", "message"),
     [
