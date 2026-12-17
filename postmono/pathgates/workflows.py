@@ -38,6 +38,19 @@ def _no_file(path: str) -> object:
     return None
 
 
+def flatten_steps(steps: list[object], step_lists: tuple[str, ...]) -> list[object]:
+    """The steps in order, each step that holds a list of steps under one of `step_lists` spelled out in its place."""
+    flat: list[object] = []
+    for step in steps:
+        nested = [step.get(key) for key in step_lists] if isinstance(step, dict) else []
+        lists = [value for value in nested if isinstance(value, list)]
+        if lists:
+            flat.extend(flatten_steps([item for value in lists for item in value], step_lists))
+        else:
+            flat.append(step)
+    return flat
+
+
 @dataclass(frozen=True)
 class FilterAction:
     """An action that runs a paths filter, as a step's `uses` names it, without the `@<version>`.
@@ -199,23 +212,12 @@ class FilterStepReader:
                 files.append(FilterFile(path, input_name, key))
         return files
 
-    def _flatten(self, steps: list[object]) -> list[object]:
-        flat: list[object] = []
-        for step in steps:
-            nested = [step.get(key) for key in self.syntax.step_lists] if isinstance(step, dict) else []
-            lists = [value for value in nested if isinstance(value, list)]
-            if lists:
-                flat.extend(self._flatten([item for value in lists for item in value]))
-            else:
-                flat.append(step)
-        return flat
-
     def read(self, steps: object, job: str | None) -> list[FilterStep]:
         """The paths-filter steps among `steps`, with each step list spelled out in place."""
         if not isinstance(steps, list):
             return []
         found: list[FilterStep] = []
-        for index, step in enumerate(self._flatten(steps)):
+        for index, step in enumerate(flatten_steps(steps, self.syntax.step_lists)):
             if not isinstance(step, dict) or not isinstance(step.get("with"), dict):
                 continue
             action = self.syntax.action(step.get("uses"))

@@ -11,6 +11,7 @@ from postmono.pathgates import DORNY, VETO, FilterAction, GateSources, GateSynta
 from postmono.pathgates.checks import Finding, GateChecks, GateInputs
 from postmono.pathgates.command import EXIT_FINDINGS, RepoFiles
 from postmono.pathgates.settings import CHECKS, DEFAULT_WORKFLOWS, FILTER_COVERAGE, GateSettings, GateSettingsReader
+from postmono.pathgates.sparse import SparseEntry, SparsePattern
 from tests.helpers import git
 
 LABELS = ["[admit] paths", "[units] glob"]
@@ -426,7 +427,10 @@ def test_gates_passes_on_a_repo_whose_gates_hold(tmp_path: Path, capsys: pytest.
     files[".github/workflows/ci.yml"] = files[".github/workflows/ci.yml"].replace("crates/app/**", "crates/**")
     files[".github/workflows/ci.yml"] = files[".github/workflows/ci.yml"].replace("- '!crates/dep/**'", "")
     assert run_gates(gates_repo(tmp_path, files=files)) == 0
-    assert capsys.readouterr().out == "postmono gates: no findings (dead_globs, crate_closure, filter_coverage)\n"
+    assert (
+        capsys.readouterr().out
+        == "postmono gates: no findings (dead_globs, crate_closure, filter_coverage, sparse_anchors)\n"
+    )
 
 
 DEPOT_WORKFLOW = """
@@ -631,3 +635,109 @@ def test_gates_refuses_a_cargo_manifest_it_cannot_parse(tmp_path: Path, capsys: 
     root = gates_repo(tmp_path, files={**REPO_FILES, "crates/dep/Cargo.toml": "[package\n"})
     assert run_gates(root) == EXIT_NO_PLAN
     assert "cannot parse crates/dep/Cargo.toml" in capsys.readouterr().err
+
+
+SPARSE_TRACKED = [
+    CI,
+    ".github/actions/build/action.yml",
+    "package.json",
+    "proto/events.proto",
+    "proto/README.md",
+    "app/proto/events_pb2.py",
+    "app/docs/guide.md",
+    "lib/docs/api.md",
+    "lib/main.py",
+]
+
+
+def sparse_findings(steps: list[object], checks: list[str], actions: dict[str, object] | None = None) -> list[Finding]:
+    read = settings({"checks": checks, "step_lists": ["parallel"]})
+    inputs = GateInputs(
+        settings=read,
+        tracked=TrackedPaths(SPARSE_TRACKED),
+        sources=GateSources(
+            {CI: {"on": "pull_request", "jobs": {"build": {"steps": steps}}}},
+            actions or {},
+            read.syntax(json.loads, FILES.get),
+        ),
+        policy_source="postmono.toml",
+        policy_globs=(),
+        glob_files={},
+        manifests={},
+    )
+    return GateChecks(inputs).findings()
+
+
+def checkout(sparse: object, **inputs: object) -> dict[str, object]:
+    return {"uses": "actions/checkout@v6", "with": {"sparse-checkout": sparse, **inputs}}
+
+
+def test_dead_globs_read_each_sparse_set_entry_as_git_anchors_it() -> None:
+    # Cone mode, the action's default, reads each entry as a directory from the root. Without it an entry with a
+    # leading or middle slash starts at the root, one without matches at any depth and so is never dead.
+    steps = [
+        checkout("gone\nlib"),
+        {
+            "parallel": [
+                checkout(
+                    "/*\n!/*/\n/lib/\n/old/\nold.cfg\n!/gone/\n/${{ inputs.dir }}/",
+                    **{"sparse-checkout-cone-mode": False},
+                )
+            ]
+        },
+        checkout("missing/", repository="example/tools"),
+        checkout("/also-missing/", repository="${{ github.repository }}", **{"sparse-checkout-cone-mode": "false"}),
+    ]
+    action = {
+        "runs": {
+            "using": "composite",
+            "steps": [checkout(["lib/main.py", "lib/moved.py"], **{"sparse-checkout-cone-mode": False})],
+        }
+    }
+    findings = sparse_findings(steps, ["dead_globs"], {".github/actions/build/action.yml": action})
+    assert [(finding.source, finding.location, finding.message.split(",")[0]) for finding in findings] == [
+        (CI, "job 'build' step[0] sparse-checkout", "'gone' anchors on 'gone'"),
+        (CI, "job 'build' step[1] sparse-checkout", "'old' anchors on 'old'"),
+        (CI, "job 'build' step[3] sparse-checkout", "'also-missing' anchors on 'also-missing'"),
+        (".github/actions/build/action.yml", "step[0] sparse-checkout", "'lib/moved.py' anchors on 'lib/moved.py'"),
+    ]
+
+
+def test_sparse_anchors_report_an_entry_that_checks_out_paths_below_the_root() -> None:
+    no_cone = {"sparse-checkout-cone-mode": False}
+    steps = [
+        # `proto/` checks out app/proto/ as well. `package.json` matches the root file only, and `docs/` matches only
+        # below the root, but a later negation takes lib/docs back out, which leaves app/docs.
+        checkout("proto/\npackage.json\ndocs/\n!/lib/docs/", **no_cone),
+        # A directory-only entry does not match a file of that name, and `**/` states every depth on purpose.
+        checkout("main.py/\n**/proto/", **no_cone),
+        # Cone mode reads every entry from the root.
+        checkout("proto"),
+    ]
+    findings = sparse_findings(steps, ["sparse_anchors"])
+    assert [finding.message for finding in findings] == [
+        "'proto/' has no leading or middle slash, so git matches it at any depth and checks out a tracked path below "
+        "the root, such as app/proto/events_pb2.py; write '/proto/' for the root only, or '**/proto/' for every depth",
+        "'docs/' has no leading or middle slash, so git matches it at any depth and checks out a tracked path below "
+        "the root, such as app/docs/guide.md; write '/docs/' for the root only, or '**/docs/' for every depth",
+    ]
+    assert {finding.location for finding in findings} == {"job 'build' step[0] sparse-checkout"}
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path", "matches"),
+    [
+        ("/proto/", "proto/events.proto", True),
+        ("/proto/", "app/proto/events_pb2.py", False),
+        ("proto", "app/proto/events_pb2.py", True),
+        ("proto/", "proto", False),
+        ("/lib/*.py", "lib/main.py", True),
+        ("/lib/*.py", "lib/docs/main.py", False),
+        ("/**/docs/", "lib/docs/api.md", True),
+        ("/lib/[!m]*", "lib/main.py", False),
+        ("*.md", "lib/docs/api.md", True),
+    ],
+)
+def test_a_sparse_pattern_matches_as_git_reads_a_gitignore_pattern(pattern: str, path: str, matches: bool) -> None:
+    entry = SparseEntry(CI, "step", pattern, cone=False)
+    assert SparsePattern(entry).matches(path) is matches

@@ -1,8 +1,10 @@
 """Runs the path gate checks that `[gates]` turns on, over values the shell read, and says what each finding means.
 
-- `dead_globs`: every glob of the CI files, of the policy and of the `[[gates.globs]]` files anchors on a tracked path.
+- `dead_globs`: every glob of the CI files, sparse set entries included, of the policy and of the `[[gates.globs]]`
+  files anchors on a tracked path.
 - `crate_closure`: a gate that names a Cargo crate starts for the local crates it depends on.
 - `filter_coverage`: the paths-filter outputs a `[[gates.coverage]]` rule names start every file its policy globs admit.
+- `sparse_anchors`: a sparse set entry without a leading or middle slash checks out no tracked path below the root.
 """
 
 from collections.abc import Mapping
@@ -13,8 +15,17 @@ from postmono.pathgates.coverage import FilterCoverage
 from postmono.pathgates.dead_globs import DeadGlob, DeadGlobs, UnreadableGlob
 from postmono.pathgates.expressions import ExpressionError
 from postmono.pathgates.gates import CHANGE_TYPES, FilterOutput, PathGlob
-from postmono.pathgates.settings import CRATE_CLOSURE, DEAD_GLOBS, FILTER_COVERAGE, CoverageRule, GateSettings, GlobFile
+from postmono.pathgates.settings import (
+    CRATE_CLOSURE,
+    DEAD_GLOBS,
+    FILTER_COVERAGE,
+    SPARSE_ANCHORS,
+    CoverageRule,
+    GateSettings,
+    GlobFile,
+)
 from postmono.pathgates.sources import GateSources
+from postmono.pathgates.sparse import LooseEntry, SparseAnchors
 from postmono.pathgates.tracked import TrackedPaths
 from postmono.readers.cargo import CargoManifests
 
@@ -215,8 +226,31 @@ class GateChecks:
                     findings.append(Finding(FILTER_COVERAGE, rule.workflow, location, message))
         return findings
 
+    @staticmethod
+    def _loose_message(loose: LooseEntry) -> str:
+        body = loose.entry.body.strip("/")
+        more = f"{loose.nested} tracked paths below the root" if loose.nested > 1 else "a tracked path below the root"
+        return (
+            f"'{loose.entry.pattern}' has no leading or middle slash, so git matches it at any depth and checks out "
+            f"{more}, such as {loose.example}; write '/{loose.entry.body}' for the root only, or "
+            f"'**/{body}{'/' if loose.entry.directory_only else ''}' for every depth"
+        )
+
+    def sparse_anchors(self) -> list[Finding]:
+        anchors = SparseAnchors(self.inputs.tracked)
+        return [
+            Finding(SPARSE_ANCHORS, loose.entry.source, loose.entry.location, self._loose_message(loose))
+            for checkout in self.inputs.sources.sparse_checkouts()
+            for loose in anchors.findings(checkout)
+        ]
+
     def findings(self) -> list[Finding]:
         """The findings of every check `[gates] checks` turns on, in the order of `CHECKS`, each once."""
-        runs = {DEAD_GLOBS: self.dead_globs, CRATE_CLOSURE: self.crate_closure, FILTER_COVERAGE: self.filter_coverage}
+        runs = {
+            DEAD_GLOBS: self.dead_globs,
+            CRATE_CLOSURE: self.crate_closure,
+            FILTER_COVERAGE: self.filter_coverage,
+            SPARSE_ANCHORS: self.sparse_anchors,
+        }
         found = [finding for check in self.inputs.settings.checks for finding in runs[check]()]
         return list(dict.fromkeys(found))
