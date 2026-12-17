@@ -20,6 +20,8 @@ DORNY_USES = "dorny/paths-filter"
 QUANTIFIER_INPUT = "predicate-quantifier"
 FILTERS_INPUT = "filters"
 TRIGGER_PATH_KEYS = ("paths", "paths-ignore")
+# The event whose trigger a sparse rule reads with `trigger = true`: the one that runs the job for a change.
+PULL_REQUEST = "pull_request"
 
 # Parses YAML text. Returns None for text it cannot read.
 YamlLoader = Callable[[str], object]
@@ -233,6 +235,7 @@ class WorkflowReader:
         self.workflow = workflow if isinstance(workflow, dict) else {}
         self.steps = FilterStepReader(source, syntax)
         self.checkouts = CheckoutReader(source, syntax.step_lists)
+        self.step_lists = syntax.step_lists
         self._filter_steps: list[FilterStep] | None = None
 
     def events(self) -> dict[str, object]:
@@ -265,6 +268,32 @@ class WorkflowReader:
         return [
             checkout for name, job in self.jobs().items() for checkout in self.checkouts.read(job.get("steps"), name)
         ]
+
+    def job_sparse_checkouts(self, job: str) -> list[SparseCheckout]:
+        """The sparse set of every checkout step of this repository in one job."""
+        return self.checkouts.read(self.jobs().get(job, {}).get("steps"), job)
+
+    def local_actions(self, job: str) -> list[str]:
+        """The repo directory of each local action the job runs, as a step's `uses: ./<directory>` names it. The job
+        reads the action's files to run it, so a sparse set must check them out."""
+        found: list[str] = []
+        for located in located_steps(self.jobs().get(job, {}).get("steps"), job, self.step_lists):
+            uses = located.step.get("uses")
+            directory = uses.removeprefix("./").strip("/") if isinstance(uses, str) and uses.startswith("./") else ""
+            if directory:
+                found.append(directory)
+        return list(dict.fromkeys(found))
+
+    def trigger_paths(self, event: str) -> TriggerPaths | None:
+        """The `paths` and `paths-ignore` of the event's trigger, or None when the workflow does not run on the event.
+        A trigger without either starts for every path."""
+        events = self.events()
+        if event not in events:
+            return None
+        settings = events[event]
+        if not isinstance(settings, dict):
+            return TriggerPaths()
+        return TriggerPaths(_strings(settings.get("paths")), _strings(settings.get("paths-ignore")))
 
     def job_filters(self, job: str) -> dict[str, FilterOutput] | None:
         """The outputs of the job's paths-filter steps, a later step's output over an earlier one of the same name.

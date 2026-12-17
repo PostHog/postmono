@@ -27,9 +27,18 @@ from postmono.pathgates.gates import (
     PathGlob,
     TriggerPaths,
 )
-from postmono.pathgates.settings import CHECKS, CoverageRule, GateSettings, GateSettingsReader, GlobFile
+from postmono.pathgates.settings import CHECKS, CoverageRule, GateSettings, GateSettingsReader, GlobFile, SparseRule
 from postmono.pathgates.sources import GateSources
-from postmono.pathgates.sparse import CheckoutReader, LooseEntry, SparseCheckout, SparseEntry, SparseIndex
+from postmono.pathgates.sparse import (
+    CheckoutReader,
+    LooseEntry,
+    SparseCheckout,
+    SparseCoverage,
+    SparseEntry,
+    SparseIndex,
+    UnstartedEntry,
+)
+from postmono.pathgates.sparse_suggestion import SparseSuggestion, SuggestedEntry
 from postmono.pathgates.tracked import TrackedPaths
 from postmono.pathgates.workflows import (
     DORNY,
@@ -87,12 +96,17 @@ __all__ = [
     "PicomatchGlob",
     "RustGlob",
     "SparseCheckout",
+    "SparseCoverage",
     "SparseEntry",
     "SparseIndex",
+    "SparseRule",
+    "SparseSuggestion",
     "StepOutput",
+    "SuggestedEntry",
     "TrackedPaths",
     "TriggerPaths",
     "UnreadableGlob",
+    "UnstartedEntry",
     "WorkflowReader",
     "anchor",
     "is_negated",

@@ -12,10 +12,12 @@ An entry with a `${{ }}` expression, and a step that checks out another reposito
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from postmono.pathgates.gates import PathGlob
+from postmono.globs import GlobSet
+from postmono.pathgates.gates import PathGate, PathGlob
 from postmono.pathgates.steps import located_steps
 from postmono.pathgates.tracked import TrackedPaths
 
@@ -316,3 +318,52 @@ class SparseIndex:
             if loose:
                 found.append(LooseEntry(entry, len(loose), loose[0]))
         return found
+
+
+@dataclass(frozen=True)
+class UnstartedEntry:
+    """An entry through which a job checks out tracked files whose change does not start the job: how many, and the
+    first."""
+
+    entry: SparseEntry
+    count: int
+    example: str
+
+
+class SparseCoverage:
+    """Finds the tracked files a job checks out whose change does not start it.
+
+    A gate says when a job runs and the sparse set says what it reads. Both state one fact by hand, and they drift: a
+    file the job reads but whose change does not start it can break the job, or change what it does, with no run to
+    show it.
+    """
+
+    def __init__(self, tracked: TrackedPaths) -> None:
+        self.tracked = tracked
+
+    @staticmethod
+    def _deciding(sets: list[NonConeSet], path: str) -> SparsePattern | None:
+        """The entry that checks the path out in the first set that does, or None when no set checks it out."""
+        for sparse_set in sets:
+            decided = sparse_set.deciding(path)
+            if decided is not None and not decided.entry.negated:
+                return decided
+        return None
+
+    def unstarted(
+        self, checkouts: Sequence[SparseCheckout], gates: Sequence[PathGate], tooling: GlobSet
+    ) -> list[UnstartedEntry]:
+        """The entries of the job's non-cone `checkouts` through which it checks out a tracked file that `tooling`
+        does not admit and that no gate of `gates` starts for, for a modification. A file one of the sets checks out
+        is checked out, and the entry that decides it there is the one reported."""
+        sets = [NonConeSet([SparsePattern(entry) for entry in checkout.entries]) for checkout in checkouts]
+        files: dict[SparseEntry, list[str]] = {}
+        for path in self.tracked.files:
+            decided = self._deciding(sets, path)
+            if decided is None or tooling.match(path):
+                continue
+            if any(gate.fires(path) for gate in gates):
+                continue
+            files.setdefault(decided.entry, []).append(path)
+        entries = dict.fromkeys(entry for checkout in checkouts for entry in checkout.entries if entry in files)
+        return [UnstartedEntry(entry, len(files[entry]), files[entry][0]) for entry in entries]

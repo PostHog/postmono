@@ -16,6 +16,7 @@ from postmono.lanes_model import LaneModelReader
 from postmono.pathgates.checks import Finding, GateChecks, GateInputs
 from postmono.pathgates.settings import CRATE_CLOSURE, GateSettings, GateSettingsReader
 from postmono.pathgates.sources import GateSources
+from postmono.pathgates.sparse_suggestion import SparseSuggestion
 from postmono.pathgates.tracked import TrackedPaths
 from postmono.readers.cargo import CargoManifests
 
@@ -314,6 +315,32 @@ class GatesCommand:
             out.write(json.dumps({"inputs": paths}, indent=2) + "\n")
         else:
             out.write("".join(f"{path}\n" for path in paths))
+        return 0
+
+    def suggest_sparse(self, target: str, out: TextIO, as_json: bool) -> int:
+        """Prints a non-cone sparse set for the job `<workflow>:<job>` names, from the gate its `[[gates.sparse]]` rule
+        names, so a job that adopts the check can start from a set that holds."""
+        workflow, _, job = target.rpartition(":")
+        if not workflow or not job:
+            raise ConfigError(
+                f"--sparse takes <workflow>:<job>, such as .github/workflows/ci.yml:build, not {target!r}"
+            )
+        inputs = self.inputs()
+        rule = next((rule for rule in inputs.settings.sparse if (rule.workflow, rule.job) == (workflow, job)), None)
+        if rule is None:
+            raise ConfigError(
+                f"[gates] has no [[gates.sparse]] rule for job '{job}' of {workflow}; add one that names the gate "
+                "that starts the job"
+            )
+        gates, problems = GateChecks(inputs).sparse_gates(rule)
+        if problems:
+            raise ConfigError(f"the [[gates.sparse]] rule for job '{job}' of {workflow} {'; '.join(problems)}")
+        actions = inputs.sources.workflows[workflow].local_actions(job)
+        lines = SparseSuggestion(gates, rule.tooling, actions).lines()
+        if as_json:
+            out.write(json.dumps({"workflow": workflow, "job": job, "entries": lines}, indent=2) + "\n")
+        else:
+            out.write("".join(f"{line}\n" for line in lines))
         return 0
 
     def run(self, out: TextIO, as_json: bool, warn_only: bool) -> int:

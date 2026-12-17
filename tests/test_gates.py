@@ -8,7 +8,19 @@ import pytest
 
 from postmono.cli import EXIT_NO_PLAN, Cli
 from postmono.config import ConfigError
-from postmono.pathgates import DORNY, VETO, FilterAction, GateSources, GateSyntax, TrackedPaths
+from postmono.pathgates import (
+    DORNY,
+    SOME,
+    VETO,
+    FilterAction,
+    FilterOutput,
+    GateSources,
+    GateSyntax,
+    PathGate,
+    SparseSuggestion,
+    TrackedPaths,
+    TriggerPaths,
+)
 from postmono.pathgates.checks import Finding, GateChecks, GateInputs
 from postmono.pathgates.command import EXIT_FINDINGS, RepoFiles
 from postmono.pathgates.settings import CHECKS, DEFAULT_WORKFLOWS, FILTER_COVERAGE, GateSettings, GateSettingsReader
@@ -45,6 +57,7 @@ def test_settings_keep_the_repo_filter_actions_first_and_add_dorny_once() -> Non
 
 
 COVERAGE_ROW = {"workflow": "ci.yml", "job": "changes", "outputs": ["backend"], "covers": ["[admit] paths"]}
+SPARSE_ROW = {"workflow": "ci.yml", "job": "build", "filter_job": "changes", "outputs": ["backend"]}
 
 
 @pytest.mark.parametrize(
@@ -64,6 +77,12 @@ COVERAGE_ROW = {"workflow": "ci.yml", "job": "changes", "outputs": ["backend"], 
         ({"coverage": [{**COVERAGE_ROW, "covers": []}]}, "names neither covers nor paths"),
         ({"coverage": [{**COVERAGE_ROW, "outputs": []}]}, "names no output in outputs or job_outputs"),
         ({"coverage": [{**COVERAGE_ROW, "output": ["x"]}]}, "has unknown keys output"),
+        ({"sparse": [{"workflow": "ci.yml", "job": "build"}]}, "names no gate; set outputs, job_outputs or trigger"),
+        ({"sparse": [{**SPARSE_ROW, "outputs": [], "trigger": True}]}, "names filter_job, but no output of it"),
+        ({"sparse": [{**SPARSE_ROW, "trigger": "yes"}]}, "trigger must be true or false"),
+        ({"sparse": [{**SPARSE_ROW, "tooling": ["../x/**"]}]}, "names '../x/**', which is no relative path"),
+        ({"sparse": [{**SPARSE_ROW, "tools": ["x"]}]}, "[[gates.sparse]] 0 has unknown keys tools"),
+        ({"sparse": [SPARSE_ROW, {**SPARSE_ROW, "outputs": ["docs"]}]}, "1 names job 'build' of ci.yml again"),
     ],
     ids=[
         "misspelled-key",
@@ -80,6 +99,12 @@ COVERAGE_ROW = {"workflow": "ci.yml", "job": "changes", "outputs": ["backend"], 
         "coverage-checks-nothing",
         "coverage-without-outputs",
         "coverage-misspelled-key",
+        "sparse-without-gate",
+        "sparse-filter-job-without-output",
+        "sparse-trigger-not-a-boolean",
+        "sparse-tooling-leaves-the-repo",
+        "sparse-misspelled-key",
+        "sparse-job-twice",
     ],
 )
 def test_settings_refuse_what_they_cannot_honor(gates: dict[str, Any], error: str) -> None:
@@ -430,7 +455,7 @@ def test_gates_passes_on_a_repo_whose_gates_hold(tmp_path: Path, capsys: pytest.
     assert run_gates(gates_repo(tmp_path, files=files)) == 0
     assert (
         capsys.readouterr().out
-        == "postmono gates: no findings (dead_globs, crate_closure, filter_coverage, sparse_anchors)\n"
+        == "postmono gates: no findings (dead_globs, crate_closure, filter_coverage, sparse_anchors, sparse_coverage)\n"
     )
 
 
@@ -781,3 +806,320 @@ def test_a_non_cone_set_checks_out_what_git_checks_out(tmp_path: Path, sparse: s
     entries = [SparseEntry(CI, "step", line, cone=False) for line in sparse.splitlines()]
     sparse_set = NonConeSet([SparsePattern(entry) for entry in entries])
     assert sorted(path for path in GIT_TREE if sparse_set.checks_out(path)) == by_git
+
+
+NO_CONE = {"sparse-checkout-cone-mode": False}
+BUILD_SPARSE = "/lib/\n/proto/\n/.github/actions/\n/package.json"
+# `every` makes the negation take lib/docs out, where the default `some` would add every other path.
+CHANGES_JOB = {
+    "outputs": {"run": "${{ steps.filter.outputs.backend == 'true' }}"},
+    "steps": [
+        {
+            "uses": "dorny/paths-filter@v3",
+            "id": "filter",
+            "with": {"predicate-quantifier": "every", "filters": '{"backend": ["lib/**", "!lib/docs/**"]}'},
+        }
+    ],
+}
+
+
+def sparse_coverage_findings(
+    row: dict[str, Any], build: list[object] | None = None, on: object = None
+) -> list[tuple[str, str]]:
+    """The location and message of each sparse_coverage finding for one `[[gates.sparse]]` row."""
+    trigger = on if on is not None else {"pull_request": {"paths": ["proto/**", "package.json"]}}
+    steps = build if build is not None else [checkout(BUILD_SPARSE, **NO_CONE), {"uses": "./.github/actions/build"}]
+    workflow = {"on": trigger, "jobs": {"changes": CHANGES_JOB, "build": {"steps": steps}}}
+    read = settings({"checks": ["sparse_coverage"], "sparse": [{**row, "workflow": CI}]})
+    inputs = GateInputs(
+        settings=read,
+        tracked=TrackedPaths(SPARSE_TRACKED),
+        sources=GateSources({CI: workflow}, {}, read.syntax(json.loads, FILES.get)),
+        policy_source="postmono.toml",
+        policy_globs=(),
+        glob_files={},
+        manifests={},
+    )
+    return [(finding.location, finding.message) for finding in GateChecks(inputs).findings()]
+
+
+SPARSE_AT = "job 'build' step[0] sparse-checkout"
+UNSTARTED_LIB = (
+    SPARSE_AT,
+    "'/lib/' checks out a tracked file that does not start the job, such as lib/docs/api.md; add it to the gate, or "
+    "list it under tooling",
+)
+UNSTARTED_PROTO = (
+    SPARSE_AT,
+    "'/proto/' checks out 2 tracked files that do not start the job, such as proto/README.md; add them to the gate, "
+    "or list them under tooling",
+)
+UNSTARTED_PACKAGE = (
+    SPARSE_AT,
+    "'/package.json' checks out a tracked file that does not start the job, such as package.json; add it to the "
+    "gate, or list it under tooling",
+)
+
+
+def test_sparse_coverage_reports_each_entry_that_checks_out_files_that_do_not_start_the_job() -> None:
+    tooling = {**SPARSE_ROW, "tooling": [".github/actions/**"]}
+    assert sparse_coverage_findings(tooling) == [UNSTARTED_LIB, UNSTARTED_PROTO, UNSTARTED_PACKAGE]
+    # Without tooling the local action the job runs needs a gate too.
+    assert sparse_coverage_findings(SPARSE_ROW)[2] == (
+        SPARSE_AT,
+        "'/.github/actions/' checks out a tracked file that does not start the job, such as "
+        ".github/actions/build/action.yml; add it to the gate, or list it under tooling",
+    )
+    # A job output reads as the filter outputs it reads.
+    by_job_output = {**tooling, "outputs": [], "job_outputs": ["run"]}
+    assert sparse_coverage_findings(by_job_output) == [UNSTARTED_LIB, UNSTARTED_PROTO, UNSTARTED_PACKAGE]
+    # The workflow's own trigger starts the job for proto/ and package.json, and one gate that starts is enough.
+    assert sparse_coverage_findings({**tooling, "trigger": True}) == [UNSTARTED_LIB]
+    # A trigger without path lists starts for every path.
+    assert sparse_coverage_findings({**tooling, "trigger": True}, on="pull_request") == []
+
+
+def test_sparse_coverage_reads_the_union_of_the_jobs_sparse_sets() -> None:
+    # The second set takes lib/docs out, but the first still checks it out, so the job reads it.
+    build = [checkout("/lib/", **NO_CONE), checkout("/lib/\n!/lib/docs/\n/proto/", **NO_CONE)]
+    assert sparse_coverage_findings(SPARSE_ROW, build) == [
+        UNSTARTED_LIB,
+        ("job 'build' step[1] sparse-checkout", UNSTARTED_PROTO[1]),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("row", "build", "on", "finding"),
+    [
+        (
+            SPARSE_ROW,
+            [checkout("/lib/", **NO_CONE), checkout("lib")],
+            None,
+            (
+                "job 'build' step[1] sparse-checkout",
+                "is in cone mode, which checks out every file at the root, so the job reads files that do not start "
+                "it; set sparse-checkout-cone-mode: false to check the set",
+            ),
+        ),
+        # Without filter_job the outputs are those of the job itself.
+        (
+            {"job": "changes", "outputs": ["backend"]},
+            None,
+            None,
+            (
+                "job 'changes' sparse-checkout",
+                "has no sparse checkout of this repository, so the rule checks nothing; drop the rule",
+            ),
+        ),
+        (
+            {**SPARSE_ROW, "job": "deploy"},
+            None,
+            None,
+            ("job 'deploy' sparse-checkout", "names job 'deploy', which the workflow does not have"),
+        ),
+        (
+            {**SPARSE_ROW, "filter_job": "build"},
+            None,
+            None,
+            ("job 'build' sparse-checkout", "names job 'build', which has no paths-filter step"),
+        ),
+        (
+            {**SPARSE_ROW, "outputs": ["frontend"]},
+            None,
+            None,
+            ("job 'build' sparse-checkout", "names output 'frontend', which no paths-filter step of job 'changes' has"),
+        ),
+        (
+            {**SPARSE_ROW, "trigger": True},
+            None,
+            "push",
+            ("job 'build' sparse-checkout", "sets trigger, but the workflow does not run on pull_request"),
+        ),
+    ],
+    ids=["cone-mode", "no-sparse-checkout", "job-gone", "filter-job-without-filter", "output-gone", "no-trigger"],
+)
+def test_sparse_coverage_reports_a_rule_it_cannot_check(
+    row: dict[str, Any], build: list[object] | None, on: object, finding: tuple[str, str]
+) -> None:
+    assert sparse_coverage_findings(row, build, on) == [finding]
+
+
+def test_sparse_coverage_reports_a_rule_that_names_no_workflow() -> None:
+    inputs = gate_inputs({"checks": ["sparse_coverage"], "sparse": [{**SPARSE_ROW, "workflow": "gone.yml"}]})
+    assert [finding.message for finding in GateChecks(inputs).findings()] == [
+        "names no workflow that [gates] workflows reads"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("gates", "tooling", "actions", "lines"),
+    [
+        (
+            [FilterOutput(["lib/**", "src/{a,b}/*.py", "pkg/[ab]/**", "!lib/docs/**"], VETO)],
+            [".github/actions/**", "ci/[ab].sh", "!.github/actions/old/**"],
+            [".github/actions/build", ".github/actions"],
+            [
+                "/.github/actions/",
+                "# check: the policy reads 'ci/[ab].sh' otherwise than git; its classes differ",
+                "/ci/[ab].sh",
+                "/lib/",
+                "/src/a/*.py",
+                "/src/b/*.py",
+                "# check: picomatch reads 'pkg/[ab]/**' otherwise than git; its classes, groups and braces differ",
+                "/pkg/[ab]/",
+                "/.github/actions/build/",
+                "!/lib/docs/",
+                "# check: the gate may start files that this removes",
+                "!/.github/actions/old/",
+            ],
+        ),
+        (
+            [FilterOutput(["lib/**", "!lib/x.py"], SOME), TriggerPaths(["docs/*.md?", "lib/**.py"], ["docs/old/**"])],
+            [],
+            [],
+            [
+                "/lib/",
+                "# check: GitHub reads 'docs/*.md?' otherwise than git; its ?, + and [ and a ** inside a segment differ",
+                "/docs/*.md?",
+                "# check: GitHub reads 'lib/**.py' otherwise than git; its ?, + and [ and a ** inside a segment differ",
+                "/lib/**.py",
+                "# check: under the some quantifier this entry adds every other path",
+                "!/lib/x.py",
+                "# check: another gate of the job may start files that this removes",
+                "!/docs/old/",
+            ],
+        ),
+        (
+            [TriggerPaths(["lib/**", "!lib/a/**", "lib/a/b/**", "!lib/c.py"], ["!docs/**", "lib/d/**"])],
+            [],
+            [],
+            [
+                "/lib/",
+                "/lib/a/b/",
+                "# check: a later glob in paths adds paths back",
+                "!/lib/a/",
+                "!/lib/c.py",
+                "# check: a ! glob in paths-ignore adds paths back",
+                "!/lib/d/",
+            ],
+        ),
+        ([TriggerPaths([], ["docs/**"])], [], [], ["/*", "!/docs/"]),
+    ],
+    ids=["veto-output", "some-output-and-trigger", "trigger-order", "trigger-ignores-only"],
+)
+def test_sparse_suggestion_translates_what_git_reads_alike_and_marks_the_rest(
+    gates: list[PathGate], tooling: list[str], actions: list[str], lines: list[str]
+) -> None:
+    assert SparseSuggestion(gates, tooling, actions).lines() == lines
+
+
+SPARSE_WORKFLOW = """
+    on: pull_request
+    jobs:
+      changes:
+        steps:
+          - uses: ./.github/actions/paths-filter
+            id: filter
+            with:
+              filters: |
+                backend:
+                  - 'lib/**'
+                  - 'crates/{app,dep}/src/**'
+                  - '!crates/dep/src/skip.rs'
+      build:
+        needs: changes
+        steps:
+          - uses: actions/checkout@v6
+            with:
+              sparse-checkout-cone-mode: false
+              sparse-checkout: |
+                SPARSE
+          - uses: ./.github/actions/setup
+"""
+SPARSE_FILES = {
+    ".github/workflows/ci.yml": SPARSE_WORKFLOW,
+    ".github/actions/paths-filter/action.yml": "runs:\n  using: node20\n  main: index.js\n",
+    ".github/actions/setup/action.yml": "runs:\n  using: composite\n  steps: []\n",
+    "pyproject.toml": "",
+    "lib/api.py": "",
+    "lib/sub/x.py": "",
+    "apps/alpha/main.py": "",
+    "crates/app/src/main.rs": "",
+    "crates/dep/src/lib.rs": "",
+    "crates/dep/src/skip.rs": "",
+}
+SPARSE_GATES = """
+[gates]
+checks = ["sparse_coverage"]
+filters = [{ uses = "./.github/actions/paths-filter", quantifier = "veto" }]
+
+[[gates.sparse]]
+workflow = ".github/workflows/ci.yml"
+job = "build"
+filter_job = "changes"
+outputs = ["backend"]
+tooling = ["pyproject.toml", ".github/actions/setup/action.yml"]
+"""
+
+
+def test_gates_suggests_a_sparse_set_that_git_checks_out_as_the_gate_starts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = gates_repo(tmp_path / "repo", gates=SPARSE_GATES, files=SPARSE_FILES)
+    git(root, "commit", "-qm", "tree")
+    assert run_gates(root, "--sparse", ".github/workflows/ci.yml:build", "--json") == 0
+    suggested = json.loads(capsys.readouterr().out)
+    # The tooling, the gate's includes, the local action the job runs, then the gate's negation.
+    entries = ["/pyproject.toml", "/.github/actions/setup/action.yml", "/lib/", "/crates/app/src/", "/crates/dep/src/"]
+    assert suggested == {
+        "workflow": ".github/workflows/ci.yml",
+        "job": "build",
+        "entries": [*entries, "/.github/actions/setup/", "!/crates/dep/src/skip.rs"],
+    }
+    git(tmp_path, "clone", "-q", "--no-checkout", str(root), "clone")
+    subprocess.run(
+        ["git", "sparse-checkout", "set", "--no-cone", "--stdin"],
+        cwd=tmp_path / "clone",
+        input="\n".join(suggested["entries"]),
+        text=True,
+        check=True,
+        capture_output=True,
+    )
+    git(tmp_path / "clone", "checkout", "-q")
+    tracked = git(root, "ls-files").splitlines()
+    gate = FilterOutput(["lib/**", "crates/{app,dep}/src/**", "!crates/dep/src/skip.rs"], VETO)
+    started = [path for path in tracked if gate.fires(path)]
+    assert started and all((tmp_path / "clone" / path).is_file() for path in started)
+    assert not (tmp_path / "clone" / "apps/alpha/main.py").exists()
+    # The suggested set, written into the workflow, passes the check.
+    workflow = SPARSE_WORKFLOW.replace("SPARSE", "\n                ".join(suggested["entries"]))
+    (root / ".github/workflows/ci.yml").write_text(textwrap.dedent(workflow))
+    assert run_gates(root) == 0
+    capsys.readouterr()
+    # A set of every path also checks out the CI files, apps/, the policy and the file the gate leaves out.
+    (root / ".github/workflows/ci.yml").write_text(textwrap.dedent(SPARSE_WORKFLOW.replace("SPARSE", "/*")))
+    assert run_gates(root) == EXIT_FINDINGS
+    assert capsys.readouterr().out.splitlines()[0] == (
+        ".github/workflows/ci.yml: job 'build' step[0] sparse-checkout: '/*' checks out 5 tracked files that do not "
+        "start the job, such as .github/actions/paths-filter/action.yml; add them to the gate, or list them under "
+        "tooling"
+    )
+
+
+@pytest.mark.parametrize(
+    ("target", "error"),
+    [
+        (
+            ".github/workflows/ci.yml:deploy",
+            "has no [[gates.sparse]] rule for job 'deploy' of .github/workflows/ci.yml",
+        ),
+        ("build", "--sparse takes <workflow>:<job>"),
+    ],
+    ids=["no-rule", "no-workflow"],
+)
+def test_gates_suggests_a_sparse_set_only_for_a_job_with_a_rule(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], target: str, error: str
+) -> None:
+    root = gates_repo(tmp_path, gates=SPARSE_GATES, files=SPARSE_FILES)
+    assert run_gates(root, "--sparse", target) == EXIT_NO_PLAN
+    assert error in capsys.readouterr().err
