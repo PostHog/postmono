@@ -11,6 +11,13 @@ and without a usable graph every target is `uncertain`. The key is refused on ot
 `[units] independent`, and in a policy with no graph evidence source. A reach source without it plans what it did.
 See [Reach evidence](REFERENCE.md#reach-evidence).
 
+**`CargoBuild` paths match a .cargo config that a change deletes or adds.** The reader listed the tracked
+`.cargo/config.toml` and `.cargo/config` files above each crate. A pull request that deleted one, or added one where
+none was, left no listed path to match, so a plan built from those paths could run nothing for a change that alters
+the build. Cargo also reads the configs above the directory it runs in, which the checkout does not show. The paths now
+end with `**/.cargo/config*` in place of the tracked files, and the reader still refuses a tracked config above a crate
+that it cannot follow.
+
 **`postmono.readers` reads the formats an adapter builds its policy from.** An adapter that builds the policy from the
 repo had to keep its own readers for formats many repos share, and PostHog's adapter kept copies of them: the
 checkout, pytest's config, the unit tree, Cargo builds, CI workflows as text and pnpm's lockfile. They now live here,
