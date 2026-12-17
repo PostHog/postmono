@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 **`postmono gates` reads the sparse sets of checkout steps.** A job's `sparse-checkout` list names the paths it
 checks out by hand, as a gate does, and nothing updates it when code moves. An entry that names the old path checks
