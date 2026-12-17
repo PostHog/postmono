@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 **A tree and a crate claim what their consumers claim.** The lanes of a proto tree and the binding lanes of a crate
 were lists in the policy: a repo stated which crate compiles a tree, which runtimes import its stubs, and which
