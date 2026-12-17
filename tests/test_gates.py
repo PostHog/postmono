@@ -8,6 +8,7 @@ import pytest
 
 from postmono.cli import EXIT_NO_PLAN, Cli
 from postmono.config import ConfigError
+from postmono.globs import GlobSet
 from postmono.pathgates import (
     DORNY,
     SOME,
@@ -24,7 +25,7 @@ from postmono.pathgates import (
 from postmono.pathgates.checks import Finding, GateChecks, GateInputs
 from postmono.pathgates.command import EXIT_FINDINGS, RepoFiles
 from postmono.pathgates.settings import CHECKS, DEFAULT_WORKFLOWS, FILTER_COVERAGE, GateSettings, GateSettingsReader
-from postmono.pathgates.sparse import NonConeSet, SparseEntry, SparsePattern
+from postmono.pathgates.sparse import NonConeSet, SparseCheckout, SparseCoverage, SparseEntry, SparsePattern
 from tests.helpers import git
 
 LABELS = ["[admit] paths", "[units] glob"]
@@ -1123,3 +1124,42 @@ def test_gates_suggests_a_sparse_set_only_for_a_job_with_a_rule(
     root = gates_repo(tmp_path, gates=SPARSE_GATES, files=SPARSE_FILES)
     assert run_gates(root, "--sparse", target) == EXIT_NO_PLAN
     assert error in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "sets",
+    [
+        # Each positive entry is anchored and starts with a literal directory, so only the files below them are walked.
+        ["/lib/*.py\n!/lib/docs/\n/package.json\n/lib/s[u]b/", "/app/proto/\n/lib/docs/api.md", "/{foo,bar}/"],
+        # An unanchored entry matches at any depth, so every file is walked.
+        ["/app/proto/", "docs/\n!/app/"],
+    ],
+    ids=["below-prefixes", "whole-tree"],
+)
+def test_sparse_coverage_walks_only_the_files_below_a_positive_entry_and_finds_what_a_full_walk_finds(
+    sets: list[str],
+) -> None:
+    tracked = TrackedPaths([*GIT_TREE, "package.json", "app/docs/guide.md", "lib/main.pyc"])
+    checkouts = [
+        SparseCheckout(
+            CI,
+            f"step[{index}]",
+            tuple(SparseEntry(CI, f"step[{index}]", line, cone=False) for line in text.splitlines()),
+            cone=False,
+        )
+        for index, text in enumerate(sets)
+    ]
+    gate = FilterOutput(["lib/main.py"], VETO)
+    by_walk: dict[SparseEntry, list[str]] = {}
+    non_cone = [NonConeSet([SparsePattern(entry) for entry in checkout.entries]) for checkout in checkouts]
+    for path in tracked.files:
+        decided = next(
+            (found for found in (one.deciding(path) for one in non_cone) if found and not found.entry.negated), None
+        )
+        if decided is not None and not gate.fires(path):
+            by_walk.setdefault(decided.entry, []).append(path)
+    found = SparseCoverage(tracked).unstarted(checkouts, [gate], GlobSet([]))
+    assert {(item.entry, item.count, item.example) for item in found} == {
+        (entry, len(paths), paths[0]) for entry, paths in by_walk.items()
+    }
+    assert found

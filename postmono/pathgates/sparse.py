@@ -342,6 +342,35 @@ class SparseCoverage:
         self.tracked = tracked
 
     @staticmethod
+    def _prefix(entry: SparseEntry) -> str:
+        """The literal directories in front of the entry's first segment with a special character, `""` for the whole
+        tree. A path the entry checks out, or a directory above it, starts with them, since only an anchored entry
+        matches from the root."""
+        body = entry.body.strip("/")
+        if not entry.anchored or body in ("", "."):
+            return ""
+        literal: list[str] = []
+        for segment in body.split("/"):
+            if any(character in segment for character in GIT_SPECIAL):
+                break
+            literal.append(segment)
+        return "/".join(literal)
+
+    def _candidates(self, checkouts: Sequence[SparseCheckout]) -> list[str]:
+        """The tracked files that a positive entry may check out, in order. Only a positive entry checks a path out,
+        so the files below no such entry's prefix need no walk, which on a large repo is most of them."""
+        prefixes = {self._prefix(entry) for checkout in checkouts for entry in checkout.entries if not entry.negated}
+        if "" in prefixes:
+            return self.tracked.files
+        files: set[str] = set()
+        for prefix in prefixes:
+            files.update(self.tracked.files_under(prefix))
+            # An entry that is all literal may name a file itself.
+            if self.tracked.is_file(prefix):
+                files.add(prefix)
+        return sorted(files)
+
+    @staticmethod
     def _deciding(sets: list[NonConeSet], path: str) -> SparsePattern | None:
         """The entry that checks the path out in the first set that does, or None when no set checks it out."""
         for sparse_set in sets:
@@ -358,7 +387,7 @@ class SparseCoverage:
         is checked out, and the entry that decides it there is the one reported."""
         sets = [NonConeSet([SparsePattern(entry) for entry in checkout.entries]) for checkout in checkouts]
         files: dict[SparseEntry, list[str]] = {}
-        for path in self.tracked.files:
+        for path in self._candidates(checkouts):
             decided = self._deciding(sets, path)
             if decided is None or tooling.match(path):
                 continue
