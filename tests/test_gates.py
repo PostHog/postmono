@@ -677,7 +677,8 @@ def test_dead_globs_read_each_sparse_set_entry_as_git_anchors_it() -> None:
     # Cone mode, the action's default, reads each entry as a directory from the root. Without it an entry with a
     # leading or middle slash starts at the root, one without matches at any depth and so is never dead.
     steps = [
-        checkout("gone\nlib"),
+        # `.` in cone mode is the repo root.
+        checkout("gone\nlib\n."),
         {
             "parallel": [
                 checkout(
@@ -736,6 +737,7 @@ GIT_TREE = [
     "v1/file",
     "lib/docs/api.md",
     "lib/main.py",
+    "lib/sub/main.py",
     "{foo,bar}/a",
 ]
 
@@ -752,6 +754,8 @@ GIT_TREE = [
         "*.md\n!/lib/",
         "/{foo,bar}/",
         "main.py/\n/lib/[!m]*",
+        "/lib/**.py",
+        "/lib/**/main.py",
     ],
 )
 def test_a_non_cone_set_checks_out_what_git_checks_out(tmp_path: Path, sparse: str) -> None:

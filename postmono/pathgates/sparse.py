@@ -83,6 +83,9 @@ class SparseEntry:
         The literal part stops before the first segment with a wildcard, a backslash or a brace: git reads braces as
         text, where the glob dialects expand them.
         """
+        if self.body.strip("/") in ("", "."):
+            # The repo root, which `.` names in cone mode, always exists.
+            return PathGlob(self.source, self.location, "**")
         literal: list[str] = []
         if self.anchored:
             for segment in self.body.strip("/").split("/"):
@@ -177,10 +180,12 @@ def _regex(glob: str) -> str:
     out: list[str] = []
     index = 0
     while index < len(glob):
-        if glob.startswith("**/", index):
+        # `**` crosses directories only as a whole segment; anywhere else it is a plain `*`.
+        whole = (index == 0 or glob[index - 1] == "/") and glob[index + 2 : index + 3] in ("", "/")
+        if glob.startswith("**/", index) and whole:
             out.append("(?:.*/)?")
             index += 3
-        elif glob.startswith("**", index):
+        elif glob.startswith("**", index) and whole:
             out.append(".*")
             index += 2
         elif glob[index] == "*":
