@@ -13,7 +13,7 @@ from typing import Any
 from postmono.inputs import InputError
 from postmono.pathgates.expressions import ExpressionError, OutputExpression, StepOutput
 from postmono.pathgates.gates import EVERY, QUANTIFIERS, SOME, FilterOutput, LocatedGate, PathGlob, TriggerPaths
-from postmono.pathgates.sparse import CheckoutReader, SparseCheckout
+from postmono.pathgates.sparse import CheckoutReader, FullCheckout, SparseCheckout
 from postmono.pathgates.steps import located_steps
 
 DORNY_USES = "dorny/paths-filter"
@@ -280,18 +280,14 @@ class WorkflowReader:
             checkout for name, job in self.jobs().items() for checkout in self.checkouts.read(job.get("steps"), name)
         ]
 
-    def job_sparse_checkouts(self, job: str) -> list[SparseCheckout]:
-        """The sparse set of every checkout step of this repository in one job."""
-        return self.checkouts.read(self.jobs().get(job, {}).get("steps"), job)
-
-    def job_full_checkouts(self, job: str) -> list[str]:
-        """Where each checkout step of this repository without a sparse set is in one job."""
-        return self.checkouts.full(self.jobs().get(job, {}).get("steps"), job)
+    def job_steps(self, job: str) -> object:
+        """The job's steps as the workflow writes them, or None for a job it does not have."""
+        return self.jobs().get(job, {}).get("steps")
 
     def local_actions(self, job: str) -> list[str]:
         """The repo directory of each local action the job's own steps run. The job reads the action's files to run
         it, so a sparse set must check them out."""
-        return local_action_directories(self.jobs().get(job, {}).get("steps"), job, self.step_lists)
+        return local_action_directories(self.job_steps(job), job, self.step_lists)
 
     def trigger_paths(self, event: str) -> TriggerPaths | None:
         """The `paths` and `paths-ignore` of the event's trigger, or None when the workflow does not run on the event.
@@ -384,6 +380,9 @@ class ActionReader:
 
     def sparse_checkouts(self) -> list[SparseCheckout]:
         return self.checkouts.read(self.raw_steps, None)
+
+    def full_checkouts(self) -> list[FullCheckout]:
+        return self.checkouts.full(self.raw_steps, None)
 
     def gates(self) -> list[LocatedGate]:
         return [gate for step in self.filter_steps() for gate in step.gates()]

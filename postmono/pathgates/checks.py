@@ -305,12 +305,11 @@ class GateChecks:
         gates, problems = self.sparse_gates(rule)
         if problems:
             return [Finding(SPARSE_COVERAGE, rule.workflow, rule.location(), problem) for problem in problems]
-        reader = self.inputs.sources.workflows[rule.workflow]
-        full = reader.job_full_checkouts(rule.job)
-        if full:
+        reads = self.inputs.sources.job_checkouts(rule.workflow, rule.job)
+        if reads.full:
             message = "checks out every tracked file; give it a sparse set or drop the rule"
-            return [Finding(SPARSE_COVERAGE, rule.workflow, full[0], message)]
-        checkouts = reader.job_sparse_checkouts(rule.job)
+            return [Finding(SPARSE_COVERAGE, reads.full[0].source, reads.full[0].location, message)]
+        checkouts = list(reads.sparse)
         if not checkouts:
             message = "has no sparse checkout of this repository, so the rule checks nothing; drop the rule"
             return [Finding(SPARSE_COVERAGE, rule.workflow, rule.location(), message)]
@@ -320,7 +319,7 @@ class GateChecks:
                 "is in cone mode, which checks out every file at the root, so the job reads files that do not start "
                 f"it; set {CONE_INPUT}: false to check the set"
             )
-            return [Finding(SPARSE_COVERAGE, rule.workflow, f"{cone.location} {SPARSE_INPUT}", message)]
+            return [Finding(SPARSE_COVERAGE, cone.source, f"{cone.location} {SPARSE_INPUT}", message)]
         return [
             Finding(
                 SPARSE_COVERAGE, unstarted.entry.source, unstarted.entry.location, self._unstarted_message(unstarted)

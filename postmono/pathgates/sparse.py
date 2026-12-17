@@ -113,6 +113,15 @@ class SparseCheckout:
     cone: bool
 
 
+@dataclass(frozen=True)
+class FullCheckout:
+    """A checkout step of this repository without a sparse set, where it is written. It checks out every tracked
+    file."""
+
+    source: str
+    location: str
+
+
 class CheckoutReader:
     """Finds the `actions/checkout` steps with a sparse set in a list of steps, and reads their entries."""
 
@@ -145,17 +154,35 @@ class CheckoutReader:
         lines = [str(line).strip() for line in (value if isinstance(value, list) else str(value).splitlines())]
         return [line for line in lines if line and not line.startswith("#") and "${{" not in line]
 
-    def full(self, steps: object, job: str | None) -> list[str]:
-        """Where each checkout step of this repository without a sparse set is. Such a step checks out every tracked
-        file, wherever its `path` puts them."""
-        found: list[str] = []
+    def _own_checkouts(self, steps: object, job: str | None) -> list[tuple[str, dict[str, Any]]]:
+        """Where each checkout step of this repository is, with its inputs."""
+        found: list[tuple[str, dict[str, Any]]] = []
         for located in located_steps(steps, job, self.step_lists):
             if not _runs_checkout(located.step.get("uses")):
                 continue
             with_ = located.step.get("with")
             with_ = with_ if isinstance(with_, dict) else {}
-            if with_.get(SPARSE_INPUT) is None and not self._other_repository(with_):
-                found.append(located.location)
+            if not self._other_repository(with_):
+                found.append((located.location, with_))
+        return found
+
+    def full(self, steps: object, job: str | None) -> list[FullCheckout]:
+        """Each checkout step of this repository without a sparse set. Such a step checks out every tracked file,
+        wherever its `path` puts them."""
+        return [
+            FullCheckout(self.source, location)
+            for location, with_ in self._own_checkouts(steps, job)
+            if with_.get(SPARSE_INPUT) is None
+        ]
+
+    def paths(self, steps: object, job: str | None) -> list[str]:
+        """The directory each checkout step of this repository puts the repo in, by its `path` input, when that is
+        not the workspace itself. A step that runs a local action names it under that directory."""
+        found: list[str] = []
+        for _, with_ in self._own_checkouts(steps, job):
+            path = with_.get("path")
+            if isinstance(path, str) and "${{" not in path and path.strip().removeprefix("./").strip("/"):
+                found.append(path.strip().removeprefix("./").strip("/"))
         return found
 
     def read(self, steps: object, job: str | None) -> list[SparseCheckout]:

@@ -839,10 +839,10 @@ CHANGES_JOB = {
 }
 
 
-def sparse_coverage_findings(
-    row: dict[str, Any], build: list[object] | None = None, on: object = None
-) -> list[tuple[str, str]]:
-    """The location and message of each sparse_coverage finding for one `[[gates.sparse]]` row."""
+def sparse_coverage_report(
+    row: dict[str, Any], build: list[object] | None = None, on: object = None, actions: dict[str, object] | None = None
+) -> list[Finding]:
+    """The sparse_coverage findings for one `[[gates.sparse]]` row."""
     trigger = on if on is not None else {"pull_request": {"paths": ["proto/**", "package.json"]}}
     steps = build if build is not None else [checkout(BUILD_SPARSE, **NO_CONE), {"uses": "./.github/actions/build"}]
     workflow = {"on": trigger, "jobs": {"changes": CHANGES_JOB, "build": {"steps": steps}}}
@@ -850,13 +850,29 @@ def sparse_coverage_findings(
     inputs = GateInputs(
         settings=read,
         tracked=TrackedPaths(SPARSE_TRACKED),
-        sources=GateSources({CI: workflow}, {}, read.syntax(json.loads, FILES.get)),
+        sources=GateSources({CI: workflow}, actions or {}, read.syntax(json.loads, FILES.get)),
         policy_source="postmono.toml",
         policy_globs=(),
         glob_files={},
         manifests={},
     )
-    return [(finding.location, finding.message) for finding in GateChecks(inputs).findings()]
+    return GateChecks(inputs).findings()
+
+
+def sparse_coverage_findings(
+    row: dict[str, Any], build: list[object] | None = None, on: object = None
+) -> list[tuple[str, str]]:
+    """The location and message of each sparse_coverage finding for one `[[gates.sparse]]` row."""
+    return [(finding.location, finding.message) for finding in sparse_coverage_report(row, build, on)]
+
+
+def test_sparse_coverage_reads_a_full_checkout_in_a_local_action_the_job_runs() -> None:
+    build = [checkout("/lib/", **NO_CONE), {"uses": "./.github/actions/setup"}]
+    setup = {"runs": {"using": "composite", "steps": [{"uses": "actions/checkout@v6"}]}}
+    findings = sparse_coverage_report(SPARSE_ROW, build, actions={".github/actions/setup/action.yml": setup})
+    assert [finding.line() for finding in findings] == [
+        ".github/actions/setup/action.yml: step[0]: checks out every tracked file; give it a sparse set or drop the rule"
+    ]
 
 
 SPARSE_AT = "job 'build' step[0] sparse-checkout"
@@ -1054,8 +1070,25 @@ def test_sparse_coverage_reports_a_rule_that_names_no_workflow() -> None:
             [],
             ["/lib/", "# check: the gate may start files that this removes", "!/tools/old/**", "/tools/**"],
         ),
+        (
+            [FilterOutput(["src/**", {"deleted": "!src/ignored/**"}], VETO)],
+            [],
+            [],
+            [
+                "/src/",
+                "# check: this entry removes only deleted changes, and git removes the files for every change",
+                "!/src/ignored/",
+            ],
+        ),
     ],
-    ids=["veto-output", "some-output-and-trigger", "trigger-order", "trigger-ignores-only", "tooling-repeat"],
+    ids=[
+        "veto-output",
+        "some-output-and-trigger",
+        "trigger-order",
+        "trigger-ignores-only",
+        "tooling-repeat",
+        "negation-by-change-type",
+    ],
 )
 def test_sparse_suggestion_translates_what_git_reads_alike_and_marks_the_rest(
     gates: list[PathGate], tooling: list[str], actions: list[str], lines: list[str]
@@ -1262,18 +1295,53 @@ def test_a_gate_negation_keeps_the_tooling_and_local_actions(
     assert git_checkout(tmp_path, tree, SparseSuggestion([gate], tooling, actions).lines()) == checked_out
 
 
-def test_local_actions_follow_composite_actions_once_each() -> None:
-    runs = {"uses": "./.github/actions/a"}
-    workflow = {"on": "pull_request", "jobs": {"build": {"steps": [runs, {"parallel": [runs]}]}}}
+def test_job_checkouts_follow_composite_actions_once_each() -> None:
+    # The job checks the repo out under repo/, so it names an action there; one outside the checkout stays as written.
+    steps = [
+        checkout("/lib/", path="repo", **NO_CONE),
+        {"uses": "./repo/.github/actions/a"},
+        {"parallel": [{"uses": "./.github/actions/a"}]},
+        {"uses": "./tools/outside"},
+    ]
+    workflow = {"on": "pull_request", "jobs": {"build": {"steps": steps}}}
     actions = {
-        ".github/actions/a/action.yml": {"runs": {"using": "composite", "steps": [{"uses": "./.github/actions/b"}]}},
+        ".github/actions/a/action.yml": {
+            "runs": {"using": "composite", "steps": [checkout("/x/", **NO_CONE), {"uses": "./.github/actions/b"}]}
+        },
         # Each directory is read once, so an action that runs an earlier one ends the walk.
         ".github/actions/b/action.yaml": {
-            "runs": {"using": "composite", "steps": [{"uses": "./.github/actions/a"}, {"uses": "./.github/actions/c"}]}
+            "runs": {
+                "using": "composite",
+                "steps": [
+                    {"uses": "./.github/actions/a"},
+                    {"uses": "actions/checkout@v6"},
+                    {"uses": "./.github/actions/c"},
+                ],
+            }
         },
     }
     sources = GateSources({CI: workflow}, actions, settings({}).syntax(json.loads, FILES.get))
-    assert sources.local_actions(CI, "build") == [".github/actions/a", ".github/actions/b", ".github/actions/c"]
+    reads = sources.job_checkouts(CI, "build")
+    assert reads.actions == (".github/actions/a", "tools/outside", ".github/actions/b", ".github/actions/c")
+    assert [(checkout.source, checkout.location) for checkout in reads.sparse] == [
+        (CI, "job 'build' step[0]"),
+        (".github/actions/a/action.yml", "step[0]"),
+    ]
+    assert [(checkout.source, checkout.location) for checkout in reads.full] == [
+        (".github/actions/b/action.yaml", "step[1]")
+    ]
+
+
+def test_a_negation_whose_last_segment_has_a_wildcard_removes_directories_in_git(tmp_path: Path) -> None:
+    gate = TriggerPaths(["src/**", "!src/*"])
+    assert gate.fires("src/sub/test.py")
+    lines = SparseSuggestion([gate], [], []).lines()
+    assert lines == [
+        "/src/",
+        "# check: git also matches directories with '*' and removes every file below them",
+        "!/src/*",
+    ]
+    assert git_checkout(tmp_path, ["src/a.py", "src/sub/test.py"], lines) == []
 
 
 def test_gate_settings_keep_blocking_in_its_place_for_positional_callers() -> None:

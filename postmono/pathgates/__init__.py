@@ -28,9 +28,10 @@ from postmono.pathgates.gates import (
     TriggerPaths,
 )
 from postmono.pathgates.settings import CHECKS, CoverageRule, GateSettings, GateSettingsReader, GlobFile, SparseRule
-from postmono.pathgates.sources import GateSources
+from postmono.pathgates.sources import GateSources, JobCheckouts
 from postmono.pathgates.sparse import (
     CheckoutReader,
+    FullCheckout,
     LooseEntry,
     SparseCheckout,
     SparseCoverage,
@@ -79,6 +80,7 @@ __all__ = [
     "FilterRule",
     "FilterStep",
     "Finding",
+    "FullCheckout",
     "GateChecks",
     "GateInputs",
     "GateSettings",
@@ -87,6 +89,7 @@ __all__ = [
     "GateSyntax",
     "GithubGlob",
     "GlobFile",
+    "JobCheckouts",
     "LocatedGate",
     "LooseEntry",
     "MissedFile",

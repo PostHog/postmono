@@ -48,6 +48,16 @@ def _mid_segment_globstar(glob: str) -> bool:
     return any("**" in segment and segment != "**" for segment in glob.split("/"))
 
 
+def _matches_directories(glob: str) -> str | None:
+    """Why git removes more with the negation of `glob` than the gate does, or None. A wildcard in the last segment,
+    as in `src/*`, matches directories in git, so git removes every file below them, where the gate removes only the
+    files that the segment matches."""
+    last = glob.removesuffix("/").rsplit("/", 1)[-1]
+    if last == "**" or not any(character in last for character in "*?["):
+        return None
+    return f"git also matches directories with '{last}' and removes every file below them"
+
+
 def _file_entry(glob: str) -> str:
     """The glob anchored at the root, with a trailing `/**` kept, so that it decides each file below."""
     return "/" + glob.removeprefix("./").lstrip("/")
@@ -87,8 +97,16 @@ class SparseSuggestion:
         may."""
         if isinstance(gate, FilterOutput):
             # Under `some` a `!` entry holds for every path its glob does not match, so it adds paths.
-            why = f"under the {SOME} quantifier this entry adds every other path" if gate.quantifier == SOME else None
-            return [(rule.glob, why) for rule in gate.excludes()]
+            found = []
+            for rule in gate.excludes():
+                why = (
+                    f"under the {SOME} quantifier this entry adds every other path" if gate.quantifier == SOME else None
+                )
+                if why is None and rule.change_types is not None:
+                    types = "|".join(sorted(rule.change_types))
+                    why = f"this entry removes only {types} changes, and git removes the files for every change"
+                found.append((rule.glob, why))
+            return found
         if not isinstance(gate, TriggerPaths):
             return []
         found: list[tuple[str, str | None]] = []
@@ -107,7 +125,7 @@ class SparseSuggestion:
             for glob, why in self._negations(gate):
                 for alternative in gate.alternatives(glob):
                     # Another gate may start a file that this one removes, and a file one gate starts starts the job.
-                    check = why or self._glob_check(gate, alternative)
+                    check = why or self._glob_check(gate, alternative) or _matches_directories(alternative)
                     if check is None and len(self.gates) > 1:
                         check = "another gate of the job may start files that this removes"
                     entries.append(SuggestedEntry(f"!{_entry(alternative)}", check))
