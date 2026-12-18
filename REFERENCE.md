@@ -323,7 +323,8 @@ The selector answers for the file when all of these hold:
 - The selector's answer is `ok`, sees cascades and requests no full run. A `not_run` answer does not count, and neither does a selector file that is missing or that the plan reads as unknown or failed.
 - The diff does not delete the file, because the selector cannot follow the imports of a deleted file.
 
-The group runs that selector's subset. When the selector follows the imports of each file it covers, that subset holds the tests that the file needs.
+The row relies on the group running that selector's subset on the same stage. When the selector follows the imports of each file it covers, that subset holds the tests that the file needs.
+A row of the same stage that defers `selected` for the group removes that subset too, and `postmono check` does not refuse the combination: the deferral still lands in a stage that runs it, but the stage then runs neither the cascade nor the subset.
 Any other file outside the units still stops the row for the group.
 An `"unselected"` row can only defer `outside_selector`, `test_cascade`, `unit_cascade` and `model_cascade`, the kinds that a subset stands in for.
 
