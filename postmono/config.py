@@ -28,6 +28,8 @@ KINDS = (
     "uncertain",
 )
 ALL_OTHER_KINDS = "*"
+# The kinds a trusted selector's subset can stand in for, so they make the selected tests an obligation of their own.
+NARROWABLE_KINDS = ("outside_selector", "test_cascade", "unit_cascade", "model_cascade")
 UNITS_GROUP = "units"
 EVIDENCE_KINDS = ("graph", "selector", "reach", "links")
 FULL_PASS_FACT = "full_pass"
@@ -100,8 +102,8 @@ class RowContext:
     triggered: frozenset[str]
     models_changed: bool
     outside_units_changed: bool
-    # The same, less each file that a trusted selector answers for.
-    unselected_outside_units_changed: bool
+    # The groups for which such a file changed that the group's own trusted selector does not answer for.
+    unselected_outside_groups: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -119,7 +121,7 @@ class DeferRow:
     # False, True, or UNSELECTED, as the policy spells it.
     unless_outside_units: bool | str
 
-    def applies(self, context: RowContext) -> bool:
+    def applies(self, group: str, context: RowContext) -> bool:
         if self.fact is not None and not context.full_pass:
             return False
         if self.unless_shared and context.shared_changed:
@@ -128,7 +130,7 @@ class DeferRow:
             return False
         if self.unless_outside_units is True and context.outside_units_changed:
             return False
-        if self.unless_outside_units == UNSELECTED and context.unselected_outside_units_changed:
+        if self.unless_outside_units == UNSELECTED and group in context.unselected_outside_groups:
             return False
         return not set(self.unless_triggered) & context.triggered
 
@@ -140,7 +142,7 @@ class Stage:
     everything: bool
 
     def rows_for(self, group: str, context: RowContext) -> list[DeferRow]:
-        return [row for row in self.rows if group in row.groups and row.applies(context)]
+        return [row for row in self.rows if group in row.groups and row.applies(group, context)]
 
     def kinds_listed(self, group: str, skip: DeferRow) -> set[str]:
         listed: set[str] = set()
@@ -782,6 +784,13 @@ class ConfigChecker:
 
     def _check_suites(self) -> None:
         selectors = {source.name for source in self.config.evidence_of_kind("selector")}
+        read = {self.config.units_subset_from, *(suite.subset_from for suite in self.config.suites)}
+        for source in self.config.evidence_of_kind("selector"):
+            if source.covers and source.name not in read:
+                raise ConfigError(
+                    f"selector {source.name!r} has covers, but no target takes its subset from it, so it answers for "
+                    "no file"
+                )
         if self.config.units_subset_from is not None and self.config.units_subset_from not in selectors:
             raise ConfigError(f"[units] take their subset from {self.config.units_subset_from!r}, no selector evidence")
         for suite in self.config.suites:
@@ -814,7 +823,6 @@ class ConfigChecker:
         if stage.everything and stage.rows:
             raise ConfigError(f"stage {stage.name!r} runs everything, so it cannot defer")
         groups = set(self.config.groups())
-        covered = any(source.covers for source in self.config.evidence_of_kind("selector"))
         for row in stage.rows:
             unknown_groups = sorted(set(row.groups) - groups)
             if not row.groups or unknown_groups:
@@ -831,12 +839,26 @@ class ConfigChecker:
             unknown_sources = sorted(set(row.unless_triggered) - set(self._reach_names()))
             if unknown_sources:
                 raise ConfigError(f"{row.id} unless_triggered names {', '.join(unknown_sources)}, no reach evidence")
-            if row.unless_outside_units == UNSELECTED and not covered:
-                raise ConfigError(
-                    f'{row.id} unless_outside_units is "{UNSELECTED}", so the policy needs a selector evidence '
-                    "source with covers"
-                )
+            if row.unless_outside_units == UNSELECTED:
+                self._check_unselected(row)
             self._check_later_runs(stage, row)
+
+    def _check_unselected(self, row: DeferRow) -> None:
+        """An "unselected" row lets a group's selector answer for files outside the units, so each group it names must
+        read a selector with `covers`, and it may only defer kinds that the selector's subset stands in for."""
+        where = f'{row.id} unless_outside_units is "{UNSELECTED}"'
+        others = sorted(set(row.kinds) - set(NARROWABLE_KINDS))
+        if others:
+            raise ConfigError(
+                f"{where}, so it can only defer kinds a selector's subset stands in for "
+                f"({', '.join(NARROWABLE_KINDS)}), not {', '.join(others)}"
+            )
+        covering = {source.name for source in self.config.evidence_of_kind("selector") if source.covers}
+        readers = {UNITS_GROUP: self.config.units_subset_from}
+        readers.update({suite.id: suite.subset_from for suite in self.config.suites})
+        for group in row.groups:
+            if readers.get(group) not in covering:
+                raise ConfigError(f"{where}, but group {group!r} reads no selector evidence source with covers")
 
     def _check_later_runs(self, stage: Stage, row: DeferRow) -> None:
         later = self.config.stage(row.later)
@@ -852,7 +874,7 @@ class ConfigChecker:
                 triggered,
                 models_changed=False,
                 outside_units_changed=False,
-                unselected_outside_units_changed=False,
+                unselected_outside_groups=frozenset(),
             )
             for full_pass, shared_changed, triggered in itertools.product(flags, flags, (frozenset(), every_trigger))
         ]

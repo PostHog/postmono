@@ -530,13 +530,15 @@
     },
     "alpha_code_beside_selected_outside_file_review": {
         "admission": {
-            "ignored": [
-                "ci/release.sh"
-            ],
+            "ignored": [],
             "started": true,
             "uncertain": []
         },
         "decisions": {
+            "review.defer[1]": {
+                "later": "gate",
+                "why": "the chooser's subset runs"
+            },
             "review.defer[3]": {
                 "later": "gate",
                 "unless_models": true,
@@ -582,16 +584,18 @@
                 "targets": "all"
             },
             {
-                "admitted_by": null,
-                "matched_rules": [],
-                "path": "ci/release.sh",
-                "targets": []
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "shared"
+                ],
+                "path": "shared/core.py",
+                "targets": "all"
             }
         ],
         "format": 1,
         "full_pass": false,
         "inputs": {
-            "config": "sha256:261ca2c00e2e2b1feec646caf032d24a30cedd175ce5129e00459a66d124841f",
+            "config": "sha256:e5c649409fcf74df88c1537def58cdc9af9ebb5ed523ab3ed54f9192d4290293",
             "facts": "sha256:93f4f3aecd1b13f4a002273acdaef722f8244c93ab0c875a51bd840e124fc284"
         },
         "reached": [
@@ -602,12 +606,20 @@
         "stage_source": "test",
         "targets": {
             "alpha": {
-                "decisions": [],
+                "decisions": [
+                    "review.defer[1]"
+                ],
                 "obligations": [
                     {
                         "kind": "changed",
                         "witness": [
                             "apps/alpha/api.py"
+                        ]
+                    },
+                    {
+                        "kind": "outside_selector",
+                        "witness": [
+                            "shared/core.py"
                         ]
                     }
                 ],
@@ -615,6 +627,7 @@
             },
             "beta": {
                 "decisions": [
+                    "review.defer[1]",
                     "review.defer[3]"
                 ],
                 "obligations": [
@@ -622,6 +635,12 @@
                         "kind": "dependent",
                         "witness": [
                             "apps/alpha/api.py"
+                        ]
+                    },
+                    {
+                        "kind": "outside_selector",
+                        "witness": [
+                            "shared/core.py"
                         ]
                     },
                     {
@@ -635,6 +654,7 @@
             },
             "core": {
                 "decisions": [
+                    "review.defer[1]",
                     "review.defer[3]"
                 ],
                 "full": false,
@@ -643,6 +663,12 @@
                         "kind": "selected",
                         "witness": [
                             "shared/test_core.py"
+                        ]
+                    },
+                    {
+                        "kind": "outside_selector",
+                        "witness": [
+                            "shared/core.py"
                         ]
                     },
                     {
@@ -673,12 +699,19 @@
             },
             "delta": {
                 "decisions": [
+                    "review.defer[1]",
                     "review.defer[3]"
                 ],
                 "later": [
                     "gate"
                 ],
                 "obligations": [
+                    {
+                        "kind": "outside_selector",
+                        "witness": [
+                            "shared/core.py"
+                        ]
+                    },
                     {
                         "kind": "unit_cascade",
                         "witness": [
@@ -690,12 +723,19 @@
             },
             "gamma": {
                 "decisions": [
+                    "review.defer[1]",
                     "review.defer[3]"
                 ],
                 "later": [
                     "gate"
                 ],
                 "obligations": [
+                    {
+                        "kind": "outside_selector",
+                        "witness": [
+                            "shared/core.py"
+                        ]
+                    },
                     {
                         "kind": "unit_cascade",
                         "witness": [

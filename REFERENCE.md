@@ -137,6 +137,7 @@ It changes nothing and writes no file. It runs the same matching and the same pl
 - **Tests**: how `[admit]` treats the path, the rules it matches (the `matched_rules` of [Files](#files)), the evidence that could not be used, the diagnostics, and the obligations it gives each target. Then, per stage, what the planner does with a change to the path alone: which targets run, run the selector's subset, or defer to which later stage, by which rows, with each row's `why`. The path counts as changed, not deleted. Each stage plans with `full_pass` false; a second answer after a full pass is shown only when it differs.
 
 The test answer reads evidence from `--evidence-dir` as `pick` does, so without it every source reads as missing and the answer widens.
+It compares no stamps, because it has no revisions. So for a path outside the units, the answer of an `unless_outside_units = "unselected"` row depends on the selector file in `--evidence-dir`, which can be the answer for another change.
 The output is Markdown that reads raw in a terminal and renders on GitHub: per path, a `### <path>` heading, then a **Lanes** and a **Tests** section, each a bullet list, with paths, globs, rule ids and lane and target names in backticks.
 Every list of names in it, in a note too, shows at most eight names, then `and <n> more`; a list of every target reads `every target`. The JSON keeps every name.
 Its lanes part shows the step that decides, and each step that widens the change while a fact is unknown (an `add` step whose lane cannot be named, or a `crate` step without the crate inventory), after one bullet that names the other steps that matched the path and passed it on; `--steps` prints each of those steps in full too, with its lanes and notes as nested bullets.
@@ -314,14 +315,17 @@ A row can carry conditions. It applies only when all of them hold:
 | `unless_outside_units = true`         | every changed file of the diff, admitted or not, belongs to a unit or matches `[units] data` or `tests_beside`           |
 | `unless_outside_units = "unselected"` | as with `true`, but a trusted selector can answer for a changed file outside the units (see below)                       |
 
-With `"unselected"`, a changed file outside the units does not stop the row when a selector answers for it. That is so when all of these hold:
+With `"unselected"`, a changed file outside the units does not stop the row for a group when the group's own selector answers for it.
+The group's selector is the one its `subset_from` names: `[units] subset_from` for `units`, and the suite's `subset_from` for a suite.
+The selector answers for the file when all of these hold:
 
-- The file matches the `covers` of a selector evidence source. See [Selector evidence](#selector-evidence).
-- That selector's answer is `ok`, sees cascades and requests no full run. A `not_run` answer does not count, and neither does a selector file that is missing or that the plan reads as unknown or failed.
+- The file matches the selector's `covers`. See [Selector evidence](#selector-evidence).
+- The selector's answer is `ok`, sees cascades and requests no full run. A `not_run` answer does not count, and neither does a selector file that is missing or that the plan reads as unknown or failed.
 - The diff does not delete the file, because the selector cannot follow the imports of a deleted file.
 
-The selector follows the imports of each file it covers, so its subset already holds the tests that such a file needs.
-Any other file outside the units still stops the row.
+The group runs that selector's subset. When the selector follows the imports of each file it covers, that subset holds the tests that the file needs.
+Any other file outside the units still stops the row for the group.
+An `"unselected"` row can only defer `outside_selector`, `test_cascade`, `unit_cascade` and `model_cascade`, the kinds that a subset stands in for.
 
 Then each target gets its verdict:
 
@@ -433,7 +437,9 @@ Its `head` stamp is compared like any evidence file's. It has no `base`, since i
 `subset` lists test files per variant, `units` names the units the selector wants to run, `full_run` lists the reasons for a full-run request, and `sees_cascades` says whether the answer accounts for cascades.
 
 The policy's `[evidence]` entry for a selector can have `covers`: a list of path globs, with `!` exclusions, for the files that the selector reads and answers for.
+`covers` is a promise by the policy author that the selector follows the imports of those files. PostMono cannot check it.
 A row with `unless_outside_units = "unselected"` reads it. See [Stage](#4-stage).
+Only a selector that a target takes its subset from can have `covers`.
 
 ```toml
 [evidence]
@@ -775,7 +781,8 @@ The planner does not read `[gates]`, so it changes no plan and no `policy_digest
 - a `[lanes]` or `[gates]` table that `lanes` or `gates` would refuse;
 - `[units] independent` beside a graph evidence source, `[shared]` paths, `[[imports]]` rows, a `contract = true` input or a reach source that walks importers;
 - `walk_importers` on a source that is no reach, or on a reach in a policy with no graph evidence source;
-- `covers` on a source that is no selector, an `unless_outside_units` value that is not `true`, `false` or `"unselected"`, and a row with `"unselected"` in a policy where no selector evidence source has `covers`;
+- `covers` on a source that is no selector, or on a selector that no target takes its subset from;
+- an `unless_outside_units` value that is not `true`, `false` or `"unselected"`, and a row with `"unselected"` that names a group whose selector has no `covers`, or a kind other than `outside_selector`, `test_cascade`, `unit_cascade` and `model_cascade` (`"*"` included);
 - a `[plans]` entry that is no table or has no plain lowercase id, and, without `--plan`, any plan that names no builder and that `--plan` would refuse.
 
 With `--root`, it also refuses an `[[inputs]]` or `[[imports]]` row that names a unit with no directory, and a `[units] ids` entry whose directory is no unit.

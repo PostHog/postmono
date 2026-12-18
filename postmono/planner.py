@@ -4,13 +4,21 @@ from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Any
 
-from postmono.config import KINDS, UNITS_GROUP, Config, ConfigError, DeferRow, RowContext, Stage, Suite
+from postmono.config import (
+    KINDS,
+    NARROWABLE_KINDS,
+    UNITS_GROUP,
+    Config,
+    ConfigError,
+    DeferRow,
+    RowContext,
+    Stage,
+    Suite,
+)
 from postmono.globs import GlobSet
 from postmono.inputs import ChangeSet, EvidenceSet, Facts, InputError, Inventory, SelectorEvidence
 
 PLAN_FORMAT = 1
-# The kinds a trusted selector's subset can stand in for, so they make the selected tests an obligation of their own.
-NARROWABLE_KINDS = ("outside_selector", "test_cascade", "unit_cascade", "model_cascade")
 REACHED_KINDS = ("changed", "input", "dependent", "transitive_dependent")
 
 
@@ -226,22 +234,24 @@ class ObligationBuilder:
     def outside_units_changed(self) -> bool:
         return bool(self._outside_unit_files())
 
-    def _answered_by_a_selector(self, file: str) -> bool:
-        """Whether a selector whose `covers` names the file followed its imports: it answered `ok`, sees cascades
-        and requests no full run. A deleted file has no imports left to follow."""
-        if file in self.changes.deleted:
+    def _answered_by(self, name: str | None, file: str) -> bool:
+        """Whether the selector `name` followed the imports of the file: its `covers` names the file, and it answered
+        `ok`, sees cascades and requests no full run. A deleted file has no imports left to follow."""
+        if name is None or file in self.changes.deleted:
             return False
-        for source in self.config.evidence_of_kind("selector"):
-            if not source.covers.match(file):
-                continue
-            selector = self.evidence.selectors[source.name]
-            if selector.present and selector.status == "ok" and selector.sees_cascades and not selector.full_run:
-                return True
-        return False
+        source = next(source for source in self.config.evidence if source.name == name)
+        if not source.covers.match(file):
+            return False
+        selector = self.evidence.selectors[name]
+        return selector.present and selector.status == "ok" and selector.sees_cascades and not selector.full_run
 
-    def unselected_outside_units_changed(self) -> bool:
-        """Whether the diff changed a file outside every unit that no trusted selector answers for."""
-        return any(not self._answered_by_a_selector(file) for file in self._outside_unit_files())
+    def groups_with_unselected_outside_files(self) -> frozenset[str]:
+        """The groups whose own selector does not answer for every changed file outside the units. Only the selector a
+        group takes its subset from counts: the group runs that subset, not another selector's."""
+        outside = self._outside_unit_files()
+        readers = [(UNITS_GROUP, self.config.units_subset_from)]
+        readers += [(suite.id, suite.subset_from) for suite in self.config.suites]
+        return frozenset(group for group, name in readers if not all(self._answered_by(name, file) for file in outside))
 
     def _source_name(self, kind: str) -> str:
         """The name of the policy's evidence source of a kind it has at most one of, or the kind without one."""
@@ -908,7 +918,7 @@ class Planner:
             triggered=frozenset(builder.triggered),
             models_changed=builder.models_changed(),
             outside_units_changed=builder.outside_units_changed(),
-            unselected_outside_units_changed=builder.unselected_outside_units_changed(),
+            unselected_outside_groups=builder.groups_with_unselected_outside_files(),
         )
         applier = StageApplier(self.config, stage, self.facts, self.evidence, context)
         targets: dict[str, Any] = {}
