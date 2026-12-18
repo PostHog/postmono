@@ -3,6 +3,14 @@
         "stage": "review",
         "diff": ["M\tapps/alpha/api.py", "M\tci/release.sh"]
     },
+    "alpha_code_beside_selected_outside_file_review": {
+        "stage": "review",
+        "diff": ["M\tapps/alpha/api.py", "M\tci/release.sh"],
+        "policy_edits": [
+            ["unless_outside_units = true", "unless_outside_units = \"unselected\""],
+            ["chooser = { kind = \"selector\", file = \"chooser.json\" }", "chooser = { kind = \"selector\", file = \"chooser.json\", covers = [\"ci/**\"] }"]
+        ]
+    },
     "alpha_code_beside_gamma_model_review": {
         "stage": "review",
         "diff": ["M\tapps/alpha/api.py", "M\tapps/gamma/models.py"]

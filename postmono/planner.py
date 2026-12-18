@@ -211,16 +211,37 @@ class ObligationBuilder:
         """Whether any changed file of the diff, admitted or not, is a model file that `[units] models` names."""
         return any(self._is_model_file(file) for file in self.changes.files)
 
-    def outside_units_changed(self) -> bool:
-        """Whether the diff changed a file that belongs to no unit and matches neither `[units] data` nor
-        `[units] tests_beside`, admitted or not. Such a file can reach any target by a path no evidence names."""
+    def _outside_unit_files(self) -> list[str]:
+        """The changed files, admitted or not, that belong to no unit and match neither `[units] data` nor
+        `[units] tests_beside`. Such a file can reach any target by a path no evidence names."""
+        outside: list[str] = []
         for file in self.changes.files:
             if self.owner(file) is not None:
                 continue
             if self.config.data.match(file) or self.config.tests_beside.match(file):
                 continue
-            return True
+            outside.append(file)
+        return outside
+
+    def outside_units_changed(self) -> bool:
+        return bool(self._outside_unit_files())
+
+    def _answered_by_a_selector(self, file: str) -> bool:
+        """Whether a selector whose `covers` names the file followed its imports: it answered `ok`, sees cascades
+        and requests no full run. A deleted file has no imports left to follow."""
+        if file in self.changes.deleted:
+            return False
+        for source in self.config.evidence_of_kind("selector"):
+            if not source.covers.match(file):
+                continue
+            selector = self.evidence.selectors[source.name]
+            if selector.present and selector.status == "ok" and selector.sees_cascades and not selector.full_run:
+                return True
         return False
+
+    def unselected_outside_units_changed(self) -> bool:
+        """Whether the diff changed a file outside every unit that no trusted selector answers for."""
+        return any(not self._answered_by_a_selector(file) for file in self._outside_unit_files())
 
     def _source_name(self, kind: str) -> str:
         """The name of the policy's evidence source of a kind it has at most one of, or the kind without one."""
@@ -782,7 +803,7 @@ class StageApplier:
             if row.unless_models:
                 decision["unless_models"] = True
             if row.unless_outside_units:
-                decision["unless_outside_units"] = True
+                decision["unless_outside_units"] = row.unless_outside_units
             listed[row_id] = decision
         if self.stage.everything:
             listed[f"{self.stage.name}.everything"] = {"why": "the stage runs every unit and every variant"}
@@ -887,6 +908,7 @@ class Planner:
             triggered=frozenset(builder.triggered),
             models_changed=builder.models_changed(),
             outside_units_changed=builder.outside_units_changed(),
+            unselected_outside_units_changed=builder.unselected_outside_units_changed(),
         )
         applier = StageApplier(self.config, stage, self.facts, self.evidence, context)
         targets: dict[str, Any] = {}

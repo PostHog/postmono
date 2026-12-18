@@ -70,7 +70,7 @@ SUITE_KEYS = ("variants", "subset_from", "empty_ok", "empty_ok_beside", "subset_
 PATHS_KEYS = ("paths",)
 INPUT_KEYS = ("path", "units", "contract")
 IMPORT_KEYS = ("unit", "imports")
-EVIDENCE_KEYS = ("kind", "file", "triggers", "walk_importers")
+EVIDENCE_KEYS = ("kind", "file", "triggers", "walk_importers", "covers")
 STAGE_KEYS = ("name", "defer", "after_full_pass", "everything")
 ROW_KEYS = (
     "id",
@@ -83,6 +83,8 @@ ROW_KEYS = (
     "unless_models",
     "unless_outside_units",
 )
+# The `unless_outside_units` mode that lets a trusted selector answer for an outside file its `covers` names.
+UNSELECTED = "unselected"
 
 
 class ConfigError(Exception):
@@ -98,6 +100,8 @@ class RowContext:
     triggered: frozenset[str]
     models_changed: bool
     outside_units_changed: bool
+    # The same, less each file that a trusted selector answers for.
+    unselected_outside_units_changed: bool
 
 
 @dataclass(frozen=True)
@@ -112,7 +116,8 @@ class DeferRow:
     unless_shared: bool
     unless_triggered: tuple[str, ...]
     unless_models: bool
-    unless_outside_units: bool
+    # False, True, or UNSELECTED, as the policy spells it.
+    unless_outside_units: bool | str
 
     def applies(self, context: RowContext) -> bool:
         if self.fact is not None and not context.full_pass:
@@ -121,7 +126,9 @@ class DeferRow:
             return False
         if self.unless_models and context.models_changed:
             return False
-        if self.unless_outside_units and context.outside_units_changed:
+        if self.unless_outside_units is True and context.outside_units_changed:
+            return False
+        if self.unless_outside_units == UNSELECTED and context.unselected_outside_units_changed:
             return False
         return not set(self.unless_triggered) & context.triggered
 
@@ -187,6 +194,9 @@ class EvidenceSource:
     file: str
     kind: str
     triggers: GlobSet
+    # The files a selector reads and answers for, so a row with `unless_outside_units = "unselected"` can trust its
+    # answer for an outside file.
+    covers: GlobSet
     # A reach answer that names the units whose build changed, not every unit the change reaches, so the plan walks
     # their importers as for a contract change.
     walk_importers: bool = False
@@ -274,6 +284,7 @@ class Config:
         for suite in self.suites:
             named += [(f"suite {suite.id!r} empty_ok", suite.empty_ok)]
             named += [(f"suite {suite.id!r} empty_ok_beside", suite.empty_ok_beside)]
+        named += [(f"evidence {source.name!r} covers", source.covers) for source in self.evidence]
         return named + self.rule_globs()
 
 
@@ -600,8 +611,16 @@ class ConfigReader(TableReader):
         walk_importers = self._flag(table, "walk_importers", where)
         if walk_importers and kind != "reach":
             raise ConfigError(f"{where} has kind {kind!r}, and only a reach source can walk importers")
+        covers = self._globs(table, "covers", where)
+        if covers and kind != "selector":
+            raise ConfigError(f"{where} has kind {kind!r}, and only a selector source covers files")
         return EvidenceSource(
-            name=name, file=file, kind=kind, triggers=GlobSet(triggers), walk_importers=walk_importers
+            name=name,
+            file=file,
+            kind=kind,
+            triggers=GlobSet(triggers),
+            covers=GlobSet(covers),
+            walk_importers=walk_importers,
         )
 
     def _stage(self, table: dict[str, Any]) -> Stage:
@@ -653,8 +672,14 @@ class ConfigReader(TableReader):
             unless_shared=self._flag(table, "unless_shared", row_id),
             unless_triggered=tuple(self._strings(table, "unless_triggered", row_id)),
             unless_models=self._flag(table, "unless_models", row_id),
-            unless_outside_units=self._flag(table, "unless_outside_units", row_id),
+            unless_outside_units=self._outside_units(table, row_id),
         )
+
+    def _outside_units(self, table: dict[str, Any], row_id: str) -> bool | str:
+        value = table.get("unless_outside_units", False)
+        if isinstance(value, bool) or value == UNSELECTED:
+            return value
+        raise ConfigError(f'{row_id} unless_outside_units must be true, false or "{UNSELECTED}"')
 
 
 class ConfigChecker:
@@ -789,6 +814,7 @@ class ConfigChecker:
         if stage.everything and stage.rows:
             raise ConfigError(f"stage {stage.name!r} runs everything, so it cannot defer")
         groups = set(self.config.groups())
+        covered = any(source.covers for source in self.config.evidence_of_kind("selector"))
         for row in stage.rows:
             unknown_groups = sorted(set(row.groups) - groups)
             if not row.groups or unknown_groups:
@@ -805,16 +831,29 @@ class ConfigChecker:
             unknown_sources = sorted(set(row.unless_triggered) - set(self._reach_names()))
             if unknown_sources:
                 raise ConfigError(f"{row.id} unless_triggered names {', '.join(unknown_sources)}, no reach evidence")
+            if row.unless_outside_units == UNSELECTED and not covered:
+                raise ConfigError(
+                    f'{row.id} unless_outside_units is "{UNSELECTED}", so the policy needs a selector evidence '
+                    "source with covers"
+                )
             self._check_later_runs(stage, row)
 
     def _check_later_runs(self, stage: Stage, row: DeferRow) -> None:
         later = self.config.stage(row.later)
         every_trigger = frozenset(self._reach_names())
         flags = (False, True)
-        # `unless_models` and `unless_outside_units` can only stop a row, so a diff with neither is where a later row
-        # applies most. The other conditions still take both values, since a fact row applies only after a full pass.
+        # `unless_models` and `unless_outside_units`, in either mode, can only stop a row, so a diff with neither is
+        # where a later row applies most. The other conditions still take both values, since a fact row applies only
+        # after a full pass.
         contexts = [
-            RowContext(full_pass, shared_changed, triggered, models_changed=False, outside_units_changed=False)
+            RowContext(
+                full_pass,
+                shared_changed,
+                triggered,
+                models_changed=False,
+                outside_units_changed=False,
+                unselected_outside_units_changed=False,
+            )
             for full_pass, shared_changed, triggered in itertools.product(flags, flags, (frozenset(), every_trigger))
         ]
         for group in row.groups:

@@ -535,6 +535,22 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
             "only a reach source can walk importers",
         ),
         ('schema-reach.json", triggers', 'schema-reach.json", walk_importers = 1, triggers', "walk_importers must be"),
+        (
+            "unless_outside_units = true",
+            'unless_outside_units = "sometimes"',
+            'unless_outside_units must be true, false or "unselected"',
+        ),
+        (
+            "unless_outside_units = true",
+            'unless_outside_units = "unselected"',
+            "a selector evidence source with covers",
+        ),
+        ('file = "links.json" }', 'file = "links.json", covers = ["ci/**"] }', "only a selector source covers files"),
+        (
+            'file = "chooser.json" }',
+            'file = "chooser.json", covers = ["../ci/**"] }',
+            "no relative path inside the repo",
+        ),
     ],
     ids=[
         "unknown-kind",
@@ -589,12 +605,81 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
         "imports-unknown-key",
         "walk-importers-not-reach",
         "walk-importers-not-a-bool",
+        "unless-outside-units-unknown-mode",
+        "unselected-without-selector-covers",
+        "covers-on-a-source-that-is-no-selector",
+        "selector-covers-leaves-root",
     ],
 )
 def test_config_check_refuses_unsound_policy(old: str, new: str, message: str, tmp_path: Path) -> None:
     config = edited_policy(MODEL_REPO / "postmono.toml", [[old, new]], tmp_path)
     with pytest.raises(ConfigError, match=message):
         ConfigReader(config).read()
+
+
+def test_a_later_unselected_row_that_defers_again_is_refused(tmp_path: Path) -> None:
+    edits = [
+        ['file = "chooser.json" }', 'file = "chooser.json", covers = ["ci/**"] }'],
+        [
+            'name = "gate"\n',
+            'name = "gate"\n\n[[stages.defer]]\ngroups = ["core"]\nkinds = ["unit_cascade"]\nlater = "nightly"\n'
+            'unless_outside_units = "unselected"\n',
+        ],
+    ]
+    config = edited_policy(MODEL_REPO / "postmono.toml", edits, tmp_path)
+    with pytest.raises(ConfigError, match=r"gate\.defer\[0\] defers it again"):
+        ConfigReader(config).read()
+
+
+# A second selector that no target takes its subset from, so only `unless_outside_units = "unselected"` reads its
+# answer. An untrusted answer then turns no cascade into `uncertain`, which would hide whether the row applied.
+SCANNER = {"format": 1, "status": "ok", "full_run": [], "sees_cascades": True, "subset": {}, "units": []}
+
+
+def scanner_covering(covers: list[str]) -> list[str]:
+    old = 'chooser = { kind = "selector", file = "chooser.json" }'
+    return [old, f'{old}\nscanner = {{ kind = "selector", file = "scanner.json", covers = {json.dumps(covers)} }}']
+
+
+@pytest.mark.parametrize(
+    "mode,covers,scanner,outside,applies",
+    [
+        ('"unselected"', ["ci/**"], SCANNER, "M\tci/release.sh", True),
+        ('"unselected"', ["ci/**"], {**SCANNER, "status": "failed", "reason": "crashed"}, "M\tci/release.sh", False),
+        ('"unselected"', ["ci/**"], None, "M\tci/release.sh", False),
+        ('"unselected"', ["ci/**"], {"format": 1, "status": "not_run"}, "M\tci/release.sh", False),
+        ('"unselected"', ["ci/**"], {**SCANNER, "sees_cascades": False}, "M\tci/release.sh", False),
+        ('"unselected"', ["ci/**"], {**SCANNER, "full_run": ["too many files"]}, "M\tci/release.sh", False),
+        ('"unselected"', ["docs/**"], SCANNER, "M\tci/release.sh", False),
+        ('"unselected"', ["ci/**", "!ci/release.sh"], SCANNER, "M\tci/release.sh", False),
+        ('"unselected"', ["ci/**"], SCANNER, "D\tci/release.sh", False),
+        ("true", ["ci/**"], SCANNER, "M\tci/release.sh", False),
+    ],
+    ids=[
+        "covered-and-trusted",
+        "selector-failed",
+        "selector-missing",
+        "selector-not-run",
+        "selector-blind",
+        "selector-full-run",
+        "not-covered",
+        "covers-excludes-it",
+        "deleted",
+        "bool-mode-ignores-the-selector",
+    ],
+)
+def test_unselected_outside_units_trusts_a_selector_only_for_a_file_it_answers_for(
+    mode: str, covers: list[str], scanner: dict[str, Any] | None, outside: str, applies: bool, tmp_path: Path
+) -> None:
+    case = {
+        "stage": "review",
+        "diff": ["M\tapps/alpha/api.py", outside],
+        "policy_edits": [["unless_outside_units = true", f"unless_outside_units = {mode}"], scanner_covering(covers)],
+        "evidence": {"scanner.json": scanner},
+    }
+    plan, _ = CaseRun(case, tmp_path).plan()
+    assert ("review.defer[3]" in plan["decisions"]) is applies
+    assert plan["targets"]["delta"]["verdict"] == ("deferred" if applies else "run")
 
 
 def test_a_row_id_names_the_row_in_the_plan(tmp_path: Path) -> None:

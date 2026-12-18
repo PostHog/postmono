@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**A trusted selector can answer for a file outside the units.** A row with `unless_outside_units = true` stops when
+the diff changes any file that belongs to no unit, even when the repo's selector follows the imports of that file and
+selects its tests. A core file beside a product change then keeps the whole product cascade on the change. A row can
+now say `unless_outside_units = "unselected"`. Then a changed file outside the units does not stop the row when it
+matches the new `covers` globs of a selector evidence source, that selector answers `ok`, sees cascades and requests no
+full run, and the diff does not delete the file. `postmono check` refuses `"unselected"` when no selector source has
+`covers`. The plan's `decisions` show the mode. A policy that keeps `true` plans as before. See
+[Stage](REFERENCE.md#4-stage) and [Selector evidence](REFERENCE.md#selector-evidence).
+
 ## 0.6.0
 
 **`postmono gates` reads the sparse sets of checkout steps.** A job's `sparse-checkout` list names the paths it

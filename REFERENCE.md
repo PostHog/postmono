@@ -157,7 +157,7 @@ The policy file has these tables:
 | `[run_all]`     | `paths`: files whose change runs every target, such as lock files or the policy itself.                                                                                                       |
 | `[[inputs]]`    | One row per data path, with the `units` that read it, for readers the import graph cannot see. `contract = true` makes the path part of each reader's contract.                               |
 | `[[imports]]`   | One row per importer the import graph cannot see: the `unit` that imports and the units it `imports`.                                                                                         |
-| `[evidence]`    | One entry per evidence source: its `kind` (`graph`, `selector`, `reach` or `links`), its `file` name, and `triggers` and `walk_importers` for a reach.                                        |
+| `[evidence]`    | One entry per evidence source: its `kind` (`graph`, `selector`, `reach` or `links`), its `file` name, `triggers` and `walk_importers` for a reach, and `covers` for a selector.                |
 | `[model]`       | `builder`: the command that builds the full policy from this file and the repo. See [Policies built from the repo](#policies-built-from-the-repo).                                            |
 | `[[stages]]`    | One entry per stage: its `name`, `everything = true` for a stage that runs everything, and its `defer` and `after_full_pass` rows.                                                            |
 | `[gates]`       | Which CI files `postmono gates` reads, how they spell their path gates, and which checks run. See [Path gates](#path-gates).                                                                  |
@@ -306,12 +306,22 @@ The current stage's rows remove kinds per group (`units`, or a suite id) and sen
 
 A row can carry conditions. It applies only when all of them hold:
 
-| Condition                     | The row applies only when                                                                                                |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `unless_shared = true`        | no admitted `[shared]` file outside a unit changed                                                                       |
-| `unless_triggered = [...]`    | none of the named reach sources was triggered                                                                            |
-| `unless_models = true`        | no changed file of the diff, admitted or not, matches `[units] models` without matching `[units] data` or `tests_beside` |
-| `unless_outside_units = true` | every changed file of the diff, admitted or not, belongs to a unit or matches `[units] data` or `tests_beside`           |
+| Condition                             | The row applies only when                                                                                                |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `unless_shared = true`                | no admitted `[shared]` file outside a unit changed                                                                       |
+| `unless_triggered = [...]`            | none of the named reach sources was triggered                                                                            |
+| `unless_models = true`                | no changed file of the diff, admitted or not, matches `[units] models` without matching `[units] data` or `tests_beside` |
+| `unless_outside_units = true`         | every changed file of the diff, admitted or not, belongs to a unit or matches `[units] data` or `tests_beside`           |
+| `unless_outside_units = "unselected"` | as with `true`, but a trusted selector can answer for a changed file outside the units (see below)                       |
+
+With `"unselected"`, a changed file outside the units does not stop the row when a selector answers for it. That is so when all of these hold:
+
+- The file matches the `covers` of a selector evidence source. See [Selector evidence](#selector-evidence).
+- That selector's answer is `ok`, sees cascades and requests no full run. A `not_run` answer does not count, and neither does a selector file that is missing or that the plan reads as unknown or failed.
+- The diff does not delete the file, because the selector cannot follow the imports of a deleted file.
+
+The selector follows the imports of each file it covers, so its subset already holds the tests that such a file needs.
+Any other file outside the units still stops the row.
 
 Then each target gets its verdict:
 
@@ -422,6 +432,14 @@ Its `head` stamp is compared like any evidence file's. It has no `base`, since i
 
 `subset` lists test files per variant, `units` names the units the selector wants to run, `full_run` lists the reasons for a full-run request, and `sees_cascades` says whether the answer accounts for cascades.
 
+The policy's `[evidence]` entry for a selector can have `covers`: a list of path globs, with `!` exclusions, for the files that the selector reads and answers for.
+A row with `unless_outside_units = "unselected"` reads it. See [Stage](#4-stage).
+
+```toml
+[evidence]
+chooser = { kind = "selector", file = "chooser.json", covers = ["shared/**/*.py", "!shared/scripts/**"] }
+```
+
 `status` is `ok`, `failed`, `not_run` or `disabled`:
 
 - `ok` is a trusted answer. It needs `subset`, `full_run` and `units`, each empty when it names nothing. Without one the file reads as malformed, since a missing field would otherwise read as an empty answer. `subset` may leave out a variant it selects no test for.
@@ -490,7 +508,7 @@ In a local run, `--stage <name>` stands in for the file, with `full_pass` false 
 
 The plan lists every unit and suite with a verdict: `run`, `deferred` (with `later` stages), `skipped` (with the facts' reason) or `unaffected`.
 
-- Each entry carries its obligations and the ids of the rows that removed any of them. `decisions` explains each row, with its `later` stage and its `why`.
+- Each entry carries its obligations and the ids of the rows that removed any of them. `decisions` explains each row, with its `later` stage, its `why` and the conditions it carries, as the policy spells them. For example, `"unless_outside_units"` is `true` or `"unselected"`.
 - A suite entry has `full` and, per variant, `{"run": "full"}`, `{"run": "subset", "files": [...], "rest_later": [...]}` or `{"run": "deferred", "later": [...]}`.
 - `admission` says whether anything `started` the plan, lists under `uncertain` the admitted files that no rule claims, and lists under `ignored` the changed files that the plan leaves out. See [Ignored files](#ignored-files).
 - `diagnostics` lists each place that widened the obligations, with a code. See [Diagnostics](#diagnostics).
@@ -757,10 +775,11 @@ The planner does not read `[gates]`, so it changes no plan and no `policy_digest
 - a `[lanes]` or `[gates]` table that `lanes` or `gates` would refuse;
 - `[units] independent` beside a graph evidence source, `[shared]` paths, `[[imports]]` rows, a `contract = true` input or a reach source that walks importers;
 - `walk_importers` on a source that is no reach, or on a reach in a policy with no graph evidence source;
+- `covers` on a source that is no selector, an `unless_outside_units` value that is not `true`, `false` or `"unselected"`, and a row with `"unselected"` in a policy where no selector evidence source has `covers`;
 - a `[plans]` entry that is no table or has no plain lowercase id, and, without `--plan`, any plan that names no builder and that `--plan` would refuse.
 
 With `--root`, it also refuses an `[[inputs]]` or `[[imports]]` row that names a unit with no directory, and a `[units] ids` entry whose directory is no unit.
-It also warns, on standard error and with exit code 0, about each glob of `[admit]`, `[units] tests`, `models`, `data` and `tests_beside`, `[shared]`, `[run_all]`, `[[inputs]]`, the suites' `empty_ok` lists and the evidence triggers that matches no file git tracks under `--root`.
+It also warns, on standard error and with exit code 0, about each glob of `[admit]`, `[units] tests`, `models`, `data` and `tests_beside`, `[shared]`, `[run_all]`, `[[inputs]]`, the suites' `empty_ok` lists, the selectors' `covers` and the evidence triggers that matches no file git tracks under `--root`.
 Such a glob is often a path that a rename or a deletion left behind, and an admitting or claiming glob that drifted from its files stops seeing them.
 It is a warning, not a refusal, because a glob can name a path that does not exist yet.
 `pick` runs the same checks, apart from the `--root` one, so a policy that `check` refuses writes no plan.
