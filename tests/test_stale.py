@@ -278,6 +278,8 @@ glob = "libs/*"
 [[stages]]
 name = "x"
 """
+# The first exclusion keeps a tracked file out, the second is left over, and the third may keep out files to come.
+EXCLUDING = '[shared]\npaths = ["libs/**", "!libs/parser/a.py", "!libs/old.py", "!libs/**/gen/**"]\n'
 UNMATCHED = "[admit] paths names 'spare/**', which matches no tracked file"
 
 
@@ -302,6 +304,13 @@ UNMATCHED = "[admit] paths names 'spare/**', which matches no tracked file"
         ),
         (f'[check]\nblocking = true\nunmatched_ok = ["{SPARE}"]\n', ["--plan", "lib"], 0, []),
         ("[check]\nblock = true\n", ["--plan", "lib"], EXIT_NO_PLAN, ["[check] has unknown keys block"]),
+        (
+            f'{EXCLUDING}[check]\nblocking = true\nunmatched_ok = ["{SPARE}"]\n',
+            [],
+            EXIT_FINDINGS,
+            ["[shared] paths names '!libs/old.py', which matches no tracked file"],
+        ),
+        (f'{EXCLUDING}[check]\nblocking = true\nunmatched_ok = ["{SPARE}", "!libs/old.py"]\n', [], 0, []),
     ],
     ids=[
         "default-warns",
@@ -312,6 +321,8 @@ UNMATCHED = "[admit] paths names 'spare/**', which matches no tracked file"
         "excused-glob-gone",
         "a-plan-alone-does-not-judge-the-other-globs",
         "a-plan-reads-the-table",
+        "an-exclusion-that-keeps-out-nothing",
+        "excused-exclusion",
     ],
 )
 def test_check_fails_on_a_finding_only_when_the_policy_blocks(

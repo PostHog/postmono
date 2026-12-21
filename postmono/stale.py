@@ -49,7 +49,7 @@ class CheckSettingsReader(TableReader):
         unmatched_ok = tuple(self._strings(table, "unmatched_ok", "[check]"))
         for pattern in unmatched_ok:
             # An alias prefix ends in a slash, which no glob does.
-            if not is_repo_path(pattern.removesuffix("/")):
+            if not is_repo_path(pattern.removeprefix("!").removesuffix("/")):
                 raise ConfigError(f"[check] unmatched_ok names {pattern!r}, which is no relative path inside the repo")
         return CheckSettings(blocking, unmatched_ok)
 
@@ -87,9 +87,11 @@ class UnmatchedGlobs:
         self.excused: set[str] = set()
 
     def _unmatched(self, patterns: tuple[str, ...], matches: Callable[[str], bool]) -> list[str]:
-        include = [pattern for pattern in patterns if not pattern.startswith("!")]
-        self.held.update(include)
-        unmatched = [pattern for pattern in include if not matches(pattern)]
+        # An exclusion that names one file counts too: after a rename the list takes the file it kept out. One with a
+        # wildcard may keep out files that do not exist yet.
+        checked = [pattern for pattern in patterns if not pattern.startswith("!") or is_literal(pattern)]
+        self.held.update(checked)
+        unmatched = [pattern for pattern in checked if not matches(pattern.removeprefix("!"))]
         self.excused.update(pattern for pattern in unmatched if pattern in self.unmatched_ok)
         return [pattern for pattern in unmatched if pattern not in self.unmatched_ok]
 
