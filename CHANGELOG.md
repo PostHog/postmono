@@ -10,7 +10,7 @@ add up. A tripwire without lanes passes over a file the fact lists no consumer f
 deciding the files no workflow names. An unknown fact widens. The fact is matched with every path the aliases read as
 the same file, so both copies of a mirrored action count. A new reader, `WorkflowConsumers`, writes the fact: each
 tracked file a workflow or composite action names in a step, a `uses: ./` target or a shell glob of a `run:` value,
-with the workflows and actions that name it. `postmono explain` shows each tripwire such a file meets until one
+read from the step's working directory as well as the checkout root, with the workflows and actions that name it. `postmono explain` shows each tripwire such a file meets until one
 decides, and `lanes.json` names the fact as `consumers:<fact>` among a tripwire's refs. A policy without the key
 claims what it did. See [Lanes](REFERENCE.md#lanes) and [Reader helpers](REFERENCE.md#reader-helpers).
 

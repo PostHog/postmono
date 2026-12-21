@@ -7,10 +7,12 @@ return less. The path gates read the same files parsed, in `postmono.pathgates.w
 """
 
 import re
+import json
 import shlex
 import posixpath
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
+from functools import cached_property
 from pathlib import PurePosixPath
 
 from postmono.readers.checkout import ReaderError, RepoSources
@@ -53,8 +55,15 @@ WORKSPACE_PREFIXES = (
 # A run of the characters a repo path or a shell glob over one is written with. Quotes, `$`, `=`, `:`, `,` and
 # brackets end it, so `require('./a.js')`, `--file=a.yml` and `"$X/a"` each leave the path, or a word no file has.
 PATH_WORD = re.compile(r"[\w./@+*?-]+")
-TRAILING_COMMENT = re.compile(r"(?:^|\s)#.*$")
+# A shell comment, or a quoted string or an escape before one, where a `#` is text. A quote that does not close on its
+# line, such as an apostrophe or a string over several lines, keeps the rest of the line: a word too many only claims
+# more lanes.
+QUOTED_OR_COMMENT = re.compile(r"""\\.|'[^']*(?:'|$)|"(?:\\.|[^"\\])*(?:"|$)|(?<!\S)#.*""")
+# A quoted YAML scalar, and a comment after it.
+QUOTED_SCALAR = re.compile(r"""('(?:[^']|'')*'|"(?:\\.|[^"\\])*")(?:\s+#.*)?""")
 SHELL_GLOB = re.compile(r"[*?]")
+# The subscript of `${flags[*]}`, whose `*` is no glob.
+ARRAY_VALUES = "[*]"
 
 
 def indent_of(line: str) -> int:
@@ -162,6 +171,52 @@ class CommandFile:
     lines: list[str]
     workflow: bool
 
+    def _literal_directory(self, line: str) -> str:
+        """The repo directory a `working-directory:` line names, `""` for the checkout root. A block value, an
+        expression or a path outside the repo cannot be read as a literal path, so it raises."""
+        value = line.split(" #")[0].partition(":")[2].strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if value == WORKSPACE:
+            return ""
+        refusal = ReaderError(
+            f"{self.path} runs a command in working-directory {value!r}, which is no literal repo path"
+        )
+        if not value or value[0] in "|>" or "$" in value:
+            raise refusal
+        directory = posixpath.normpath(value)
+        if directory.startswith("..") or directory.startswith("/"):
+            raise refusal
+        return "" if directory == "." else directory
+
+    def _default_directory(self, yaml: YamlLines, defaults: int | None) -> int | None:
+        """The `working-directory:` line of a `defaults:` block's `run:`, or None."""
+        run = yaml.child(defaults, "run") if defaults is not None else None
+        return yaml.child(run, "working-directory") if run is not None else None
+
+    def working_directory(self, index: int) -> str:
+        """The directory the step that holds `lines[index]` runs in: the step's `working-directory`, else its
+        job's `defaults.run`, else the workflow's. A composite action takes no defaults."""
+        yaml = YamlLines(self.lines)
+        chain = yaml.chain(index)
+        parents = list(zip(chain, chain[1:]))
+        step = next((line for line, holder in parents if key_of(self.lines[holder]) == "steps"), None)
+        found = yaml.child(step, "working-directory") if step is not None else None
+        if found is not None:
+            return self._literal_directory(self.lines[found])
+        if not self.workflow:
+            return ""
+        job = next((line for line, holder in parents if indent_of(self.lines[holder]) == 0), None)
+        job_defaults = yaml.child(job, "defaults") if job is not None else None
+        top_level = [
+            line for line, text in enumerate(self.lines) if indent_of(text) == 0 and key_of(text) == "defaults"
+        ]
+        for defaults in (job_defaults, *top_level):
+            found = self._default_directory(yaml, defaults)
+            if found is not None:
+                return self._literal_directory(self.lines[found])
+        return ""
+
 
 class WorkflowText:
     """A workflow file's lines, with its path for messages."""
@@ -236,50 +291,6 @@ class WorkflowInputsReader:
             pending.extend((action, match.group(1)) for line in nested if (match := USES.match(line)))
         return sorted(found)
 
-    def _literal_directory(self, where: str, line: str) -> str:
-        """The repo directory a `working-directory:` line names, `""` for the checkout root. A block value, an
-        expression or a path outside the repo cannot be read as a literal path, so it raises."""
-        value = line.split(" #")[0].partition(":")[2].strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1]
-        if value == WORKSPACE:
-            return ""
-        refusal = ReaderError(f"{where} runs a command in working-directory {value!r}, which is no literal repo path")
-        if not value or value[0] in "|>" or "$" in value:
-            raise refusal
-        directory = posixpath.normpath(value)
-        if directory.startswith("..") or directory.startswith("/"):
-            raise refusal
-        return "" if directory == "." else directory
-
-    def _default_directory(self, yaml: YamlLines, defaults: int | None) -> int | None:
-        """The `working-directory:` line of a `defaults:` block's `run:`, or None."""
-        run = yaml.child(defaults, "run") if defaults is not None else None
-        return yaml.child(run, "working-directory") if run is not None else None
-
-    def _working_directory(self, file: CommandFile, index: int) -> str:
-        """The directory the step that holds `file.lines[index]` runs in: the step's `working-directory`, else its
-        job's `defaults.run`, else the workflow's. A composite action takes no defaults."""
-        yaml = YamlLines(file.lines)
-        chain = yaml.chain(index)
-        parents = list(zip(chain, chain[1:]))
-        step = next((line for line, holder in parents if key_of(file.lines[holder]) == "steps"), None)
-        found = yaml.child(step, "working-directory") if step is not None else None
-        if found is not None:
-            return self._literal_directory(file.path, file.lines[found])
-        if not file.workflow:
-            return ""
-        job = next((line for line, holder in parents if indent_of(file.lines[holder]) == 0), None)
-        job_defaults = yaml.child(job, "defaults") if job is not None else None
-        top_level = [
-            line for line, text in enumerate(file.lines) if indent_of(text) == 0 and key_of(text) == "defaults"
-        ]
-        for defaults in (job_defaults, *top_level):
-            found = self._default_directory(yaml, defaults)
-            if found is not None:
-                return self._literal_directory(file.path, file.lines[found])
-        return ""
-
     def _resolve(self, where: str, directory: str, path: str) -> str:
         """`path` as a command run in `directory` reads it, as a repo path."""
         resolved = posixpath.normpath(posixpath.join(directory, path))
@@ -331,7 +342,7 @@ class WorkflowInputsReader:
             for index, line in enumerate(file.lines):
                 env = COMPOSE_FILE_ENV.match(line)
                 if env is not None:
-                    directory = self._working_directory(file, index)
+                    directory = file.working_directory(index)
                     named += [
                         (file.path, self._resolve(file.path, directory, path)) for path in env.group(1).split(":")
                     ]
@@ -346,7 +357,7 @@ class WorkflowInputsReader:
                     raise ReaderError(
                         f"{file.path} runs docker compose without a compose file, which the reader does not find"
                     )
-                directory = self._working_directory(file, index) if options else ""
+                directory = file.working_directory(index) if options else ""
                 named += [(file.path, self._resolve(file.path, directory, path)) for path in options]
         pending = [self._tracked_file(where, path) for where, path in named]
         found: list[str] = []
@@ -420,7 +431,7 @@ class WorkflowInputsReader:
                 words += self._npm_prefixes(self._words(file.path, npm.group(1))) if npm else []
                 if not words:
                     continue
-                directory = self._working_directory(file, index)
+                directory = file.working_directory(index)
                 found.update(self._package_directory(file.path, directory, word) for word in words)
         return sorted(found)
 
@@ -438,13 +449,23 @@ class WorkflowInputsReader:
         return WorkflowInputs(actions=tuple(actions), compose_files=tuple(compose_files), packages=tuple(packages))
 
 
+@dataclass(frozen=True)
+class RunLine:
+    """One line of a `run:` value."""
+
+    # The line as the shell reads it, without the YAML key or quotes.
+    text: str
+    # The directory it runs in, `""` for the checkout root, or None for one that is no literal repo path.
+    directory: str | None
+
+
 class WorkflowConsumers:
     """Which tracked files each workflow and composite action names, as a `consumers` lane fact states it: the files
     whose change can change what the workflow's jobs do."""
 
     def __init__(self, sources: RepoSources) -> None:
         self.sources = sources
-        self._globs: dict[str, list[str]] = {}
+        self._found: dict[tuple[str, bool], list[str]] = {}
 
     def _files(self) -> list[str]:
         return [
@@ -453,12 +474,41 @@ class WorkflowConsumers:
             if WORKFLOW_FILE.fullmatch(path) is not None or ACTION_FILE.fullmatch(path) is not None
         ]
 
-    def _run_lines(self, lines: list[str]) -> set[int]:
-        """The index of each line inside a `run:` value, where the shell expands globs."""
-        found: set[int] = set()
-        for index, line in enumerate(lines):
-            if is_content(line) and key_of(line) == "run":
-                found.update(range(index, index + 1 + len(nested_lines(lines, index))))
+    def _unquoted(self, file: str, scalar: str) -> str:
+        """The text of a quoted YAML scalar. JSON has the double-quoted escapes a command needs, and any other raises."""
+        match = QUOTED_SCALAR.fullmatch(scalar)
+        if match is None:
+            raise ReaderError(f"{file} has a quoted run value that does not read as one YAML string: {scalar}")
+        quoted = match.group(1)
+        if quoted.startswith("'"):
+            return quoted[1:-1].replace("''", "'")
+        try:
+            return json.loads(quoted)
+        except ValueError as error:
+            raise ReaderError(f"{file} has a quoted run value with an escape that is not read: {scalar}") from error
+
+    def _directory(self, file: CommandFile, index: int) -> str | None:
+        try:
+            return file.working_directory(index)
+        except ReaderError:
+            return None
+
+    def _run_lines(self, file: CommandFile) -> dict[int, RunLine]:
+        """Each line of a `run:` value by its index. A quoted value is one line, at its key."""
+        found: dict[int, RunLine] = {}
+        for index, line in enumerate(file.lines):
+            if index in found or key_of(line) != "run":
+                continue
+            nested = nested_lines(file.lines, index)
+            value = [line.partition(":")[2], *nested]
+            if not value[0].strip() and nested and key_of(nested[0]):
+                # The `run:` of a `defaults:` block, or a job of that name.
+                continue
+            directory = self._directory(file, index)
+            scalar = " ".join(part.strip() for part in value).strip()
+            if scalar.startswith(("'", '"')):
+                value = [self._unquoted(file.path, scalar), *[""] * (len(value) - 1)]
+            found.update((index + offset, RunLine(text, directory)) for offset, text in enumerate(value))
         return found
 
     def _trigger_lines(self, lines: list[str]) -> set[int]:
@@ -466,21 +516,47 @@ class WorkflowConsumers:
         gates read, not what its jobs read."""
         found: set[int] = set()
         for index, line in enumerate(lines):
-            if is_content(line) and indent_of(line) == 0 and key_of(line) == "on":
+            if indent_of(line) == 0 and key_of(line) == "on":
                 found.update(range(index, index + 1 + len(nested_lines(lines, index))))
         return found
 
-    def _glob(self, pattern: str) -> list[str]:
-        """The tracked files a shell glob matches: `*` and `?` stay within one path segment."""
-        if pattern not in self._globs:
+    @cached_property
+    def _by_name(self) -> dict[str, list[str]]:
+        """The tracked files by their last path segment."""
+        by_name: dict[str, list[str]] = {}
+        for path in self.sources.tracked():
+            by_name.setdefault(path.rpartition("/")[2], []).append(path)
+        return by_name
+
+    def _matches(self, pattern: str, anywhere: bool) -> list[str]:
+        """The tracked files a path or shell glob matches from the checkout root, or from any directory: `*` and `?`
+        stay within one path segment."""
+        if (pattern, anywhere) not in self._found:
             parts = pattern.split("/")
-            self._globs[pattern] = [
-                path
-                for path in self.sources.tracked()
-                if len(names := path.split("/")) == len(parts)
-                and all(fnmatchcase(name, part) for name, part in zip(names, parts))
-            ]
-        return self._globs[pattern]
+            is_glob = SHELL_GLOB.search(parts[-1]) is not None
+            candidates = self.sources.tracked() if is_glob else self._by_name.get(parts[-1], [])
+            found = []
+            for path in candidates:
+                names = path.split("/")
+                if len(names) < len(parts) or (len(names) > len(parts) and not anywhere):
+                    continue
+                if all(fnmatchcase(name, part) for name, part in zip(names[-len(parts) :], parts)):
+                    found.append(path)
+            self._found[pattern, anywhere] = found
+        return self._found[pattern, anywhere]
+
+    def _files_named(self, word: str, directory: str | None) -> set[str]:
+        """The tracked files a word names from `directory` or from the checkout root. The root always counts, since a
+        command may change to it, and `hashFiles` and git read paths from it. An unknown directory could be any, so the
+        word names each file it matches below one: that claims too much, where a skipped word would claim too little."""
+        if directory is None and not word.startswith("/"):
+            return set(self._matches(posixpath.normpath(word).replace("../", ""), anywhere=True))
+        paths = {posixpath.normpath(word.lstrip("/"))}
+        if directory and not word.startswith("/"):
+            paths.add(posixpath.normpath(posixpath.join(directory, word)))
+        if SHELL_GLOB.search(word) is not None:
+            return {file for path in paths for file in self._matches(path, anywhere=False)}
+        return paths & self.sources.tracked_set()
 
     def _uses_target(self, file: str, target: str) -> str:
         """The local action directory or reusable workflow a `uses: ./<target>` step runs. Depot runs a
@@ -494,45 +570,41 @@ class WorkflowConsumers:
         raise ReaderError(f"{file} uses ./{target}, which is no tracked action or workflow")
 
     def _words(self, line: str) -> list[tuple[str, bool]]:
-        """The words of a line that could be repo paths, each without a leading `./` or `/` or a workspace prefix, and
+        """The words of a line that could be repo paths, one that starts at the checkout root with a leading `/`, and
         whether a quote or a brace touches it. The shell expands no glob in quotes, where a tool such as a formatter
         reads the pattern, nor one that is only part of a word."""
-        text = TRAILING_COMMENT.sub("", line)
+        text = QUOTED_OR_COMMENT.sub(lambda match: "" if match.group(0).startswith("#") else match.group(0), line)
         for prefix in WORKSPACE_PREFIXES:
-            text = text.replace(prefix, " ")
+            text = text.replace(prefix, " /")
+        text = text.replace(ARRAY_VALUES, "")
         words = []
         for match in PATH_WORD.finditer(text):
-            word = match.group(0)
             touched = text[match.start() - 1 : match.start()] + text[match.end() : match.end() + 1]
-            while word.startswith(("./", "/")):
-                word = word.removeprefix(".").removeprefix("/")
-            if word:
-                words.append((word, any(mark in touched for mark in "'\"{},")))
+            words.append((match.group(0), any(mark in touched for mark in "'\"{},")))
         return words
 
-    def _named(self, file: str) -> set[str]:
+    def _named(self, path: str) -> set[str]:
         """What one file names outside its triggers: the target of each `uses: ./` step, each word that is a tracked
-        file, and in a `run:` value each shell glob's tracked files. A word that names a directory, as a lint or a
-        checkout list does, names nothing, since it would make every file below it a consumer's."""
-        lines = self.sources.text(file).split("\n")
-        run_lines = self._run_lines(lines)
+        file, and in a `run:` value, whose words may start at its working directory, each shell glob's tracked files. A
+        word that names a directory, as a lint or a checkout list does, names nothing, since it would make every file
+        below it a consumer's."""
+        lines = [line for line in self.sources.text(path).split("\n") if is_content(line)]
+        file = CommandFile(path, lines, workflow=WORKFLOW_FILE.fullmatch(path) is not None)
+        run_lines = self._run_lines(file)
         trigger_lines = self._trigger_lines(lines)
-        tracked = self.sources.tracked_set()
         named: set[str] = set()
         for index, line in enumerate(lines):
-            if not is_content(line) or index in trigger_lines:
+            if index in trigger_lines:
                 continue
             uses = USES.match(line)
             if uses is not None:
-                named.add(self._uses_target(file, uses.group(1)))
+                named.add(self._uses_target(path, uses.group(1)))
                 continue
-            for word, touched in self._words(line):
-                if SHELL_GLOB.search(word) is not None:
-                    if index in run_lines and not touched:
-                        named.update(self._glob(word))
-                elif word in tracked:
-                    named.add(word)
-        named.discard(file)
+            run = run_lines.get(index)
+            for word, touched in self._words(line if run is None else run.text):
+                if SHELL_GLOB.search(word) is None or (run is not None and not touched):
+                    named.update(self._files_named(word, "" if run is None else run.directory))
+        named.discard(path)
         return named
 
     def consumers(self) -> dict[str, list[str]]:
