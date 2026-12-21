@@ -499,7 +499,9 @@ class WorkflowConsumers:
         for index, line in enumerate(file.lines):
             if index in found or key_of(line) != "run":
                 continue
-            nested = nested_lines(file.lines, index)
+            # Counted from the key, since a step's other keys sit deeper than the dash of a `- run:`.
+            key_line = " " * (len(line) - len(line.lstrip(" -"))) + "run:"
+            nested = nested_lines([key_line, *file.lines[index + 1 :]], 0)
             value = [line.partition(":")[2], *nested]
             if not value[0].strip() and nested and key_of(nested[0]):
                 # The `run:` of a `defaults:` block, or a job of that name.

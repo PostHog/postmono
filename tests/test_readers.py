@@ -610,6 +610,7 @@ def test_workflow_consumers_name_what_the_jobs_run_or_read(tmp_path: Path) -> No
     [
         ("run: 'node --test scripts/*.test.js'  # all", ["scripts/a.test.js", "scripts/b.test.js"]),
         ('run: "echo \\"x\\"; node --test scripts/*.test.js"', ["scripts/a.test.js", "scripts/b.test.js"]),
+        ("run: 'python tool.py'\n  shell: bash\n  working-directory: pkg", ["pkg/tool.py"]),
         ('run: |\n    echo " # note"; python scripts/run.py', ["scripts/run.py"]),
         ("run: python tool.py lib/*.py\n  working-directory: pkg", ["pkg/lib/x.py", "pkg/tool.py"]),
         ("run: cd .. && python scripts/run.py\n  working-directory: pkg", ["scripts/run.py"]),
@@ -619,6 +620,7 @@ def test_workflow_consumers_name_what_the_jobs_run_or_read(tmp_path: Path) -> No
     ids=[
         "single-quoted-value",
         "double-quoted-value",
+        "quoted-value-before-other-keys",
         "hash-in-a-string",
         "working-directory",
         "checkout-root-despite-a-working-directory",
