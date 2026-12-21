@@ -1,5 +1,5 @@
-"""Reads workflows in GitHub Actions syntax as text: one job's lines, and what a workflow reads from the checkout
-besides the code it tests.
+"""Reads workflows in GitHub Actions syntax as text: one job's lines, what a workflow reads from the checkout besides
+the code it tests, and which tracked files each workflow and composite action names.
 
 These readers keep the file's comments, which a YAML parser drops, so a repo can mark a line for its own reader. Each
 finds a block by its indentation and refuses what it does not understand, so a workflow edit can never make a reader
@@ -10,6 +10,7 @@ import re
 import shlex
 import posixpath
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 
 from postmono.readers.checkout import ReaderError, RepoSources
@@ -39,6 +40,21 @@ GITHUB_ACTIONS = ".github/actions/"
 DEPOT_ACTIONS = ".depot/actions/"
 # The one expression a working directory may hold: it names the checkout root, the default.
 WORKSPACE = "${{ github.workspace }}"
+# The workflow and composite action files of GitHub Actions and Depot CI.
+WORKFLOW_FILE = re.compile(r"(?:\.github|\.depot)/workflows/[^/]+\.ya?ml")
+ACTION_FILE = re.compile(r"(?:\.github|\.depot)/actions/.+/action\.ya?ml")
+# How a command spells the checkout root in front of a repo path.
+WORKSPACE_PREFIXES = (
+    "${{ github.workspace }}/",
+    "$GITHUB_WORKSPACE/",
+    "${GITHUB_WORKSPACE}/",
+    "$env:GITHUB_WORKSPACE/",
+)
+# A run of the characters a repo path or a shell glob over one is written with. Quotes, `$`, `=`, `:`, `,` and
+# brackets end it, so `require('./a.js')`, `--file=a.yml` and `"$X/a"` each leave the path, or a word no file has.
+PATH_WORD = re.compile(r"[\w./@+*?-]+")
+TRAILING_COMMENT = re.compile(r"(?:^|\s)#.*$")
+SHELL_GLOB = re.compile(r"[*?]")
 
 
 def indent_of(line: str) -> int:
@@ -420,3 +436,110 @@ class WorkflowInputsReader:
         compose_files = self._compose_files(files)
         packages = self._packages(files)
         return WorkflowInputs(actions=tuple(actions), compose_files=tuple(compose_files), packages=tuple(packages))
+
+
+class WorkflowConsumers:
+    """Which tracked files each workflow and composite action names, as a `consumers` lane fact states it: the files
+    whose change can change what the workflow's jobs do."""
+
+    def __init__(self, sources: RepoSources) -> None:
+        self.sources = sources
+        self._globs: dict[str, list[str]] = {}
+
+    def _files(self) -> list[str]:
+        return [
+            path
+            for path in self.sources.tracked()
+            if WORKFLOW_FILE.fullmatch(path) is not None or ACTION_FILE.fullmatch(path) is not None
+        ]
+
+    def _run_lines(self, lines: list[str]) -> set[int]:
+        """The index of each line inside a `run:` value, where the shell expands globs."""
+        found: set[int] = set()
+        for index, line in enumerate(lines):
+            if is_content(line) and key_of(line) == "run":
+                found.update(range(index, index + 1 + len(nested_lines(lines, index))))
+        return found
+
+    def _trigger_lines(self, lines: list[str]) -> set[int]:
+        """The index of each line of the top-level `on:` block. Its paths say when the workflow starts, which the path
+        gates read, not what its jobs read."""
+        found: set[int] = set()
+        for index, line in enumerate(lines):
+            if is_content(line) and indent_of(line) == 0 and key_of(line) == "on":
+                found.update(range(index, index + 1 + len(nested_lines(lines, index))))
+        return found
+
+    def _glob(self, pattern: str) -> list[str]:
+        """The tracked files a shell glob matches: `*` and `?` stay within one path segment."""
+        if pattern not in self._globs:
+            parts = pattern.split("/")
+            self._globs[pattern] = [
+                path
+                for path in self.sources.tracked()
+                if len(names := path.split("/")) == len(parts)
+                and all(fnmatchcase(name, part) for name, part in zip(names, parts))
+            ]
+        return self._globs[pattern]
+
+    def _uses_target(self, file: str, target: str) -> str:
+        """The local action directory or reusable workflow a `uses: ./<target>` step runs. Depot runs a
+        `./.github/actions/<name>` step of a file under .depot/ from `.depot/actions/<name>`."""
+        path = PurePosixPath(target).as_posix()
+        if file.startswith(DEPOT_WORKFLOWS) and path.startswith(GITHUB_ACTIONS):
+            path = DEPOT_ACTIONS + path.removeprefix(GITHUB_ACTIONS)
+        tracked = self.sources.tracked_set()
+        if path in tracked or any(f"{path}/{name}" in tracked for name in ACTION_FILES):
+            return path
+        raise ReaderError(f"{file} uses ./{target}, which is no tracked action or workflow")
+
+    def _words(self, line: str) -> list[tuple[str, bool]]:
+        """The words of a line that could be repo paths, each without a leading `./` or `/` or a workspace prefix, and
+        whether a quote or a brace touches it. The shell expands no glob in quotes, where a tool such as a formatter
+        reads the pattern, nor one that is only part of a word."""
+        text = TRAILING_COMMENT.sub("", line)
+        for prefix in WORKSPACE_PREFIXES:
+            text = text.replace(prefix, " ")
+        words = []
+        for match in PATH_WORD.finditer(text):
+            word = match.group(0)
+            touched = text[match.start() - 1 : match.start()] + text[match.end() : match.end() + 1]
+            while word.startswith(("./", "/")):
+                word = word.removeprefix(".").removeprefix("/")
+            if word:
+                words.append((word, any(mark in touched for mark in "'\"{},")))
+        return words
+
+    def _named(self, file: str) -> set[str]:
+        """What one file names outside its triggers: the target of each `uses: ./` step, each word that is a tracked
+        file, and in a `run:` value each shell glob's tracked files. A word that names a directory, as a lint or a
+        checkout list does, names nothing, since it would make every file below it a consumer's."""
+        lines = self.sources.text(file).split("\n")
+        run_lines = self._run_lines(lines)
+        trigger_lines = self._trigger_lines(lines)
+        tracked = self.sources.tracked_set()
+        named: set[str] = set()
+        for index, line in enumerate(lines):
+            if not is_content(line) or index in trigger_lines:
+                continue
+            uses = USES.match(line)
+            if uses is not None:
+                named.add(self._uses_target(file, uses.group(1)))
+                continue
+            for word, touched in self._words(line):
+                if SHELL_GLOB.search(word) is not None:
+                    if index in run_lines and not touched:
+                        named.update(self._glob(word))
+                elif word in tracked:
+                    named.add(word)
+        named.discard(file)
+        return named
+
+    def consumers(self) -> dict[str, list[str]]:
+        """Each tracked file or local action directory a workflow or composite action names, with the files that name
+        it, both sorted. A `uses: ./` step whose target is no tracked action directory or file raises."""
+        consumers: dict[str, set[str]] = {}
+        for file in self._files():
+            for path in self._named(file):
+                consumers.setdefault(path, set()).add(file)
+        return {path: sorted(consumers[path]) for path in sorted(consumers)}

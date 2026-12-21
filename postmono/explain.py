@@ -267,8 +267,8 @@ class LaneRefs:
 class LaneExplainer:
     """Says which `[lanes]` rule decides a path, from the policy alone.
 
-    It matches the path with the model's own rules: the alias, then the first tripwire, then the path rules in order,
-    as LaneEngine walks them. It reads no lane fact, so where a rule depends on one it says what the fact decides and
+    It matches the path with the model's own rules: the alias, then the tripwires, then the path rules in order, as
+    LaneEngine walks them. It reads no lane fact, so where a rule depends on one it says what the fact decides and
     what happens while it is unknown. The walk stops at the first rule that decides for every set of facts.
     """
 
@@ -384,8 +384,22 @@ class LaneExplainer:
             notes.append(f"a backend claim of {name(unit)} also claims {names(refs.expand(extra))}")
         return notes
 
-    def _tripwire_step(self, rule: LaneRule, path: str) -> dict[str, Any]:
-        index = next(index for index, tripwire in enumerate(self.model.tripwires) if tripwire is rule)
+    def _consumers_note(self, rule: LaneRule) -> str:
+        name = self.style.name
+        fact = name(rule.consumers or "")
+        if rule.lanes:
+            listed = "also claims"
+            unlisted = "claims only these lanes"
+        else:
+            listed = "claims"
+            unlisted = "goes on to the next tripwire"
+        return (
+            f"{listed} what a change to each consumer the {fact} fact lists for the file, or for a directory above it, "
+            f"claims; a file the fact lists no consumer for {unlisted}; while {fact} is unknown, the file widens the "
+            "change to every lane"
+        )
+
+    def _tripwire_step(self, index: int, rule: LaneRule, path: str) -> dict[str, Any]:
         step = self._step(f"tripwires[{index}]", rule, rule.paths.matching_pattern(self.model.canonical(path)))
         if rule.kind == "pass":
             step["then"] = GOES_ON
@@ -395,8 +409,25 @@ class LaneExplainer:
         step["lanes"] = refs.expand(rule.lanes)
         if refs.needs_facts:
             step["unknown"].append("a lane it cannot name widens the change to every lane")
+        if rule.consumers is not None:
+            step["unknown"].append(self._consumers_note(rule))
+            if not rule.lanes:
+                step["then"] = MAY_GO_ON
         step["unknown"] += refs.notes
         return step
+
+    def _tripwire_steps(self, path: str) -> list[dict[str, Any]]:
+        """The matching tripwires up to the first that decides the file or passes it on, as the engine tries them."""
+        steps = []
+        canonical = self.model.canonical(path)
+        for index, rule in enumerate(self.model.tripwires):
+            if not rule.paths.match(canonical):
+                continue
+            step = self._tripwire_step(index, rule, path)
+            steps.append(step)
+            if step["then"] != MAY_GO_ON:
+                break
+        return steps
 
     def _path_step(self, index: int, rule: LaneRule, pattern: str, path: str) -> dict[str, Any]:
         step = self._step(f"paths[{index}]", rule, pattern)
@@ -431,11 +462,8 @@ class LaneExplainer:
         return step
 
     def explain(self, path: str) -> dict[str, Any]:
-        steps: list[dict[str, Any]] = []
-        tripwire = self.model.tripwire(path)
-        if tripwire is not None:
-            steps.append(self._tripwire_step(tripwire, path))
-        if tripwire is None or tripwire.kind != "claim":
+        steps = self._tripwire_steps(path)
+        if not any(step["then"] == DECIDES for step in steps):
             for index, rule in enumerate(self.model.rules):
                 pattern = rule.paths.matching_pattern(path)
                 if pattern is None:

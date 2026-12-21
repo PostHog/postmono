@@ -37,7 +37,7 @@ FAMILY_KEYS = ("inventory", "evidence")
 # The inventories a family can take its members from. `units` is the `[units]` table, which `pick` reads too.
 INVENTORIES = ("units",)
 EVIDENCE_KEYS = ("file", "kind")
-RULE_KEYS = ("id", "kind", "paths", "lanes", "unavailable", "from", "fallback_paths", "if_target")
+RULE_KEYS = ("id", "kind", "paths", "lanes", "unavailable", "from", "fallback_paths", "if_target", "consumers")
 DOMAIN_KEYS = ("kind", "lanes", "exclude", "narrowable", "evidence", "mapping")
 TREES_KEYS = ("root", "trees", "consumers")
 TREE_KEYS = ("lanes",)
@@ -120,6 +120,8 @@ class LaneRule:
     evidence: str | None
     fallback_paths: GlobSet | None
     if_target: str | None
+    # The consumers fact whose consumers of a file a tripwire also claims, or None.
+    consumers: str | None = None
 
 
 @dataclass(frozen=True)
@@ -226,13 +228,19 @@ class LaneModel:
         prefix, replacement = alias
         return replacement + file[len(prefix) :]
 
-    def tripwire(self, file: str) -> LaneRule | None:
-        """The first tripwire whose paths match the file after its alias, or None."""
+    def tripwires_matching(self, file: str) -> list[LaneRule]:
+        """The tripwires whose paths match the file after its alias, in order."""
         canonical = self.canonical(file)
-        for rule in self.tripwires:
-            if rule.paths.match(canonical):
-                return rule
-        return None
+        return [rule for rule in self.tripwires if rule.paths.match(canonical)]
+
+    def equivalents(self, file: str) -> list[str]:
+        """The file and every path the aliases read as the same path, such as each copy of a mirrored directory."""
+        canonical = self.canonical(file)
+        paths = [file, canonical]
+        for prefix, replacement in self.aliases.items():
+            if canonical.startswith(replacement):
+                paths.append(prefix + canonical[len(replacement) :])
+        return list(dict.fromkeys(paths))
 
     def conditional(self, name: str) -> ConditionalTarget | None:
         for target in self.conditional_targets:
@@ -456,6 +464,7 @@ class LaneModelReader(TableReader):
             evidence=self._optional_string(table, "from", where),
             fallback_paths=None if fallback is None else GlobSet(self._globs(table, "fallback_paths", where)),
             if_target=self._optional_string(table, "if_target", where),
+            consumers=self._optional_string(table, "consumers", where),
         )
 
     def _domain(self, name: str, table: Any) -> Domain:
@@ -548,8 +557,13 @@ class LaneModelChecker:
         for rule in self.model.tripwires:
             if rule.kind not in TRIPWIRE_KINDS:
                 raise ConfigError(f"tripwire {rule.id!r} has kind {rule.kind!r}; a tripwire claims or passes")
+            if rule.consumers is not None and rule.kind != "claim":
+                raise ConfigError(f"tripwire {rule.id!r} reads consumers, so it must claim, not pass")
+            self._check_consumers(rule.consumers, f"tripwire {rule.id!r} consumers")
             self._check_rule(rule)
         for rule in self.model.rules:
+            if rule.consumers is not None:
+                raise ConfigError(f"rule {rule.id!r} reads consumers, which only a tripwire can")
             self._check_rule(rule)
         for domain in self.model.domains.values():
             self._check_domain(domain)
@@ -606,7 +620,7 @@ class LaneModelChecker:
             raise ConfigError(f"rule {rule.id!r} names no paths")
         if rule.unavailable not in ("widen", "next"):
             raise ConfigError(f"rule {rule.id!r} unavailable must be widen or next")
-        if rule.kind == "claim" and not rule.lanes:
+        if rule.kind == "claim" and not rule.lanes and rule.consumers is None:
             raise ConfigError(f"rule {rule.id!r} claims no lanes")
         if rule.kind == "linked" and rule.fallback_paths is None:
             raise ConfigError(f"rule {rule.id!r} reads evidence and needs fallback_paths for when it is unknown")

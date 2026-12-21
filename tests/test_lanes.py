@@ -642,6 +642,85 @@ def test_lanes_json_names_a_consumers_fact_it_could_not_read(tmp_path: Path) -> 
     assert "schema_consumers" in facts.missing
 
 
+# A tripwire that claims what the workflows naming a file claim. A file the fact lists no consumer for goes on to the
+# tripwires below, here to the one for ci/scripts/*.py; both.sh also keeps lanes of its own.
+WORKFLOW_POLICY = POLICY.replace(
+    '  { paths = ["ci/**"], lanes = ["domain:all"] },',
+    '  { paths = ["ci/scripts/both.sh"], lanes = ["web"], consumers = "workflows" },\n'
+    '  { paths = ["ci/scripts/**"], consumers = "workflows" },\n'
+    '  { paths = ["ci/scripts/*.py"], lanes = ["tool:lint"] },\n'
+    '  { paths = ["ci/**"], lanes = ["domain:all"] },',
+    1,
+).replace(
+    'graph = { file = "graph.json", kind = "watched" }',
+    'graph = { file = "graph.json", kind = "watched" }\nworkflows = { file = "workflows.json", kind = "consumers" }',
+    1,
+)
+WORKFLOWS = {
+    "ci/scripts/web.sh": ["ci/web.yml"],
+    "ci/scripts/both.sh": ["ci/back.yml"],
+    "ci/scripts/lib": ["ci/back.yml", "ci/web.yml"],
+    "mirror/scripts/copy.sh": ["ci/back.yml"],
+    "ci/scripts/chain.sh": ["ci/scripts/web.sh"],
+}
+
+
+def workflows(consumers: dict[str, list[str]] | None) -> dict[str, Any]:
+    return {"workflows.json": None if consumers is None else ("consumers", {"consumers": consumers})}
+
+
+@pytest.mark.parametrize(
+    ("files", "consumers", "expected"),
+    [
+        (["ci/scripts/web.sh"], WORKFLOWS, FRONT - QUEUE),
+        (["ci/scripts/lib/a.sh"], WORKFLOWS, BACK | FRONT - QUEUE),
+        (["ci/scripts/chain.sh"], WORKFLOWS, FRONT - QUEUE),
+        (["ci/scripts/both.sh"], WORKFLOWS, {"web"} | BACK),
+        (["ci/scripts/check.py"], WORKFLOWS, {"tool:lint"}),
+        (["ci/scripts/other.sh"], WORKFLOWS, UNIVERSE),
+        (["ci/scripts/copy.sh"], WORKFLOWS, BACK),
+        (["mirror/scripts/web.sh"], WORKFLOWS, FRONT - QUEUE),
+        (["ci/scripts/check.py"], None, UNIVERSE),
+        (["ci/scripts/both.sh"], None, UNIVERSE),
+    ],
+    ids=[
+        "claims-what-its-workflow-claims",
+        "directory-key-covers-its-files-and-each-consumer-adds",
+        "consumer-decided-by-the-same-tripwire",
+        "declared-lanes-and-consumers-add-up",
+        "unlisted-file-goes-on-to-the-next-tripwire",
+        "unlisted-file-reaches-the-blanket-tripwire",
+        "consumers-of-an-aliased-copy-count",
+        "aliased-file-takes-the-canonical-consumers",
+        "unknown-fact-widens-a-file-it-could-list",
+        "unknown-fact-widens-despite-declared-lanes",
+    ],
+)
+def test_a_tripwire_claims_what_the_consumers_of_a_file_claim(
+    tmp_path: Path, files: list[str], consumers: dict[str, list[str]] | None, expected: Any
+) -> None:
+    assert answer(tmp_path, files, [], workflows(consumers), WORKFLOW_POLICY) == expected
+
+
+@pytest.mark.parametrize(
+    ("file", "consumers", "claim"),
+    [
+        ("ci/scripts/both.sh", WORKFLOWS, ("web", "consumers:workflows")),
+        ("ci/scripts/web.sh", WORKFLOWS, ("consumers:workflows",)),
+        ("ci/scripts/check.py", WORKFLOWS, ("tool:lint",)),
+        ("ci/scripts/web.sh", None, ("widen",)),
+    ],
+    ids=["lanes-and-fact", "fact-only", "unlisted-file-names-the-next-tripwire", "unknown-fact"],
+)
+def test_lanes_json_names_the_consumers_fact_a_tripwire_claims_from(
+    tmp_path: Path, file: str, consumers: dict[str, list[str]] | None, claim: tuple[str, ...]
+) -> None:
+    model = lane_model(tmp_path / "policy", WORKFLOW_POLICY)
+    write_facts(tmp_path, workflows(consumers))
+    engine = LaneEngine(model, LaneFacts(model, tmp_path, None, None), inventory({}, {}))
+    assert engine.tripwire_claim(file) == claim
+
+
 def lanes_cli(tmp_path: Path, files: list[str], extra: list[str] | None = None) -> tuple[int, Path]:
     """Runs `lanes` on the facts already written under tmp_path/facts, with tmp_path as the root."""
     facts = tmp_path / "facts"
@@ -917,6 +996,13 @@ def test_model_checks_shared_domains_once(tmp_path: Path) -> None:
         ('root = "schemas"', 'root = "schemas"\nconsumers = "nowhere"', "does not define"),
         ('root = "schemas"', 'root = "schemas"\nconsumers = "services"', "not of kind 'consumers'"),
         ('binding_lanes = ["domain:queue"]', 'consumers = "crates"', "not of kind 'consumers'"),
+        ('{ paths = ["ci/back.yml"], lanes', '{ paths = ["ci/back.yml"], consumers = "services", lanes', "not of kind"),
+        (
+            '{ kind = "pass", paths = ["ci/**/*.md"] }',
+            '{ kind = "pass", paths = ["ci/**/*.md"], consumers = "x" }',
+            "pass",
+        ),
+        ('{ id = "shared", paths', '{ id = "shared", consumers = "services", paths', "only a tripwire"),
     ],
     ids=[
         "undefined-domain",
@@ -943,6 +1029,9 @@ def test_model_checks_shared_domains_once(tmp_path: Path) -> None:
         "trees-consumers-undefined",
         "trees-consumers-of-another-kind",
         "crates-consumers-of-another-kind",
+        "tripwire-consumers-of-another-kind",
+        "passing-tripwire-with-consumers",
+        "path-rule-with-consumers",
     ],
 )
 def test_model_refuses_names_it_cannot_resolve(tmp_path: Path, old: str, new: str, message: str) -> None:

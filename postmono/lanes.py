@@ -15,6 +15,8 @@ CLOSURE = "\0closure"
 MAX_CONSUMER_DEPTH = 32
 # How tripwire_claim spells a languages domain that names no single ref for the file.
 WIDENING_REF = "widen"
+# How tripwire_claim spells what a tripwire claims from a consumers fact: this prefix and the fact's name.
+CONSUMERS_REF = "consumers:"
 
 
 def segment_lane(ref: str, file: str) -> str | None:
@@ -289,8 +291,28 @@ class LaneEngine:
 
     # --- Rules ---
 
+    def _consumers_of(self, file: str, consumers: dict[str, tuple[str, ...]]) -> list[str]:
+        """The consumers a consumers fact lists for the file, or for a path the aliases read as the same file, at the
+        path or at a directory above it."""
+        equivalents = self.model.equivalents(file)
+        found = [
+            consumer
+            for path, listed in consumers.items()
+            if any(is_under(equivalent, path) for equivalent in equivalents)
+            for consumer in listed
+        ]
+        return list(dict.fromkeys(found))
+
     def _tripwire(self, file: str) -> LaneRule | None:
-        return self.model.tripwire(file)
+        """The first tripwire that decides the file. A tripwire that claims only consumers passes over a file its fact
+        lists no consumer for, so the next tripwire decides it. Its fact unknown, it decides, and widens."""
+        for rule in self.model.tripwires_matching(file):
+            if rule.consumers is None or rule.lanes:
+                return rule
+            consumers = self.facts.consumers(rule.consumers)
+            if consumers is None or self._consumers_of(file, consumers):
+                return rule
+        return None
 
     def tripwire_claim(self, file: str) -> tuple[str, ...] | None:
         """The refs of the tripwire that claims the file, or None when no tripwire does. A languages domain is replaced
@@ -299,12 +321,16 @@ class LaneEngine:
         if rule is None or rule.kind != "claim":
             return None
         refs = []
+        if rule.consumers is not None and self.facts.consumers(rule.consumers) is None:
+            return (WIDENING_REF,)
         for ref in rule.lanes:
             domain = self.model.domains.get(ref[len(DOMAIN_PREFIX) :]) if ref.startswith(DOMAIN_PREFIX) else None
             if domain is not None and domain.kind == "languages":
                 refs.append(self._language_ref(domain, file) or WIDENING_REF)
             else:
                 refs.append(ref)
+        if rule.consumers is not None:
+            refs.append(CONSUMERS_REF + rule.consumers)
         return tuple(refs)
 
     def _applies(self, rule: LaneRule, file: str) -> bool:
@@ -344,10 +370,21 @@ class LaneEngine:
         run.claim(claimed)
         return Outcome.NEXT if rule.kind == "add" else Outcome.DONE
 
+    def _tripwire_lanes(self, rule: LaneRule, file: str) -> set[str] | None:
+        """The tripwire's lanes, plus what a change to each consumer its fact lists for the file claims."""
+        lanes = self._resolve_all(rule.lanes, file)
+        if lanes is None or rule.consumers is None:
+            return lanes
+        consumers = self.facts.consumers(rule.consumers)
+        if consumers is None:
+            return None
+        claimed = self._consumers_claim(self._consumers_of(file, consumers))
+        return None if claimed is None else lanes | claimed
+
     def _file(self, file: str, run: LaneRun) -> str:
         tripwire = self._tripwire(file)
         if tripwire is not None and tripwire.kind == "claim":
-            claimed = self._resolve_all(tripwire.lanes, file)
+            claimed = self._tripwire_lanes(tripwire, file)
             if claimed is None:
                 return Outcome.WIDEN
             run.claim(claimed)
