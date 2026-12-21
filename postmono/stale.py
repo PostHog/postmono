@@ -4,6 +4,7 @@ Nothing updates a policy when files move. A glob that matches no tracked file is
 deletion left behind, and a `[lanes]` row that the rows above it cover decides nothing.
 """
 
+import glob
 import bisect
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,12 +12,15 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from postmono.config import Config, ConfigError, TableReader
-from postmono.globs import GlobContainment, GlobOverlap, GlobSet, is_literal
+from postmono.globs import GlobContainment, GlobOverlap, GlobSet, is_literal, literal_start
 from postmono.lanes_model import LaneModel, LaneRule
+from postmono.paths import is_repo_path
 from postmono.tracked import TrackedPaths
 
 CHECK_KEYS = ("blocking", "unmatched_ok")
 TRIPWIRE_LABEL = "[lanes] tripwires["
+ALIAS_LABEL = "[lanes.aliases]"
+ROOT_SUFFIX = " root"
 
 
 @dataclass(frozen=True)
@@ -42,7 +46,12 @@ class CheckSettingsReader(TableReader):
         blocking = table.get("blocking", False)
         if not isinstance(blocking, bool):
             raise ConfigError("[check] blocking must be true or false")
-        return CheckSettings(blocking, self._globs(table, "unmatched_ok", "[check]", from_root=False))
+        unmatched_ok = tuple(self._strings(table, "unmatched_ok", "[check]"))
+        for pattern in unmatched_ok:
+            # An alias prefix ends in a slash, which no glob does.
+            if not is_repo_path(pattern.removesuffix("/")):
+                raise ConfigError(f"[check] unmatched_ok names {pattern!r}, which is no relative path inside the repo")
+        return CheckSettings(blocking, unmatched_ok)
 
 
 class PathMatcher:
@@ -52,17 +61,12 @@ class PathMatcher:
         self.paths = sorted(paths)
 
     def matches(self, pattern: str) -> bool:
-        """Matches only the paths under the pattern's leading directories that hold no wildcard."""
+        """Matches only the paths that start with the pattern's text in front of its first wildcard."""
         if is_literal(pattern):
             path = str(PurePosixPath(pattern))
             index = bisect.bisect_left(self.paths, path)
             return index < len(self.paths) and self.paths[index] == path
-        directories: list[str] = []
-        for segment in pattern.split("/")[:-1]:
-            if not is_literal(segment):
-                break
-            directories.append(segment)
-        prefix = "/".join(directories) + "/" if directories else ""
+        prefix = literal_start(pattern)
         globs = GlobSet([pattern])
         for path in self.paths[bisect.bisect_left(self.paths, prefix) :]:
             if not path.startswith(prefix):
@@ -98,24 +102,37 @@ class UnmatchedGlobs:
         ]
 
     def lanes(self, model: LaneModel) -> list[str]:
-        """The findings in the paths of `[lanes]`.
+        """The findings in the paths of `[lanes]`, each read as the engine reads it.
 
-        A lane list also names directories: a root, an alias prefix, or a row such as `["web", "web/**"]`, whose first
-        entry is there for a file or a submodule in the directory's place. So a directory that holds a tracked file
-        counts as matched. A tripwire sees each file after its alias, so its globs are matched with those paths alone.
+        A root and an alias prefix are directories, compared as text, so a wildcard character in one stands for
+        itself. The rest are globs. A tripwire sees each file after its alias, and every other list sees the file as
+        changed. A row such as `["web", "web/**"]` names the directory for a file or a submodule in its place, so a
+        glob that matches a directory with a tracked file in it counts as matched.
         """
-        paths = PathMatcher(TrackedPaths(self.tracked).paths)
+        tracked = TrackedPaths(self.tracked)
+        paths = PathMatcher(tracked.paths)
         aliased = PathMatcher(TrackedPaths([model.canonical(file) for file in self.tracked]).paths)
+
+        def holds_files(directory: str) -> bool:
+            return bool(tracked.files_under(directory.removesuffix("/")))
+
         found: list[str] = []
         for where, patterns in model.path_globs:
             if where.startswith(TRIPWIRE_LABEL):
                 for pattern in self._unmatched(patterns, aliased.matches):
                     after = " once [lanes.aliases] is applied" if paths.matches(pattern) else ""
                     found.append(f"{where} names {pattern!r}, which matches no tracked file{after}")
+                continue
+            if where.startswith(ALIAS_LABEL):
+                # Only the prefix. The path an alias leads to needs no file, since only the tripwires see it.
+                unmatched = self._unmatched(patterns[:1], holds_files)
+            elif where.endswith(ROOT_SUFFIX):
+                unmatched = self._unmatched(patterns, holds_files)
             elif where.startswith("[lanes"):
-                # An alias may lead to a directory that exists only as the target of the alias.
-                unmatched = self._unmatched(patterns, lambda path: paths.matches(path) or aliased.matches(path))
-                found += [f"{where} names {pattern!r}, which matches no tracked file" for pattern in unmatched]
+                unmatched = self._unmatched(patterns, paths.matches)
+            else:
+                continue
+            found += [f"{where} names {pattern!r}, which matches no tracked file" for pattern in unmatched]
         return found
 
     def unneeded(self, whole: bool) -> list[str]:
@@ -175,7 +192,9 @@ class ShadowedRows:
 
     def _covers(self, globs: GlobSet, pattern: str) -> bool:
         """Whether `globs` match every path that `pattern` matches."""
-        if not any(GlobContainment(include, pattern).holds() for include in globs.include):
+        # Containment is slow for rows of many globs, and one that starts with other text cannot contain the pattern.
+        near = [include for include in globs.include if pattern.startswith(literal_start(include))]
+        if not any(GlobContainment(include, pattern).holds() for include in near):
             return False
         excludes = [exclude[1:] for exclude in globs.patterns if exclude.startswith("!")]
         return not any(GlobOverlap(exclude, pattern).exists() for exclude in excludes)
@@ -189,13 +208,13 @@ class ShadowedRows:
     def _claiming_tripwire(self, pattern: str) -> LaneRow | None:
         """The tripwire that keeps every path of a path rule's `pattern` from the path rules. A `pass` tripwire above
         it may send a path on to them, and an alias may show the tripwires another path than the rules see."""
-        if any(GlobOverlap(f"{prefix}**", pattern).exists() for prefix in self.model.aliases):
+        if any(GlobOverlap(f"{glob.escape(prefix)}**", pattern).exists() for prefix in self.model.aliases):
             return None
         taker = self._taker(self.tripwires, pattern)
         if taker is None:
             return None
         for row in self.tripwires[: self.tripwires.index(taker) + 1]:
-            if row.rule.kind == "pass" and any(GlobOverlap(glob, pattern).exists() for glob in row.rule.paths.include):
+            if row.rule.kind == "pass" and any(GlobOverlap(sent, pattern).exists() for sent in row.rule.paths.include):
                 return None
         return taker
 
@@ -210,11 +229,12 @@ class ShadowedRows:
         found: list[str] = []
         for index, row in enumerate(self.tripwires):
             above = self.tripwires[:index]
-            found += self._finding(row, {glob: self._taker(above, glob) for glob in row.rule.paths.include})
+            found += self._finding(row, {pattern: self._taker(above, pattern) for pattern in row.rule.paths.include})
         for index, row in enumerate(self.rules):
             above = self.rules[:index]
             takers = {
-                glob: self._claiming_tripwire(glob) or self._taker(above, glob) for glob in row.rule.paths.include
+                pattern: self._claiming_tripwire(pattern) or self._taker(above, pattern)
+                for pattern in row.rule.paths.include
             }
             found += self._finding(row, takers)
         return found

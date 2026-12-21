@@ -14,6 +14,7 @@ from postmono.adapters import (
     WatchedGraphReader,
     is_repo_path,
 )
+from postmono.globs import literal_start
 
 HEAD = "1" * 40
 BASE = "2" * 40
@@ -74,6 +75,7 @@ def test_glob_containment_never_proves_a_glob_that_matches_more() -> None:
     proven = [(outer, inner) for outer in globs for inner in globs if GlobContainment(outer, inner).holds()]
     assert len(proven) > len(globs)
     for outer, inner in proven:
+        assert inner.startswith(literal_start(outer)), (outer, inner)
         for path in paths:
             assert not PurePosixPath(path).full_match(inner) or PurePosixPath(path).full_match(outer), (outer, inner)
 

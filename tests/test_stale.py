@@ -8,7 +8,7 @@ import pytest
 
 from postmono.cli import EXIT_NO_PLAN, Cli
 from postmono.config import ConfigError
-from postmono.globs import GlobSet
+from postmono.globs import GlobContainment, GlobSet
 from postmono.lanes_model import LaneModel, LaneRule
 from postmono.pathgates.command import EXIT_FINDINGS
 from postmono.stale import CheckSettingsReader, ShadowedRows, UnmatchedGlobs
@@ -43,6 +43,7 @@ def lane_findings(model: LaneModel, tracked: list[str], place: str) -> list[str]
         (".units] frontend", ["apps/alpha/x.ts"], ["apps/*/client/**"]),
         (".trees] root", ["schemas/users/a.proto"], []),
         (".trees] root", ["schema/users/a.proto"], ["schemas"]),
+        (".trees] root", ["schemas"], ["schemas"]),
         (".aliases]", ["mirror/a.yml"], []),
         (".aliases]", ["ci/a.yml"], ["mirror/"]),
     ],
@@ -58,6 +59,7 @@ def lane_findings(model: LaneModel, tracked: list[str], place: str) -> list[str]
         "unit-paths",
         "root",
         "root-moved",
+        "root-that-is-a-file",
         "alias-target-that-no-file-names",
         "alias-prefix-gone",
     ],
@@ -71,11 +73,51 @@ def test_a_lane_path_that_matches_nothing_tracked_is_found(
     ]
 
 
-def test_a_tripwire_that_names_the_aliased_copy_never_matches(tmp_path: Path) -> None:
-    model = lane_model(tmp_path, POLICY.replace('paths = ["ci/web.yml"]', 'paths = ["mirror/web.yml"]'))
-    assert lane_findings(model, ["mirror/web.yml"], "] tripwires[3]") == [
-        "[lanes] tripwires[3] paths names 'mirror/web.yml', which matches no tracked file once [lanes.aliases] is applied"
-    ]
+@pytest.mark.parametrize(
+    ("edit", "tracked", "place", "finding"),
+    [
+        (
+            ('"ci/web.yml"', '"mirror/web.yml"'),
+            "mirror/web.yml",
+            "] tripwires[3]",
+            " paths names 'mirror/web.yml', which matches no tracked file once [lanes.aliases] is applied",
+        ),
+        (
+            ('"shared/**"', '"ci/web.yml"'),
+            "mirror/web.yml",
+            "] paths[3]",
+            " paths names 'ci/web.yml', which matches no tracked file",
+        ),
+        (('"schemas"', '"web[v2]"'), "web[v2]/a.proto", ".trees] root", None),
+        (
+            ('"schemas"', '"web[v2]"'),
+            "web2/a.proto",
+            ".trees] root",
+            " names 'web[v2]', which matches no tracked file",
+        ),
+        (('"mirror/"', '"web[v2]/"'), "web[v2]/a.yml", ".aliases] 'web[v2]/'", None),
+        (
+            ('"mirror/"', '"web[v2]/"'),
+            "web2/a.yml",
+            ".aliases] 'web[v2]/'",
+            " names 'web[v2]/', which matches no tracked file",
+        ),
+    ],
+    ids=[
+        "tripwire-names-the-aliased-copy",
+        "path-rule-names-the-alias-target",
+        "root-with-a-wildcard-character",
+        "root-is-no-glob",
+        "alias-prefix-with-a-wildcard-character",
+        "alias-prefix-is-no-glob",
+    ],
+)
+def test_a_lane_path_is_read_as_the_engine_reads_it(
+    tmp_path: Path, edit: tuple[str, str], tracked: str, place: str, finding: str | None
+) -> None:
+    assert edit[0] in POLICY
+    findings = lane_findings(lane_model(tmp_path, POLICY.replace(*edit)), [tracked], place)
+    assert findings == ([] if finding is None else [f"[lanes{place}{finding}"])
 
 
 def test_the_lanes_findings_leave_out_the_unit_globs_the_lanes_read_too(tmp_path: Path) -> None:
@@ -120,6 +162,7 @@ NARROW = rule("lib/a/**")
         ([rule("lib/**", kind="pass")], [rule("web/**"), NARROW], None),
         ([rule("lib/a/*.md", kind="pass"), WIDE], [rule("web/**"), NARROW], None),
         ([rule("mirror/**")], [rule("mirror/a/**")], None),
+        ([rule("copy*/**")], [rule("copy[[]v2]/a/**")], None),
     ],
     ids=[
         "claim",
@@ -151,6 +194,7 @@ NARROW = rule("lib/a/**")
         "pass-tripwire-sends-on",
         "pass-tripwire-above-the-claim",
         "alias-hides-the-path",
+        "alias-with-a-wildcard-character-hides-the-path",
     ],
 )
 def test_a_row_is_shadowed_only_when_no_fact_or_file_can_make_it_decide(
@@ -160,8 +204,24 @@ def test_a_row_is_shadowed_only_when_no_fact_or_file_can_make_it_decide(
         "tripwires": tuple(replace(row, id=f"tripwires[{index}]") for index, row in enumerate(tripwires)),
         "rules": tuple(replace(row, id=f"paths[{index}]") for index, row in enumerate(rules)),
     }
-    model = replace(lane_model(tmp_path), **placed)
+    model = replace(lane_model(tmp_path), aliases={"mirror/": "ci/", "copy[v2]/": "ci/"}, **placed)
     assert ShadowedRows(model).findings() == ([] if finding is None else [finding])
+
+
+def test_rows_of_many_unrelated_globs_are_not_compared_glob_by_glob(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compared: list[tuple[str, str]] = []
+
+    class Counted(GlobContainment):
+        def __init__(self, outer: str, inner: str) -> None:
+            compared.append((outer, inner))
+            super().__init__(outer, inner)
+
+    monkeypatch.setattr("postmono.stale.GlobContainment", Counted)
+    rows = tuple(rule(*(f"lib/{letter}{index}/**" for index in range(20))) for letter in "ab")
+    assert ShadowedRows(replace(lane_model(tmp_path), tripwires=(), rules=rows)).findings() == []
+    assert compared == []
 
 
 def test_no_row_of_the_model_lanes_is_shadowed_and_a_finding_names_the_rows_by_id(tmp_path: Path) -> None:
@@ -181,6 +241,7 @@ def test_no_row_of_the_model_lanes_is_shadowed_and_a_finding_names_the_rows_by_i
         ({"blocks": True}, "[check] has unknown keys blocks"),
         ({"blocking": ["globs"]}, "[check] blocking must be true or false"),
         ({"unmatched_ok": "a/**"}, "[check] unmatched_ok must be a list of strings"),
+        ({"unmatched_ok": ["a//"]}, "[check] unmatched_ok names 'a//', which is no relative path inside the repo"),
         ({"unmatched_ok": ["/a/**"]}, "[check] unmatched_ok names '/a/**', which is no relative path inside the repo"),
     ],
 )
@@ -284,12 +345,16 @@ def test_check_reports_the_lanes_of_the_policy_and_of_a_built_model(
         (small_repo / unit / "a.py").write_text("")
     git(small_repo, "add", "apps", "libs")
     assert check(small_repo, twice) == 0
-    assert {f"postmono: warning: {finding}" for finding in findings} <= set(capsys.readouterr().err.splitlines())
+    alias = "[lanes.aliases] 'mirror/' names 'mirror/', which matches no tracked file"
+    warnings = {f"postmono: warning: {finding}" for finding in [*findings, alias]}
+    assert warnings <= set(capsys.readouterr().err.splitlines())
 
     model = small_repo / "model.json"
-    model.write_text(json.dumps({**tomllib.loads(twice), "check": {"blocking": True}}))
+    model.write_text(json.dumps({**tomllib.loads(twice), "check": {"blocking": True, "unmatched_ok": ["mirror/"]}}))
     assert Cli().run(["check", "--root", str(small_repo), "--model", str(model)]) == EXIT_FINDINGS
-    assert {f"postmono: {finding}" for finding in findings} <= set(capsys.readouterr().err.splitlines())
+    # The entry is spelled as the finding prints it.
+    errors = capsys.readouterr().err
+    assert {f"postmono: {finding}" for finding in findings} <= set(errors.splitlines()) and "mirror/" not in errors
 
 
 def test_a_blocking_check_without_a_list_of_tracked_files_does_not_pass(tmp_path: Path) -> None:
