@@ -4,13 +4,21 @@ from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Any
 
-from postmono.config import KINDS, UNITS_GROUP, Config, ConfigError, DeferRow, RowContext, Stage, Suite
+from postmono.config import (
+    KINDS,
+    NARROWABLE_KINDS,
+    UNITS_GROUP,
+    Config,
+    ConfigError,
+    DeferRow,
+    RowContext,
+    Stage,
+    Suite,
+)
 from postmono.globs import GlobSet
 from postmono.inputs import ChangeSet, EvidenceSet, Facts, InputError, Inventory, SelectorEvidence
 
 PLAN_FORMAT = 1
-# The kinds a trusted selector's subset can stand in for, so they make the selected tests an obligation of their own.
-NARROWABLE_KINDS = ("outside_selector", "test_cascade", "unit_cascade", "model_cascade")
 REACHED_KINDS = ("changed", "input", "dependent", "transitive_dependent")
 
 
@@ -211,16 +219,39 @@ class ObligationBuilder:
         """Whether any changed file of the diff, admitted or not, is a model file that `[units] models` names."""
         return any(self._is_model_file(file) for file in self.changes.files)
 
-    def outside_units_changed(self) -> bool:
-        """Whether the diff changed a file that belongs to no unit and matches neither `[units] data` nor
-        `[units] tests_beside`, admitted or not. Such a file can reach any target by a path no evidence names."""
+    def _outside_unit_files(self) -> list[str]:
+        """The changed files, admitted or not, that belong to no unit and match neither `[units] data` nor
+        `[units] tests_beside`. Such a file can reach any target by a path no evidence names."""
+        outside: list[str] = []
         for file in self.changes.files:
             if self.owner(file) is not None:
                 continue
             if self.config.data.match(file) or self.config.tests_beside.match(file):
                 continue
-            return True
-        return False
+            outside.append(file)
+        return outside
+
+    def outside_units_changed(self) -> bool:
+        return bool(self._outside_unit_files())
+
+    def _answered_by(self, name: str | None, file: str) -> bool:
+        """Whether the selector `name` followed the imports of the file: its `covers` names the file, and it answered
+        `ok`, sees cascades and requests no full run. A deleted file has no imports left to follow."""
+        if name is None or file in self.changes.deleted:
+            return False
+        source = next(source for source in self.config.evidence if source.name == name)
+        if not source.covers.match(file):
+            return False
+        selector = self.evidence.selectors[name]
+        return selector.present and selector.status == "ok" and selector.sees_cascades and not selector.full_run
+
+    def groups_with_unselected_outside_files(self) -> frozenset[str]:
+        """The groups whose own selector does not answer for every changed file outside the units. Only the selector a
+        group takes its subset from counts: the group runs that subset, not another selector's."""
+        outside = self._outside_unit_files()
+        readers = [(UNITS_GROUP, self.config.units_subset_from)]
+        readers += [(suite.id, suite.subset_from) for suite in self.config.suites]
+        return frozenset(group for group, name in readers if not all(self._answered_by(name, file) for file in outside))
 
     def _source_name(self, kind: str) -> str:
         """The name of the policy's evidence source of a kind it has at most one of, or the kind without one."""
@@ -782,7 +813,7 @@ class StageApplier:
             if row.unless_models:
                 decision["unless_models"] = True
             if row.unless_outside_units:
-                decision["unless_outside_units"] = True
+                decision["unless_outside_units"] = row.unless_outside_units
             listed[row_id] = decision
         if self.stage.everything:
             listed[f"{self.stage.name}.everything"] = {"why": "the stage runs every unit and every variant"}
@@ -887,6 +918,7 @@ class Planner:
             triggered=frozenset(builder.triggered),
             models_changed=builder.models_changed(),
             outside_units_changed=builder.outside_units_changed(),
+            unselected_outside_groups=builder.groups_with_unselected_outside_files(),
         )
         applier = StageApplier(self.config, stage, self.facts, self.evidence, context)
         targets: dict[str, Any] = {}
