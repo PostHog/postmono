@@ -112,8 +112,8 @@ Without `--evidence-dir`, every evidence source reads as missing, so the plan wi
 
 **Exit codes.**
 
-- `0`: `pick` wrote the plan, `explain` printed its answer, `check` found the policy valid, or `gates` found nothing that blocks: no finding, findings of checks that `[gates] blocking` leaves out, or a run with `--warn-only`.
-- `1`: a blocking check of `gates` found something, or `compare` found a plan that differs.
+- `0`: `pick` wrote the plan, `explain` printed its answer, `check` found the policy valid and nothing that `[check] blocking` makes fail, or `gates` found nothing that blocks: no finding, findings of checks that `[gates] blocking` leaves out, or a run with `--warn-only`.
+- `1`: a blocking check of `gates` found something, `check --root` found something while `[check] blocking` is true, or `compare` found a plan that differs.
 - `2`: no plan was written. The policy, the facts or the diff could not be read, the facts name another head than `--head`, the facts carry no `head` under `--require-stamps`, `--require-stamps` came without `--base` and `--head`, or the command line was wrong. The caller then runs everything. `explain` exits 2 for the same policy errors, and for a path that is no relative repo path or holds a control character. `gates` exits 2 for a policy without a `[gates]` table, or a file it cannot read. `compare` exits 2 when git cannot list or diff the commits or lists none, or the policies' stages cannot be read or share none, since a comparison that plans nothing would pass.
 
 A diff line must have the status `A`, `M`, `D` or `T` and one path, relative and with no empty, `.` or `..` segment.
@@ -162,6 +162,7 @@ The policy file has these tables:
 | `[model]`       | `builder`: the command that builds the full policy from this file and the repo. See [Policies built from the repo](#policies-built-from-the-repo).                                            |
 | `[[stages]]`    | One entry per stage: its `name`, `everything = true` for a stage that runs everything, and its `defer` and `after_full_pass` rows.                                                            |
 | `[gates]`       | Which CI files `postmono gates` reads, how they spell their path gates, and which checks run. See [Path gates](#path-gates).                                                                  |
+| `[check]`       | Whether a finding of `postmono check --root` fails it (`blocking`), and which globs match no file on purpose (`unmatched_ok`). See [Checking the policy](#checking-the-policy).                   |
 | `[plans.<id>]`  | A named plan: a policy of its own, read with `--plan <id>`. See [Plans](#plans).                                                                                                             |
 
 `[units] glob` matches directories under `--root`. A directory that holds no file git tracks there, such as a cache that a tool or an ignore rule leaves beside the units, is no unit.
@@ -211,7 +212,7 @@ name = "review"
 ```
 
 A plan holds the planner's tables, `[admit]`, `[units]`, `[suites.<id>]`, `[shared]`, `[run_all]`, `[[inputs]]`, `[[imports]]`, `[evidence]` and `[[stages]]`, with the same keys and checks as the main policy, and `[model]` when the repo builds it.
-It holds no `[lanes]`, `[gates]` or plans: the lanes and the gates cover the whole repo, so they stay in the main policy.
+It holds no `[lanes]`, `[gates]`, `[check]` or plans: those cover the whole repo, so they stay in the main policy.
 A plan inherits nothing from the main tables, so it reads as written and a change to the main policy cannot move it.
 Its id is lowercase letters, digits, `-` and `_`, starting with a letter.
 
@@ -767,7 +768,7 @@ tooling = [".github/actions/paths-filter/**", "pyproject.toml"]
 A built model carries `[gates]` over from the policy file like any other table, so `postmono gates --model <file>` checks the built policy's globs.
 A finding in them names `postmono.toml` under `--root`, when it is there, since the model is a build output and its globs come from that file.
 Like the rest of the policy, a key that `[gates]` does not know is refused.
-A repo can adopt the gates alone: a policy file that holds `[gates]` and no table the planner reads is a valid policy for `gates`, with no glob lists of its own beside its plans', so a coverage rule there names `paths` or a plan's lists. `pick` and `check` still refuse it without `--plan`.
+A repo can adopt the gates alone: a policy file that holds `[gates]`, with or without `[plans]` and `[check]`, and no table the planner reads is a valid policy for `gates`, with no glob lists of its own beside its plans', so a coverage rule there names `paths` or a plan's lists. `pick` and `check` still refuse it without `--plan`.
 The planner does not read `[gates]`, so it changes no plan and no `policy_digest` beyond the bytes of the policy file.
 
 ## Checking the policy
@@ -780,7 +781,7 @@ The planner does not read `[gates]`, so it changes no plan and no `policy_digest
 - a second graph or links evidence source, since `pick` reads only one of each;
 - a key it does not know in any table or row, since a misspelled rule or row condition would read as absent, and a value of the wrong type;
 - a glob that, less a leading `!`, is not a relative path spelled as git spells one: no leading `/`, and no empty, `.` or `..` segment. `[units] glob` takes no `!` pattern;
-- a `[lanes]` or `[gates]` table that `lanes` or `gates` would refuse;
+- a `[lanes]` or `[gates]` table that `lanes` or `gates` would refuse, and a `[check]` table with an unknown key or a value of the wrong type;
 - `[units] independent` beside a graph evidence source, `[shared]` paths, `[[imports]]` rows, a `contract = true` input or a reach source that walks importers;
 - `walk_importers` on a source that is no reach, or on a reach in a policy with no graph evidence source;
 - `covers` on a source that is no selector, or on a selector that no target takes its subset from;
@@ -788,9 +789,27 @@ The planner does not read `[gates]`, so it changes no plan and no `policy_digest
 - a `[plans]` entry that is no table or has no plain lowercase id, and, without `--plan`, any plan that names no builder and that `--plan` would refuse.
 
 With `--root`, it also refuses an `[[inputs]]` or `[[imports]]` row that names a unit with no directory, and a `[units] ids` entry whose directory is no unit.
-It also warns, on standard error and with exit code 0, about each glob of `[admit]`, `[units] tests`, `models`, `data` and `tests_beside`, `[shared]`, `[run_all]`, `[[inputs]]`, the suites' `empty_ok` lists, the selectors' `covers` and the evidence triggers that matches no file git tracks under `--root`.
-Such a glob is often a path that a rename or a deletion left behind, and an admitting or claiming glob that drifted from its files stops seeing them.
-It is a warning, not a refusal, because a glob can name a path that does not exist yet.
+It also reports, on standard error, what the policy names that no file git tracks under `--root` needs:
+
+- **An unmatched glob.** Each glob of `[admit]`, `[units] tests`, `models`, `data` and `tests_beside`, `[shared]`, `[run_all]`, `[[inputs]]`, the suites' `empty_ok` lists, the selectors' `covers`, the evidence triggers and `[lanes]` that matches no tracked file. Such a glob is often a path that a rename or a deletion left behind, and an admitting or claiming glob that drifted from its files stops seeing them. A `!` pattern is not checked.
+  In `[lanes]`, that is every path of a tripwire, a path rule (`fallback_paths` too), `[lanes.partition]` and `[lanes.units]`, each `root` and each alias prefix. A `root` and an alias prefix must hold a tracked file; they are compared as text, not as globs. The globs match whole paths, as `lanes` matches them, so `"web"` does not match the files below `web/`: it is there for a file or a submodule in the directory's place. A lane path that names a directory with a tracked file in it therefore counts as matched. A tripwire's globs are matched with each file after its alias, so one that names the aliased copy of a directory matches nothing. Every other glob is matched with the file as changed.
+- **A shadowed lane row.** A tripwire or a path rule that never decides a file, since the rows above it take every path that its own globs can match. The finding names the row that takes each glob. It is reported only when it holds for every fact, unit and change, and for files to come: a row that may pass a file on takes nothing, such as a row with `if_target`, `from` or `unavailable = "next"`, the kinds `add`, `linked` and `crate`, or a tripwire with `consumers` and no `lanes`. So a last row such as `lib/**` below a row per directory of `lib/` is no finding, even while those rows take every file of today.
+
+The findings warn and exit 0, unless the policy's `[check]` table makes them fail the check:
+
+```toml
+[check]
+# Whether a finding exits 1. Default: false, so each one is a warning.
+blocking = true
+unmatched_ok = [
+  # The rules are .yaml today; a .yml one must claim the same lanes.
+  "rules/**/*.yml",
+]
+```
+
+`unmatched_ok` lists the globs that match no tracked file on purpose, spelled as the policy spells them; a TOML comment gives the reason. An entry excuses its glob in every list that holds it, in the plans too, and says nothing about shadowed rows or about `postmono gates`.
+An entry that excuses nothing is a finding itself: its glob now matches a tracked file, or no checked list holds it. A run with `--plan` reads one plan's lists alone, and a plan with a `[model]` builder of its own has lists that this file does not hold, so in both cases a glob that no list holds is not reported.
+The table covers the plans too, so a plan has none of its own, and a built model carries it over from the policy file. With `blocking`, a `--root` whose tracked files git cannot list exits 2, since nothing was checked.
 `pick` runs the same checks, apart from the `--root` one, so a policy that `check` refuses writes no plan.
 
 ## Edge cases

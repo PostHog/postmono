@@ -573,8 +573,8 @@ def test_gates_reads_the_glob_lists_of_each_plan(tmp_path: Path, capsys: pytest.
     lines = capsys.readouterr().out.splitlines()
     assert lines[1].startswith("postmono.toml: [plans.rust] [admit] paths: 'gone/**' anchors on 'gone'")
     assert "is admitted by [plans.rust] [admit] paths 'crates/**'" in lines[2]
-    # A file of gates and plans alone has no main policy, and still checks the plans' globs.
-    (root / "postmono.toml").write_text(gates)
+    # A file of gates, plans and check settings alone has no main policy, and still checks the plans' globs.
+    (root / "postmono.toml").write_text(gates + "\n[check]\nblocking = true\n")
     assert run_gates(root) == EXIT_FINDINGS
     assert "[plans.rust] [admit] paths: 'gone/**'" in capsys.readouterr().out
 

@@ -17,18 +17,18 @@ from postmono.pathgates.checks import Finding, GateChecks, GateInputs
 from postmono.pathgates.settings import CRATE_CLOSURE, GateSettings, GateSettingsReader
 from postmono.pathgates.sources import GateSources
 from postmono.pathgates.sparse_suggestion import SparseSuggestion
-from postmono.pathgates.tracked import TrackedPaths
 from postmono.readers.cargo import CargoManifests
+from postmono.tracked import TrackedPaths
 
 EXIT_FINDINGS = 1
 MANIFEST = "Cargo.toml"
 # The policy file a model is built from, at the repo root.
 POLICY_FILE = "postmono.toml"
-GATES = "gates"
-PLANS = "plans"
-# The tables of a policy that the planner reads, and `[model]`, which names the builder of one. `[plans]` holds
-# policies of their own, which the gates read beside the main one.
-PLANNER_TABLES = (*(key for key in TOP_LEVEL_KEYS if key not in (GATES, PLANS)), "model")
+# The tables that a policy without a main plan may hold: the gates, the settings of `postmono check`, and `[plans]`,
+# which holds policies of their own, which the gates read beside the main one.
+STANDALONE_TABLES = ("gates", "check", "plans")
+# The tables of a policy that the planner reads, and `[model]`, which names the builder of one.
+PLANNER_TABLES = (*(key for key in TOP_LEVEL_KEYS if key not in STANDALONE_TABLES), "model")
 
 
 class PolicyFile:
@@ -55,7 +55,7 @@ class PolicyFile:
         data = self.data()
         if any(key in data for key in PLANNER_TABLES):
             return False
-        unknown = sorted(key for key in data if key not in (GATES, PLANS))
+        unknown = sorted(key for key in data if key not in STANDALONE_TABLES)
         if unknown:
             raise ConfigError(f"{self.path} has unknown keys {', '.join(unknown)}")
         return True

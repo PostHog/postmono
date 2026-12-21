@@ -15,8 +15,8 @@ from dataclasses import dataclass
 
 from postmono.pathgates.dialects import Braces, GithubGlob, anchor, is_negated
 from postmono.pathgates.gates import PathGlob
-from postmono.pathgates.tracked import TrackedPaths
 from postmono.paths import rebase
+from postmono.tracked import TrackedPaths
 
 
 @dataclass(frozen=True)

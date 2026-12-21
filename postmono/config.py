@@ -1,12 +1,11 @@
 import re
 import json
-import bisect
 import hashlib
 import tomllib
 import itertools
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from postmono.globs import GlobOverlap, GlobSet, is_literal
@@ -36,8 +35,8 @@ FULL_PASS_FACT = "full_pass"
 ROW_NAME = re.compile(r"[a-z][a-z0-9_-]*")
 MODEL_KEYS = ("builder",)
 # [lanes] is LaneModelReader's, which checks it as strictly when `postmono lanes` reads it. [gates] is read as
-# strictly by `postmono gates`. `postmono check` checks both. [plans] holds named policies of their own, which
-# `--plan` reads instead of the tables above.
+# strictly by `postmono gates`. [check] is CheckSettingsReader's. `postmono check` checks all three. [plans] holds named
+# policies of their own, which `--plan` reads instead of the tables above.
 TOP_LEVEL_KEYS = (
     "admit",
     "units",
@@ -50,6 +49,7 @@ TOP_LEVEL_KEYS = (
     "stages",
     "lanes",
     "gates",
+    "check",
     "plans",
 )
 # A plan is one policy: the planner's tables, and `[model]` when the repo builds it. The lanes and the gates cover the
@@ -737,41 +737,6 @@ class ConfigChecker:
         stale = sorted(set(self.config.unit_ids) - set(unit_directories))
         if stale:
             raise ConfigError(f"[units] ids names {', '.join(stale)}, which is no unit directory")
-
-    def unmatched_globs(self, tracked: list[str]) -> list[str]:
-        """Each policy glob that matches no tracked file, as a warning. Needs the repo, so `check --root` runs it.
-
-        A glob that matches nothing is often a path that a rename or a deletion left behind, and an admitting or
-        claiming glob that drifted away from its files stops seeing them. Some globs name paths that do not exist yet,
-        so this warns and does not refuse.
-        """
-        files = sorted(tracked)
-        warnings: list[str] = []
-        for where, globs in self.config.named_globs():
-            for pattern in globs.include:
-                if not self._matches_any(pattern, files):
-                    warnings.append(f"{where} names {pattern!r}, which matches no tracked file")
-        return warnings
-
-    def _matches_any(self, pattern: str, files: list[str]) -> bool:
-        """Matches only the files under the pattern's leading directories that hold no wildcard."""
-        if is_literal(pattern):
-            path = str(PurePosixPath(pattern))
-            index = bisect.bisect_left(files, path)
-            return index < len(files) and files[index] == path
-        directories: list[str] = []
-        for segment in pattern.split("/")[:-1]:
-            if not is_literal(segment):
-                break
-            directories.append(segment)
-        prefix = "/".join(directories) + "/" if directories else ""
-        globs = GlobSet([pattern])
-        for file in files[bisect.bisect_left(files, prefix) :]:
-            if not file.startswith(prefix):
-                return False
-            if globs.match(file):
-                return True
-        return False
 
     def _check_evidence(self) -> None:
         if len(self.config.evidence_of_kind("graph")) > 1:

@@ -40,7 +40,6 @@ from postmono.pathgates.sparse import (
     UnstartedEntry,
 )
 from postmono.pathgates.sparse_suggestion import SparseSuggestion, SuggestedEntry
-from postmono.pathgates.tracked import TrackedPaths
 from postmono.pathgates.workflows import (
     DORNY,
     ActionReader,
@@ -52,6 +51,7 @@ from postmono.pathgates.workflows import (
 )
 from postmono.paths import rebase
 from postmono.readers.cargo import CargoManifests, CrateGraph
+from postmono.tracked import TrackedPaths
 
 __all__ = [
     "CHANGE_TYPES",

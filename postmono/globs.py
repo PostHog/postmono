@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable, Iterable
 from functools import cache
 from pathlib import PurePosixPath
@@ -7,6 +8,12 @@ WILDCARDS = ("*", "?", "[")
 
 def is_literal(pattern: str) -> bool:
     return not any(wildcard in pattern for wildcard in WILDCARDS)
+
+
+@cache
+def literal_start(pattern: str) -> str:
+    """The text in front of the pattern's first wildcard. Every path the pattern matches starts with it."""
+    return re.split(r"[*?[]", pattern, maxsplit=1)[0]
 
 
 class GlobSet:
