@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 **A tripwire claims what the workflows that name a file claim.** A repo's tripwires held the scripts, actions and
 config files its CI workflows run or read, each with lanes written by hand: the lanes of the workflows that use the
