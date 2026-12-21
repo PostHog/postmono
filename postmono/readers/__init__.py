@@ -37,6 +37,7 @@ from postmono.readers.pytest import (
 from postmono.readers.python import NOT_ASSIGNED, literal_assignment
 from postmono.readers.units import UnitTree, UnitTreeReader
 from postmono.readers.workflows import (
+    WorkflowConsumers,
     WorkflowInputs,
     WorkflowInputsReader,
     WorkflowText,
@@ -64,6 +65,7 @@ __all__ = [
     "TestlessUnits",
     "UnitTree",
     "UnitTreeReader",
+    "WorkflowConsumers",
     "WorkflowInputs",
     "WorkflowInputsReader",
     "WorkflowText",

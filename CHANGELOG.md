@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+**A tripwire claims what the workflows that name a file claim.** A repo's tripwires held the scripts, actions and
+config files its CI workflows run or read, each with lanes written by hand: the lanes of the workflows that use the
+file, copied once and never checked again. A new key, `consumers` on a tripwire, reads a lane fact of kind `consumers`:
+a file also claims what a change to each consumer the fact lists for it claims. `lanes` becomes optional, and the two
+add up. A tripwire without lanes passes over a file the fact lists no consumer for, so the tripwires below it keep
+deciding the files no workflow names. An unknown fact widens. The fact is matched with every path the aliases read as
+the same file, so both copies of a mirrored action count. A new reader, `WorkflowConsumers`, writes the fact: each
+tracked file a workflow or composite action names in a step, a `uses: ./` target or a shell glob of a `run:` value,
+read from the step's working directory as well as the checkout root, with the workflows and actions that name it.
+`postmono explain` shows each tripwire such a file meets until one decides, and `lanes.json` names the fact as
+`consumers:<fact>` among a tripwire's refs. A policy without the key claims what it did. See
+[Lanes](REFERENCE.md#lanes) and [Reader helpers](REFERENCE.md#reader-helpers).
+
 **A trusted selector can answer for a file outside the units.** A row with `unless_outside_units = true` stops when
 the diff changes any file that belongs to no unit, even when the repo's selector follows the imports of that file and
 selects its tests. A core file beside a product change then keeps the whole product cascade on the change. A row can

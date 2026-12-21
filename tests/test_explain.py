@@ -71,6 +71,28 @@ def test_a_tripwire_decides_after_the_alias(tmp_path: Path, capsys: pytest.Captu
     assert lanes["widens"] is None
 
 
+def test_a_consumers_tripwire_may_go_on_to_the_next_tripwire(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    edits = [
+        (
+            '{ paths = ["ci/**"], lanes = ["domain:all"] },',
+            '{ paths = ["ci/scripts/**"], consumers = "workflows" },\n  { paths = ["ci/**"], lanes = ["domain:all"] },',
+        ),
+        (
+            'graph = { file = "graph.json", kind = "watched" }',
+            'graph = { file = "graph.json", kind = "watched" }\nworkflows = { file = "w.json", kind = "consumers" }',
+        ),
+    ]
+    lanes = explained(tmp_path, capsys, "ci/scripts/a.sh", edits)["lanes"]
+    # The fact decides whether the first tripwire claims the file, so the walk shows the tripwire after it too.
+    assert [(step["step"], step["then"]) for step in lanes["steps"]] == [
+        ("tripwires[8]", "may_go_on"),
+        ("tripwires[9]", "decides"),
+    ]
+    assert any("workflows fact lists" in note for note in lanes["steps"][0]["unknown"])
+
+
 def test_a_path_rule_decides_after_the_rules_that_go_on(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     lanes = explained(tmp_path, capsys, "shared/core.py")["lanes"]
     assert [(step["step"], step["id"], step["then"]) for step in lanes["steps"]] == [

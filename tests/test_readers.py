@@ -1,6 +1,7 @@
 import os
 import subprocess
 from pathlib import Path
+from textwrap import indent
 
 import pytest
 
@@ -20,6 +21,7 @@ from postmono.readers import (
     RepoSources,
     TestlessUnits,
     UnitTreeReader,
+    WorkflowConsumers,
     WorkflowInputs,
     WorkflowInputsReader,
     WorkflowText,
@@ -541,6 +543,114 @@ def test_workflow_inputs_refuse_what_they_cannot_read_as_tracked_paths(
     files = {**CI_FILES, path: CI_FILES[path].replace(old, new)}
     with pytest.raises(ReaderError):
         read_workflow_inputs(git_repo(tmp_path, files))
+
+
+NAMING_WORKFLOW = """on:
+    pull_request:
+        paths:
+            - scripts/trigger-only.sh
+jobs:
+    test:
+        steps:
+            - uses: ./.github/actions/setup
+            - uses: ./.github/workflows/reusable.yml
+            - run: |
+                  python scripts/run.py  # scripts/in-comment.sh
+                  node --test scripts/*.test.js
+                  oxfmt --check "scripts/*.md"
+                  shellcheck scripts
+            - uses: actions/github-script@v7
+              with:
+                  script: require('./scripts/required.js')
+                  files: scripts/*.yml
+            - run: cat "$GITHUB_WORKSPACE/config/matcher.json"
+"""
+NAMING_FILES = {
+    ".github/workflows/ci.yml": NAMING_WORKFLOW,
+    ".github/workflows/reusable.yml": "on: workflow_call\njobs: {}\n",
+    ".github/actions/setup/action.yml": "runs:\n    steps:\n        - run: bash scripts/setup.sh\n",
+    ".depot/workflows/ci.yml": "jobs:\n    test:\n        steps:\n            - uses: ./.github/actions/setup\n",
+    ".depot/actions/setup/action.yml": "runs: {}\n",
+    **{
+        f"scripts/{name}": ""
+        for name in (
+            "trigger-only.sh",
+            "run.py",
+            "in-comment.sh",
+            "a.test.js",
+            "b.test.js",
+            "notes.md",
+            "required.js",
+            "setup.sh",
+            "x.yml",
+        )
+    },
+    "config/matcher.json": "{}",
+}
+
+
+def test_workflow_consumers_name_what_the_jobs_run_or_read(tmp_path: Path) -> None:
+    ci = ".github/workflows/ci.yml"
+    # A trigger path, a comment, a quoted or non-run glob and a bare directory name no file.
+    assert WorkflowConsumers(RepoSources(git_repo(tmp_path, NAMING_FILES))).consumers() == {
+        ".depot/actions/setup": [".depot/workflows/ci.yml"],
+        ".github/actions/setup": [ci],
+        ".github/workflows/reusable.yml": [ci],
+        "config/matcher.json": [ci],
+        "scripts/a.test.js": [ci],
+        "scripts/b.test.js": [ci],
+        "scripts/required.js": [ci],
+        "scripts/run.py": [ci],
+        "scripts/setup.sh": [".github/actions/setup/action.yml"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("step", "expected"),
+    [
+        ("run: 'node --test scripts/*.test.js'  # all", ["scripts/a.test.js", "scripts/b.test.js"]),
+        ('run: "echo \\"x\\"; node --test scripts/*.test.js"', ["scripts/a.test.js", "scripts/b.test.js"]),
+        ("run: 'python tool.py'\n  shell: bash\n  working-directory: pkg", ["pkg/tool.py"]),
+        (
+            "run: |\n    cat > x.yml <<EOF\n    - uses: ./scripts/absent\n    EOF\n    python scripts/run.py",
+            ["scripts/run.py"],
+        ),
+        ('run: |\n    echo " # note"; python scripts/run.py', ["scripts/run.py"]),
+        ("run: python tool.py lib/*.py\n  working-directory: pkg", ["pkg/lib/x.py", "pkg/tool.py"]),
+        ("run: cd .. && python scripts/run.py\n  working-directory: pkg", ["scripts/run.py"]),
+        ("run: python tool.py lib/*.py\n  working-directory: ${{ matrix.dir }}", ["pkg/lib/x.py", "pkg/tool.py"]),
+        ('run: echo "all ${flags[*]}"', []),
+    ],
+    ids=[
+        "single-quoted-value",
+        "double-quoted-value",
+        "quoted-value-before-other-keys",
+        "uses-in-a-heredoc-is-no-step",
+        "hash-in-a-string",
+        "working-directory",
+        "checkout-root-despite-a-working-directory",
+        "unknown-working-directory-could-be-any",
+        "array-subscript-is-no-glob",
+    ],
+)
+def test_workflow_consumers_read_a_run_value_as_the_shell_does(tmp_path: Path, step: str, expected: list[str]) -> None:
+    text = "jobs:\n  test:\n    steps:\n" + indent(f"- {step}\n", " " * 6)
+    files = {**NAMING_FILES, ".github/workflows/ci.yml": text, "pkg/tool.py": "", "pkg/lib/x.py": "", "README": ""}
+    consumers = WorkflowConsumers(RepoSources(git_repo(tmp_path, files))).consumers()
+    assert [path for path, named_by in consumers.items() if ".github/workflows/ci.yml" in named_by] == expected
+
+
+@pytest.mark.parametrize("value", ["'node scripts/a.test.js", '"node \\x41"'], ids=["unclosed", "escape"])
+def test_workflow_consumers_refuse_a_quoted_run_value_they_cannot_read(tmp_path: Path, value: str) -> None:
+    text = f"jobs:\n  test:\n    steps:\n      - run: {value}\n"
+    with pytest.raises(ReaderError, match="quoted run value"):
+        WorkflowConsumers(RepoSources(git_repo(tmp_path, {".github/workflows/ci.yml": text}))).consumers()
+
+
+def test_workflow_consumers_refuse_a_local_step_with_nothing_to_run(tmp_path: Path) -> None:
+    files = {**NAMING_FILES, ".github/workflows/ci.yml": NAMING_WORKFLOW.replace("actions/setup", "actions/gone")}
+    with pytest.raises(ReaderError, match="actions/gone"):
+        WorkflowConsumers(RepoSources(git_repo(tmp_path, files))).consumers()
 
 
 def test_workflow_text_keeps_a_job_with_its_comments_and_refuses_an_ambiguous_one() -> None:
