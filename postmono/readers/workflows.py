@@ -598,11 +598,11 @@ class WorkflowConsumers:
         for index, line in enumerate(lines):
             if index in trigger_lines:
                 continue
-            uses = USES.match(line)
+            run = run_lines.get(index)
+            uses = USES.match(line) if run is None else None
             if uses is not None:
                 named.add(self._uses_target(path, uses.group(1)))
                 continue
-            run = run_lines.get(index)
             for word, touched in self._words(line if run is None else run.text):
                 if SHELL_GLOB.search(word) is None or (run is not None and not touched):
                     named.update(self._files_named(word, "" if run is None else run.directory))
