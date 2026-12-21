@@ -262,6 +262,7 @@ Stages have no order of their own: each deferral names the `later` stage that ta
 - A stage with `everything = true` runs every unit and every variant.
 
 `postmono check` refuses a policy in which a deferral does not land in a stage that runs it.
+With `--root`, it also reports what the policy still names after files moved: a glob that matches no tracked file, and a lane row that the rows above it shadow. `[check] blocking` makes those findings fail it; see [Checking the policy](REFERENCE.md#checking-the-policy).
 The row conditions, the verdict rules and the check are in [the reference](REFERENCE.md#4-stage).
 
 ## Merge-queue lanes
@@ -329,7 +330,8 @@ The code, in `postmono/`:
 - `explain.py`: `postmono explain`, which rules decide a path.
 - `lanes.py`, `lanes_model.py`, `lane_facts.py`: `postmono lanes`, with the lane engine, the `[lanes]` table and the lane facts.
 - `compare.py`: `postmono compare`, which plans recent commits with two engines and reports the plans that differ.
-- `globs.py`, `paths.py`: glob matching and repo path checks.
+- `stale.py`: the findings of `postmono check --root`, with the `[check]` table: globs that match no tracked file, and shadowed lane rows.
+- `globs.py`, `paths.py`, `tracked.py`: glob matching, repo path checks, and the files and directories git tracks.
 - `adapters.py`: the checks and readers an adapter calls, so its answers match the core's.
 - `readers/`: the readers of formats many repos share that an adapter builds its policy from, one module per format family: the checkout, Python literals, pytest, the unit tree, Cargo, CI workflows as text and pnpm.
 - `evidence/`: what an evidence producer shares: the stamp envelope and the links answer.
@@ -342,6 +344,7 @@ The tests, in `tests/`:
 - `test_properties.py`: the safety rule, over every case.
 - `test_lanes.py`: `postmono lanes`, with its reviewed `CASES` table.
 - `test_explain.py`: `postmono explain`.
+- `test_stale.py`: the findings of `postmono check --root` and the `[check]` table.
 - `test_compare.py`: `postmono compare`.
 - `test_pathgates.py`: the glob dialects, the gate readers and each check alone.
 - `test_gates.py`: the `[gates]` table, the checks together, and `postmono gates` on a small repo on disk.

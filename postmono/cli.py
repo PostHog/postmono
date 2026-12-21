@@ -24,9 +24,10 @@ from postmono.inputs import (
 from postmono.lane_facts import LaneFacts
 from postmono.lanes import LaneEngine
 from postmono.lanes_model import LaneModel, LaneModelReader
-from postmono.pathgates.command import GatesCommand, PolicyFile
+from postmono.pathgates.command import EXIT_FINDINGS, GatesCommand, PolicyFile
 from postmono.paths import is_repo_path
 from postmono.planner import Planner
+from postmono.stale import CheckSettings, CheckSettingsReader, ShadowedRows, UnmatchedGlobs
 
 # A failure writes no plan, so the caller falls back to its full run.
 EXIT_NO_PLAN = 2
@@ -346,7 +347,9 @@ class Cli:
         )
         explain.add_argument("paths", nargs="+", metavar="path", help="a repo path, as git spells it")
         check = commands.add_parser("check", help="check the policy file")
-        check.add_argument("--root", type=Path, help="repository root; also checks every [[inputs]] unit exists")
+        check.add_argument(
+            "--root", type=Path, help="repository root; also checks that units exist and that globs match tracked files"
+        )
         self._policy_arguments(check)
         self._plan_argument(check)
         compare = commands.add_parser(
@@ -412,15 +415,8 @@ class Cli:
         except metadata.PackageNotFoundError:
             return None
 
-    def _glob_warnings(self, checker: ConfigChecker, root: Path) -> list[str]:
-        tracked = TrackedFiles().under(root)
-        if tracked is None:
-            return [f"could not list the files git tracks under {root}, so no glob was matched against them"]
-        return checker.unmatched_globs(tracked)
-
-    def _check_root(self, config: Config, root: Path, where: str) -> None:
-        """The checks that need the repo: every unit a row names has a directory, and the globs match tracked files.
-        `where` names the plan first, as its parse errors do."""
+    def _check_units(self, config: Config, root: Path, where: str) -> None:
+        """Refuses a row that names a unit with no directory. `where` names the plan first, as its parse errors do."""
         checker = ConfigChecker(config)
         try:
             inventory = Inventory.scan(root, config)
@@ -428,27 +424,55 @@ class Cli:
             checker.check_unit_ids([unit.directory for unit in inventory.units])
         except ConfigError as error:
             raise ConfigError(f"{where}{error}") from error
-        for warning in self._glob_warnings(checker, root):
-            sys.stderr.write(f"postmono: warning: {where}{warning}\n")
+
+    def _stale_findings(
+        self, configs: dict[str, Config], lanes: LaneModel | None, settings: CheckSettings, root: Path, whole: bool
+    ) -> list[str]:
+        """What the policies, by the label of their plan, and the lanes name that no tracked file needs."""
+        tracked = TrackedFiles().under(root)
+        if tracked is None:
+            message = f"could not list the files git tracks under {root}, so no glob was matched against them"
+            if settings.blocking:
+                raise InputError(message)
+            return [message]
+        globs = UnmatchedGlobs(tracked, settings.unmatched_ok)
+        found = [f"{where}{finding}" for where, config in configs.items() for finding in globs.planner(config)]
+        if lanes is not None:
+            found += globs.lanes(lanes) + ShadowedRows(lanes).findings()
+        return found + globs.unneeded(whole)
 
     def _check(self, args: argparse.Namespace) -> int:
         config = self._config(args)
         where = "" if args.plan is None else f"[plans.{args.plan}] "
-        plans: dict[str, Config] = {}
+        configs = {where: config}
+        policy = PolicyFile(self._policy_path(args), model=args.model is not None)
+        settings = CheckSettingsReader().read(policy.data())
+        lanes: LaneModel | None = None
+        whole = False
         # A plan holds neither lanes nor gates: those are the main policy's, which a run without --plan checks.
         if args.plan is None:
             # A broken [lanes] table makes `lanes` exit 2 and the merge queue claim every lane, so check refuses it.
-            self._lane_model(args)
+            lanes = self._lane_model(args)
             # A broken [gates] table makes `gates` exit 2, so check refuses it too. Its labels name each plan's glob
             # lists, so this reads every plan that names no builder of its own, and checks those plans as well.
-            policy = PolicyFile(self._policy_path(args), model=args.model is not None)
             policy.settings([label for label, _ in policy.path_globs(config)])
             plans = policy.plans()
+            configs.update({f"[plans.{plan_id}] ": plan for plan_id, plan in plans.items()})
+            # The globs of a plan with a builder of its own are not all in this file.
+            whole = len(plans) == len(policy.data().get("plans", {}))
+        findings: list[str] = []
         if args.root is not None:
-            self._check_root(config, args.root, where)
-            for plan_id, plan in plans.items():
-                self._check_root(plan, args.root, f"[plans.{plan_id}] ")
-        sys.stdout.write(f"{self._policy_path(args)} {where}".rstrip() + ": ok\n")
+            for label, checked in configs.items():
+                self._check_units(checked, args.root, label)
+            findings = self._stale_findings(configs, lanes, settings, args.root, whole)
+        prefix = "postmono: " if settings.blocking else "postmono: warning: "
+        for finding in findings:
+            sys.stderr.write(f"{prefix}{finding}\n")
+        checked_policy = f"{self._policy_path(args)} {where}".rstrip()
+        if findings and settings.blocking:
+            sys.stdout.write(f"{checked_policy}: failed by [check] blocking, findings: {len(findings)}\n")
+            return EXIT_FINDINGS
+        sys.stdout.write(f"{checked_policy}: ok\n")
         return 0
 
     def _compare(self, args: argparse.Namespace) -> int:

@@ -31,9 +31,9 @@ from postmono.pathgates.settings import (
 )
 from postmono.pathgates.sources import GateSources
 from postmono.pathgates.sparse import CONE_INPUT, SPARSE_INPUT, LooseEntry, SparseCoverage, SparseIndex, UnstartedEntry
-from postmono.pathgates.tracked import TrackedPaths
 from postmono.pathgates.workflows import PULL_REQUEST
 from postmono.readers.cargo import CargoManifests
+from postmono.tracked import TrackedPaths
 
 
 @dataclass(frozen=True)

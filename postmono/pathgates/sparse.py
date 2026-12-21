@@ -19,7 +19,7 @@ from typing import Any
 from postmono.globs import GlobSet
 from postmono.pathgates.gates import PathGate
 from postmono.pathgates.steps import located_steps
-from postmono.pathgates.tracked import TrackedPaths
+from postmono.tracked import TrackedPaths
 
 CHECKOUT_USES = "actions/checkout"
 SPARSE_INPUT = "sparse-checkout"

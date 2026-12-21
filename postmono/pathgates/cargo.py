@@ -17,8 +17,8 @@ from pathlib import PurePosixPath
 
 from postmono.pathgates.dialects import anchor
 from postmono.pathgates.gates import CHANGE_TYPES, PathGate
-from postmono.pathgates.tracked import TrackedPaths
 from postmono.readers.cargo import MANIFEST, CrateGraph, manifest_of
+from postmono.tracked import TrackedPaths
 
 
 @dataclass(frozen=True)
