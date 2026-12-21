@@ -294,13 +294,10 @@ class LaneEngine:
     def _consumers_of(self, file: str, consumers: dict[str, tuple[str, ...]]) -> list[str]:
         """The consumers a consumers fact lists for the file, or for a path the aliases read as the same file, at the
         path or at a directory above it."""
-        equivalents = self.model.equivalents(file)
-        found = [
-            consumer
-            for path, listed in consumers.items()
-            if any(is_under(equivalent, path) for equivalent in equivalents)
-            for consumer in listed
-        ]
+        found: list[str] = []
+        for equivalent in map(PurePosixPath, self.model.equivalents(file)):
+            for path in (equivalent, *equivalent.parents):
+                found.extend(consumers.get(path.as_posix(), ()))
         return list(dict.fromkeys(found))
 
     def _tripwire(self, file: str) -> LaneRule | None:
