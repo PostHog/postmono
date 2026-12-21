@@ -10,9 +10,21 @@ add up. A tripwire without lanes passes over a file the fact lists no consumer f
 deciding the files no workflow names. An unknown fact widens. The fact is matched with every path the aliases read as
 the same file, so both copies of a mirrored action count. A new reader, `WorkflowConsumers`, writes the fact: each
 tracked file a workflow or composite action names in a step, a `uses: ./` target or a shell glob of a `run:` value,
-read from the step's working directory as well as the checkout root, with the workflows and actions that name it. `postmono explain` shows each tripwire such a file meets until one
-decides, and `lanes.json` names the fact as `consumers:<fact>` among a tripwire's refs. A policy without the key
-claims what it did. See [Lanes](REFERENCE.md#lanes) and [Reader helpers](REFERENCE.md#reader-helpers).
+read from the step's working directory as well as the checkout root, with the workflows and actions that name it.
+`postmono explain` shows each tripwire such a file meets until one decides, and `lanes.json` names the fact as
+`consumers:<fact>` among a tripwire's refs. A policy without the key claims what it did. See
+[Lanes](REFERENCE.md#lanes) and [Reader helpers](REFERENCE.md#reader-helpers).
+
+**A trusted selector can answer for a file outside the units.** A row with `unless_outside_units = true` stops when
+the diff changes any file that belongs to no unit, even when the repo's selector follows the imports of that file and
+selects its tests. A core file beside a product change then keeps the whole product cascade on the change. A row can
+now say `unless_outside_units = "unselected"`. Then such a file does not stop the row for a group when the selector
+the group takes its subset from answers for it: the file matches the new `covers` globs of that selector, the answer
+is `ok`, sees cascades and requests no full run, and the diff does not delete the file. `covers` is the policy
+author's promise that the selector reads those files. `postmono check` refuses `covers` on a selector that no target
+reads, and an `"unselected"` row that names a group whose selector has no `covers` or a kind that a subset cannot
+stand in for. The plan's `decisions` show the mode. A policy that keeps `true` plans as before. See
+[Stage](REFERENCE.md#4-stage) and [Selector evidence](REFERENCE.md#selector-evidence).
 
 ## 0.6.0
 
