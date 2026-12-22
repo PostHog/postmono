@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 **`postmono check --root` finds dead lane paths, and a repo can make its findings fail.** The check warned about globs
 that match no tracked file in the planner's lists, but not in `[lanes]`, and it always exited 0, so a lane row for
