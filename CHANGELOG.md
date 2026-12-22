@@ -5,7 +5,8 @@
 **`postmono check --root` finds dead lane paths, and a repo can make its findings fail.** The check warned about globs
 that match no tracked file in the planner's lists, but not in `[lanes]`, and it always exited 0, so a lane row for
 files that moved stayed for good. It now covers every path of `[lanes]`: tripwires, path rules, the partition, the
-units, roots and aliases. It also reports a tripwire or a path rule that never decides a file, since the rows above it
+units, roots and aliases. In every list, a `!` pattern without a wildcard counts too, since a renamed file loses its
+exclusion silently. It also reports a tripwire or a path rule that never decides a file, since the rows above it
 take every path it can match, whatever the facts say. A new table, `[check]`, holds two keys. `blocking = true` makes
 every finding of the check exit 1, those in the planner's lists included, so a repo that sets it clears its warnings
 first. `unmatched_ok` lists the globs that match no file on purpose, with the reason in a TOML comment, and an entry
