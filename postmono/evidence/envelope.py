@@ -22,6 +22,11 @@ class EnvelopeError(ValueError):
     pass
 
 
+def require_commit_id(name: str, value: str) -> None:
+    if not FULL_SHA.fullmatch(value):
+        raise EnvelopeError(f"{name} {value!r} is not a full commit id")
+
+
 def write_atomically(path: Path, text: str) -> None:
     """Writes `text` to `path` through a temporary file in the same directory, since os.replace is atomic only inside
     one filesystem."""
@@ -46,9 +51,8 @@ class StampedEvidenceWriter:
     """Writes one producer's evidence file, stamped with the revisions it describes."""
 
     def __init__(self, base: str, head: str) -> None:
-        for name, value in (("base", base), ("head", head)):
-            if not FULL_SHA.fullmatch(value):
-                raise EnvelopeError(f"{name} {value!r} is not a full commit id")
+        require_commit_id("base", base)
+        require_commit_id("head", head)
         self.base = base
         self.head = head
 

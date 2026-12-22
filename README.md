@@ -334,7 +334,7 @@ The code, in `postmono/`:
 - `globs.py`, `paths.py`, `tracked.py`: glob matching, repo path checks, and the files and directories git tracks.
 - `adapters.py`: the checks and readers an adapter calls, so its answers match the core's.
 - `readers/`: the readers of formats many repos share that an adapter builds its policy from, one module per format family: the checkout, Python literals, pytest, the unit tree, Cargo, CI workflows as text and pnpm.
-- `evidence/`: what an evidence producer shares: the stamp envelope and the links answer.
+- `evidence/`: what an evidence producer shares: the stamp envelope, the lane fact writer and the links answer.
 - `pathgates/`: `postmono gates`, with the `[gates]` table (`settings.py`), the CI file readers, the checks (`checks.py`) and the command shell (`command.py`).
 
 The tests, in `tests/`:
@@ -349,7 +349,7 @@ The tests, in `tests/`:
 - `test_pathgates.py`: the glob dialects, the gate readers and each check alone.
 - `test_gates.py`: the `[gates]` table, the checks together, and `postmono gates` on a small repo on disk.
 - `test_readers.py`: each reader of `postmono/readers/` on small repos on disk.
-- `test_evidence.py`: the stamp envelope and the links answer.
+- `test_evidence.py`: the stamp envelope, the lane fact writer and the links answer.
 
 ### A case in tests/cases.json
 

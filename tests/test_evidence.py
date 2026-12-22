@@ -1,11 +1,14 @@
 import os
 import json
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from postmono.evidence import AnswerStamper, EnvelopeError, LinkReader, StampedEvidenceWriter
+from postmono.evidence import AnswerStamper, EnvelopeError, LaneFactWriter, LinkReader, StampedEvidenceWriter
+from postmono.lanes_model import EVIDENCE_KINDS
 from postmono.readers import ReaderError
 
 BASE = "a" * 40
@@ -76,6 +79,138 @@ def test_the_stamper_stamps_each_answer_and_skips_one_it_cannot_stamp(tmp_path: 
     assert written == ["links.json", "reach.json"]
     assert sorted(entry.name for entry in evidence.iterdir()) == ["links.json", "reach.json"]
     assert json.loads((evidence / "links.json").read_text()) == {"format": 1, "links": [], "base": BASE, "head": HEAD}
+
+
+MODEL_REPO = Path(__file__).parent / "model_monorepo"
+INSTALLS_ROW = 'installs = { file = "installs.json", kind = "consumers" }'
+LANES_TABLE = (MODEL_REPO / "lanes.toml").read_text()
+# The model monorepo's lanes, with a fact of the one kind they do not read.
+LANES_POLICY = "\n".join(
+    [
+        (MODEL_REPO / "postmono.toml").read_text(),
+        LANES_TABLE.replace("[lanes.evidence]", f"[lanes.evidence]\n{INSTALLS_ROW}"),
+    ]
+)
+
+
+def fact_writer(directory: Path, base: str | None = BASE, policy: str = LANES_POLICY) -> LaneFactWriter:
+    (directory / "postmono.toml").write_text(policy)
+    return LaneFactWriter(
+        directory / "postmono.toml", directory / "facts", producer="model facts 1", head=HEAD, base=base
+    )
+
+
+def unreadable() -> dict[str, Any]:
+    raise ReaderError("cannot parse svc.toml")
+
+
+def missing_file() -> dict[str, Any]:
+    raise FileNotFoundError
+
+
+@pytest.mark.parametrize(
+    ("name", "read", "file", "fact"),
+    [
+        (
+            "services",
+            lambda: {"names": ["api"]},
+            "services.json",
+            {"kind": "names", "base": None, "complete": True, "problems": [], "data": {"names": ["api"]}},
+        ),
+        (
+            "affected",
+            lambda: {"crates": []},
+            "affected.json",
+            {"kind": "crates_affected", "base": BASE, "complete": True, "problems": [], "data": {"crates": []}},
+        ),
+        (
+            "services",
+            unreadable,
+            "services.json",
+            {"kind": "names", "base": None, "complete": False, "problems": ["cannot parse svc.toml"], "data": None},
+        ),
+        (
+            "services",
+            missing_file,
+            "services.json",
+            {"kind": "names", "base": None, "complete": False, "problems": ["FileNotFoundError"], "data": None},
+        ),
+    ],
+    ids=["known", "known-for-one-diff", "unknown", "unknown-without-a-message"],
+)
+def test_a_lane_fact_takes_its_file_and_kind_from_the_policy(
+    tmp_path: Path, name: str, read: Callable[[], dict[str, Any]], file: str, fact: dict[str, Any]
+) -> None:
+    problem = fact_writer(tmp_path).write(name, read)
+
+    assert problem == "".join(fact["problems"])
+    assert [entry.name for entry in (tmp_path / "facts").iterdir()] == [file]
+    text = (tmp_path / "facts" / file).read_text()
+    assert json.loads(text) == {"format": 1, "producer": "model facts 1", "head": HEAD, **fact}
+
+
+# Per kind: the fact, data its reader takes, and data it refuses.
+FACT_DATA: dict[str, tuple[str, Any, Any]] = {
+    "names": ("services", {"names": ["api"]}, {"names": "api"}),
+    "crates": ("crates", {"crates": [{"name": "core", "dir": "core", "binding": False}]}, {"crates": []}),
+    "lane_map": ("queue_map", {"files": {"queue/src/a/x.ts": ["q:a"]}, "packages": {}}, {"files": {}}),
+    "linked": ("queue_links", {"dirs": {"shared/lib": ["lib"]}}, {"dirs": ["shared/lib"]}),
+    "globs": ("workspaces", {"units": {}}, {"units": {"gamma": {"include": ["pkgs/*"]}}}),
+    "languages": ("checks", {"files": {"ci/checks/py.yaml": ["python"]}}, {"files": {"ci/checks/py.yaml": "python"}}),
+    "files": ("ignores", {"files": []}, ["apps/epsilon"]),
+    "consumers": ("installs", {"consumers": {"crates/core": ["web.lock"]}}, {"consumers": {"../core": ["web.lock"]}}),
+    "reached": ("reached", {"lanes": ["q:a"]}, {}),
+    "crates_affected": ("affected", {"crates": ["core"]}, {"crates": {"core"}}),
+}
+
+
+@pytest.mark.parametrize("kind", [kind for kind in EVIDENCE_KINDS if kind != "watched"])
+def test_a_lane_fact_is_known_only_with_data_the_lanes_can_read(tmp_path: Path, kind: str) -> None:
+    name, good, bad = FACT_DATA[kind]
+    writer = fact_writer(tmp_path)
+
+    assert writer.write(name, lambda: good) == ""
+    (file,) = (tmp_path / "facts").iterdir()
+    assert json.loads(file.read_text())["data"] == good
+
+    problem = writer.write(name, lambda: bad)
+    fact = json.loads(file.read_text())
+    assert problem.startswith(file.name)
+    assert (fact["complete"], fact["problems"], fact["data"]) == (False, [problem], None)
+
+
+@pytest.mark.parametrize(
+    ("name", "base", "message"),
+    [
+        ("gone", BASE, "has no 'gone'"),
+        ("graph", BASE, "a format of its own"),
+        ("reached", None, "needs a base"),
+    ],
+)
+def test_the_lane_fact_writer_refuses_a_fact_it_may_not_write(
+    tmp_path: Path, name: str, base: str | None, message: str
+) -> None:
+    with pytest.raises(EnvelopeError, match=message):
+        fact_writer(tmp_path, base).write(name, unreadable)
+
+    assert not (tmp_path / "facts").exists()
+
+
+@pytest.mark.parametrize(
+    ("head", "base", "policy", "message"),
+    [
+        ("HEAD", None, LANES_POLICY, "head 'HEAD'"),
+        (HEAD, "main", LANES_POLICY, "base 'main'"),
+        (HEAD, None, '[units]\nglob = ["apps/*"]\n', "names no lane facts"),
+    ],
+    ids=["head-ref", "base-ref", "policy-without-lanes"],
+)
+def test_the_lane_fact_writer_refuses_stamps_and_policies_no_fact_can_use(
+    tmp_path: Path, head: str, base: str | None, policy: str, message: str
+) -> None:
+    (tmp_path / "postmono.toml").write_text(policy)
+    with pytest.raises(EnvelopeError, match=message):
+        LaneFactWriter(tmp_path / "postmono.toml", tmp_path, producer="model facts 1", head=head, base=base)
 
 
 def make_links_repo(root: Path) -> None:

@@ -24,6 +24,13 @@ directory for a `crates` fact, and `CargoBuild.crates(packages)` gives the crate
 Each raises rather than answer in part. A repo whose fact comes from `consumers()` switches the call. See
 [Reader helpers](REFERENCE.md#reader-helpers).
 
+**A writer for lane facts.** A repo that uses `postmono lanes` wrote the envelope of each fact by hand and named its
+file and kind twice, once in `[lanes.evidence]` and once in the producer. A kind changed in one place alone made the
+fact unknown and widened the lanes without an error. `LaneFactWriter` in `postmono.evidence` takes both from the
+policy. It writes a fact its reader function cannot answer as incomplete, and also one whose data `postmono lanes`
+would refuse, and returns the problem, so the producer reports it. See
+[Evidence helpers](REFERENCE.md#evidence-helpers).
+
 ## 0.7.0
 
 **A tripwire claims what the workflows that name a file claim.** A repo's tripwires held the scripts, actions and
