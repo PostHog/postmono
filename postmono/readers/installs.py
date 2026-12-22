@@ -4,7 +4,8 @@ import re
 from typing import Any
 
 from postmono.adapters import UvSources, UvSourcesError
-from postmono.paths import is_repo_path
+from postmono.paths import is_repo_path, is_under
+from postmono.readers.cargo import MANIFEST, CargoBuild, CargoManifests
 from postmono.readers.checkout import ReaderError, RepoSources
 from postmono.readers.pnpm import importer_dependencies, parse_lockfile, workspace_links
 
@@ -148,3 +149,33 @@ class PackageInstalls:
         self._pnpm(consumers)
         self._uv(consumers)
         return {directory: sorted(set(consumers[directory])) for directory in sorted(consumers)}
+
+    def _crates_in(self, directory: str, manifests: CargoManifests) -> list[str]:
+        """The crates at or below an installed directory. Below it too, since a package often keeps its crate in a
+        subdirectory."""
+        crates: list[str] = []
+        for path, manifest in manifests.manifests.items():
+            crate = path.removesuffix(MANIFEST).rstrip("/")
+            if not is_under(crate, directory):
+                continue
+            if "package" not in manifest:
+                raise ReaderError(f"{directory} is installed, but {path} has no [package], so its crates are unknown")
+            crates.append(crate)
+        return crates
+
+    def consumers_with_crates(self) -> dict[str, list[str]]:
+        """`consumers()`, and each local crate that an installed crate is built from with the same manifests. A
+        binding crate often wraps a crate outside its own directory, and a change to that one changes the installed
+        package too.
+
+        It raises ReaderError when it cannot name every such crate: what `CargoBuild` refuses, an installed Cargo.toml
+        without a `[package]`, and a crate in the repo root, which no key can name.
+        """
+        consumers = {directory: set(manifests) for directory, manifests in self.consumers().items()}
+        build = CargoBuild.tracked(self.sources)
+        for directory, manifests in list(consumers.items()):
+            for crate in build.crates(self._crates_in(directory, build.manifests)):
+                if not is_repo_path(crate):
+                    raise ReaderError(f"{directory} is built from the repo root, which no consumers key can name")
+                consumers.setdefault(crate, set()).update(manifests)
+        return {directory: sorted(consumers[directory]) for directory in sorted(consumers)}

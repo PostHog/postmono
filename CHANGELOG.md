@@ -14,6 +14,16 @@ whose glob matches a file again, or that no list holds, is a finding itself. A p
 did and may print new warnings. `pick` and `lanes` do not run these checks. See
 [Checking the policy](REFERENCE.md#checking-the-policy).
 
+**A lane fact for `[lanes.crates] consumers` can name the crates an installed crate is built from.** The reference
+called `PackageInstalls.consumers()` the answer for that key. It names the installed directories alone, so when an
+installed crate wraps another one from outside the main Cargo workspace, a change to the wrapped crate missed the
+lanes of the manifest that installs it. A new method, `consumers_with_crates()`, also lists each of those crates, and
+the reference now names it for the key. `consumers()` answers as before. `CargoManifests.tracked(sources)` and
+`CargoBuild.tracked(sources)` read the tracked manifests, `CargoManifests.crates(root)` lists the crates below a
+directory for a `crates` fact, and `CargoBuild.crates(packages)` gives the crates a build compiles without the globs.
+Each raises rather than answer in part. A repo whose fact comes from `consumers()` switches the call. See
+[Reader helpers](REFERENCE.md#reader-helpers).
+
 ## 0.7.0
 
 **A tripwire claims what the workflows that name a file claim.** A repo's tripwires held the scripts, actions and

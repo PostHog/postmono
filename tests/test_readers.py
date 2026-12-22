@@ -10,6 +10,7 @@ from postmono.readers import (
     NOT_ASSIGNED,
     CargoBuild,
     CargoManifests,
+    LocalCrate,
     LockfileReach,
     LockfileSide,
     PackageInstalls,
@@ -373,6 +374,51 @@ def test_cargo_build_refuses_what_it_cannot_follow(path: str, text: str) -> None
         del files["rust/Cargo.toml"]
     with pytest.raises(ReaderError):
         cargo_build(files).paths(["rust/a/py"])
+
+
+NAMED_CRATES = {
+    # A bare workspace root is no crate, and neither is a manifest outside the root asked for.
+    "rust/Cargo.toml": '[workspace]\nmembers = ["core"]\n',
+    "rust/core/Cargo.toml": '[package]\nname = "core-lib"\n[[bin]]\nname = "tool"\n',
+    "rust/core/py/Cargo.toml": '[package]\nname = "core-py"\n[workspace]\n',
+    "rusty/Cargo.toml": '[package]\nname = "elsewhere"\n',
+}
+
+
+def test_cargo_manifests_list_the_tracked_crates_below_a_root(tmp_path: Path) -> None:
+    root = git_repo(tmp_path, {**NAMED_CRATES, "rust/core/not-Cargo.toml": "[package\n"})
+    (tmp_path / "rust/new").mkdir()
+    (tmp_path / "rust/new/Cargo.toml").write_text('[package]\nname = "untracked"\n')
+
+    assert CargoManifests.tracked(RepoSources(root)).crates("rust") == [
+        LocalCrate("core-lib", "core"),
+        LocalCrate("core-py", "core/py"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("files", "root", "message"),
+    [
+        ({"rust/b/Cargo.toml": "[package\n"}, "rust", "cannot parse rust/b/Cargo.toml"),
+        ({"rust/b/Cargo.toml": '[package]\nversion = "1.0.0"\n'}, "rust", "without a name"),
+        ({"rust/b/Cargo.toml": '[package]\nname = "core-lib"\n'}, "rust", "both name the crate core-lib"),
+        ({"rust/Cargo.toml": '[package]\nname = "root"\n'}, "rust", "in rust itself"),
+        ({}, "crates", "no tracked crate below crates"),
+    ],
+    ids=["unparsable", "nameless", "two-crates-with-one-name", "crate-in-the-root", "no-crate"],
+)
+def test_cargo_manifests_refuse_a_crate_list_they_cannot_make_whole(
+    files: dict[str, str], root: str, message: str
+) -> None:
+    manifests = CargoManifests({**NAMED_CRATES, **files})
+    with pytest.raises(ReaderError, match=message):
+        manifests.crates(root)
+
+
+def test_tracked_cargo_manifests_refuse_one_that_does_not_parse(tmp_path: Path) -> None:
+    root = git_repo(tmp_path, {**NAMED_CRATES, "tools/x/Cargo.toml": "[package\n"})
+    with pytest.raises(ReaderError, match="cannot parse tools/x/Cargo.toml"):
+        CargoManifests.tracked(RepoSources(root))
 
 
 # --- Workflows ---
@@ -973,3 +1019,100 @@ def test_package_installs_refuse_a_source_they_cannot_place(
 ) -> None:
     with pytest.raises(ReaderError, match=message):
         PackageInstalls(RepoSources(git_repo(tmp_path, files))).consumers()
+
+
+# An installed crate outside the main workspace that wraps a crate above it, as a binding does.
+BINDING_FILES = {
+    "pyproject.toml": (
+        '[project]\nname = "root"\ndependencies = ["ext"]\n[tool.uv.sources]\next = { path = "rust/engine/python" }\n'
+    ),
+    "rust/Cargo.toml": '[workspace]\nmembers = ["engine"]\n[workspace.dependencies]\nshared = { path = "shared" }\n',
+    "rust/engine/Cargo.toml": (
+        '[package]\nname = "engine"\n[dependencies]\nshared = { workspace = true }\n'
+        '[dev-dependencies]\ntesting = { path = "../testing" }\n'
+    ),
+    "rust/engine/python/pyproject.toml": '[project]\nname = "ext"\n',
+    "rust/engine/python/Cargo.toml": '[package]\nname = "engine-python"\n[workspace]\n[dependencies]\nengine = { path = ".." }\n',
+    "rust/shared/Cargo.toml": '[package]\nname = "shared"\n',
+    "rust/testing/Cargo.toml": '[package]\nname = "testing"\n',
+    "rust/unused/Cargo.toml": '[package]\nname = "unused"\n',
+}
+MOVED_CRATE = {
+    **BINDING_FILES,
+    "rust/engine/python/native/Cargo.toml": BINDING_FILES["rust/engine/python/Cargo.toml"].replace('".."', '"../.."'),
+}
+del MOVED_CRATE["rust/engine/python/Cargo.toml"]
+
+
+@pytest.mark.parametrize(
+    ("files", "binding"),
+    [(BINDING_FILES, []), (MOVED_CRATE, ["rust/engine/python/native"])],
+    ids=["crate-in-the-installed-directory", "crate-below-it"],
+)
+def test_package_installs_name_each_crate_an_installed_crate_is_built_from(
+    tmp_path: Path, files: dict[str, str], binding: list[str]
+) -> None:
+    installs = PackageInstalls(RepoSources(git_repo(tmp_path, files)))
+
+    assert installs.consumers() == {"rust/engine/python": ["pyproject.toml"]}
+    # Not `testing`, which only the crate's own tests build, nor `unused`.
+    built = sorted(["rust/engine", "rust/engine/python", "rust/shared", *binding])
+    assert installs.consumers_with_crates() == {directory: ["pyproject.toml"] for directory in built}
+
+
+def test_a_crate_two_installed_crates_share_lists_the_manifests_of_both(tmp_path: Path) -> None:
+    files = {
+        "pnpm-lock.yaml": INSTALLS_LOCKFILE,
+        "crates/native/Cargo.toml": '[package]\nname = "native"\n[dependencies]\next = { path = "../ext" }\n',
+        "pyproject.toml": (
+            '[project]\nname = "root"\ndependencies = ["ext"]\n[tool.uv.sources]\next = { path = "crates/ext" }\n'
+        ),
+        "crates/ext/pyproject.toml": '[project]\nname = "ext"\n',
+        "crates/ext/Cargo.toml": '[package]\nname = "ext"\n',
+    }
+    consumers = PackageInstalls(RepoSources(git_repo(tmp_path, files))).consumers_with_crates()
+    assert consumers == {
+        "crates/ext": ["app/package.json", "pyproject.toml"],
+        "crates/native": ["app/package.json"],
+        "libs/shared": ["app/package.json", "crates/native/package.json", "package.json"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("files", "message"),
+    [
+        ({"tools/x/Cargo.toml": "[package\n"}, "cannot parse tools/x/Cargo.toml"),
+        ({"rust/engine/python/Cargo.toml": '[workspace]\nmembers = ["../*"]\n'}, "has no \\[package\\]"),
+        (
+            {"rust/shared/Cargo.toml": '[package]\n[dependencies]\ngone = { path = "../gone" }\n'},
+            "no tracked Cargo.toml",
+        ),
+        (
+            {
+                "rust/Cargo.toml": '[workspace]\n[patch.crates-io]\nserde = { path = "serde" }\n',
+                "rust/engine/Cargo.toml": '[package]\nname = "engine"\n',
+            },
+            "has \\[patch\\]",
+        ),
+        ({"rust/.cargo/config.toml": 'paths = ["serde"]\n'}, "sets paths"),
+        (
+            {
+                "Cargo.toml": '[package]\nname = "root"\n',
+                "rust/shared/Cargo.toml": '[package]\n[dependencies]\nroot = { path = "../.." }\n',
+            },
+            "built from the repo root",
+        ),
+    ],
+    ids=[
+        "unparsable-manifest",
+        "installed-manifest-without-a-package",
+        "dependency-without-a-manifest",
+        "patch-in-the-workspace-above",
+        "config-that-overrides-crates",
+        "crate-in-the-repo-root",
+    ],
+)
+def test_package_installs_refuse_crates_they_cannot_follow(tmp_path: Path, files: dict[str, str], message: str) -> None:
+    installs = PackageInstalls(RepoSources(git_repo(tmp_path, {**BINDING_FILES, **files})))
+    with pytest.raises(ReaderError, match=message):
+        installs.consumers_with_crates()

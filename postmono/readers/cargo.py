@@ -6,11 +6,12 @@ the crate's workspace gives a `path` in `[workspace.dependencies]`.
 
 import tomllib
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Self
 
 from postmono.paths import is_under, rebase
-from postmono.readers.checkout import ReaderError
+from postmono.readers.checkout import ReaderError, RepoSources
 
 MANIFEST = "Cargo.toml"
 
@@ -32,6 +33,13 @@ def dependency_tables(data: dict[str, Any], names: tuple[str, ...]) -> list[dict
             if isinstance(target, dict):
                 tables.extend(target.get(name) for name in names)
     return [table for table in tables if isinstance(table, dict)]
+
+
+@dataclass(frozen=True)
+class LocalCrate:
+    name: str
+    # Relative to the root the caller asked for.
+    directory: str
 
 
 class CrateGraph:
@@ -76,6 +84,54 @@ class CargoManifests:
         except tomllib.TOMLDecodeError:
             self.unreadable.append(path)
             return {}
+
+    def _refuse_unreadable(self) -> None:
+        if self.unreadable:
+            raise ReaderError(f"cannot parse {', '.join(sorted(self.unreadable))}")
+
+    @classmethod
+    def tracked(cls, sources: RepoSources) -> Self:
+        """Every Cargo.toml the checkout tracks. One that cannot be read or parsed raises ReaderError."""
+        paths = [path for path in sources.tracked() if PurePosixPath(path).name == MANIFEST]
+        manifests = cls({path: sources.text(path) for path in paths})
+        manifests._refuse_unreadable()
+        return manifests
+
+    def _packages(self) -> list[tuple[str, dict[str, Any]]]:
+        """The directory and the manifest of every crate, by manifest path."""
+        return [
+            (path.removesuffix(MANIFEST).rstrip("/"), data)
+            for path, data in sorted(self.manifests.items())
+            if PurePosixPath(path).name == MANIFEST and "package" in data
+        ]
+
+    def crates(self, root: str) -> list[LocalCrate]:
+        """Every crate below the directory `root`, by manifest path.
+
+        It raises ReaderError when the list could lack a crate or name one twice: a manifest that does not parse, a
+        `[package]` without a name, two crates with one name, a crate in `root` itself, whose directory no entry can
+        name, and a root with no crate below it.
+        """
+        self._refuse_unreadable()
+        found: dict[str, LocalCrate] = {}
+        for directory, data in self._packages():
+            if not is_under(directory, root):
+                continue
+            manifest = manifest_of(directory)
+            if directory == root:
+                raise ReaderError(f"{manifest} is a crate in {root} itself, not below it")
+            package = data["package"]
+            name = package.get("name") if isinstance(package, dict) else None
+            if not isinstance(name, str):
+                raise ReaderError(f"{manifest} has a [package] without a name")
+            if name in found:
+                raise ReaderError(
+                    f"{manifest} and {root}/{found[name].directory}/{MANIFEST} both name the crate {name}"
+                )
+            found[name] = LocalCrate(name, directory.removeprefix(f"{root}/"))
+        if not found:
+            raise ReaderError(f"no tracked crate below {root}")
+        return list(found.values())
 
     def _declared_dependencies(self, workspace: str) -> dict[str, Any]:
         settings = self.manifests.get(manifest_of(workspace), {}).get("workspace")
@@ -126,10 +182,7 @@ class CargoManifests:
     def graph(self) -> CrateGraph:
         """The local dependencies of every crate, by crate directory."""
         graph = CrateGraph()
-        for path, data in sorted(self.manifests.items()):
-            if PurePosixPath(path).name != MANIFEST or "package" not in data:
-                continue
-            directory = path.removesuffix(MANIFEST).rstrip("/")
+        for directory, data in self._packages():
             graph.add(directory, self._dependencies(directory, data))
         return graph
 
@@ -178,6 +231,13 @@ class CargoBuild:
     def __init__(self, manifests: CargoManifests, configs: Mapping[str, str]) -> None:
         self.manifests = manifests
         self.configs = configs
+
+    @classmethod
+    def tracked(cls, sources: RepoSources) -> Self:
+        """The build over every Cargo.toml and `.cargo` config the checkout tracks. A Cargo.toml that cannot be parsed
+        raises ReaderError, also one no build reads."""
+        paths = [path for path in sources.tracked() if f"/{path}".endswith(tuple(f"/{config}" for config in CONFIGS))]
+        return cls(CargoManifests.tracked(sources), {path: sources.text(path) for path in paths})
 
     def _has_manifest(self, directory: str) -> bool:
         return manifest_of(directory) in self.manifests.manifests
@@ -342,12 +402,21 @@ class CargoBuild:
             if path in self.configs:
                 self._refuse_config_overrides(path)
 
+    def crates(self, packages: list[str]) -> list[str]:
+        """The directory of every crate the packages compile, sorted, with `""` for the repo root. It refuses what
+        `paths` refuses."""
+        crates = self._crates(packages)
+        for crate in crates:
+            # Read for what it refuses: a workspace root above the crate with [patch] can add crates.
+            self._manifests_above(crate)
+            self._refuse_configs_above(crate)
+        return crates
+
     def paths(self, packages: list[str]) -> list[str]:
         """`<crate>/**` for every crate the packages compile, then the Cargo.toml files the build reads above them,
         then `CONFIG_GLOB`. A package directory without a Cargo.toml compiles no crate."""
-        crates = self._crates(packages)
+        crates = self.crates(packages)
         files: set[str] = set()
         for crate in crates:
             files.update(self._manifests_above(crate))
-            self._refuse_configs_above(crate)
         return [*(f"{crate}/**" if crate else "**" for crate in crates), *sorted(files), CONFIG_GLOB]
