@@ -392,7 +392,8 @@ Look for an existing key of the same kind and follow it everywhere it goes. For 
 - The owner tags that commit `v<version>` and pushes the tag. The push runs `.github/workflows/release.yml`, which:
   - refuses a tag that is not `v<major>.<minor>.<patch>`, whose version differs from `pyproject.toml`, or that has no `## <version>` section in `CHANGELOG.md`;
   - runs the tests, then builds the sdist and the wheel from the tagged commit;
+  - waits for an approval in Slack, in `#approvals-devex`;
   - publishes them to PyPI through trusted publishing, in the `release` environment, with build attestations;
   - creates the GitHub release, with that `CHANGELOG.md` section as its notes.
-- The workflow's manual trigger releases a tag that already exists, such as one pushed before the workflow was on `main`. It takes the tag name.
+- The workflow's manual trigger releases a tag that already exists, such as one pushed before the workflow was on `main`. It takes the tag name. Start it from that same tag, not from `main`.
 - A repo then pins the published version.
