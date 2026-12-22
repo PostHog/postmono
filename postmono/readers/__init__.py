@@ -10,7 +10,7 @@ The names in `__all__` are public, as those of `postmono.adapters` are: a minor 
 answer. REFERENCE.md lists them under "Reader helpers".
 """
 
-from postmono.readers.cargo import CargoBuild, CargoManifests, CrateGraph
+from postmono.readers.cargo import CargoBuild, CargoManifests, CrateGraph, LocalCrate
 from postmono.readers.checkout import ReaderError, RepoSources
 from postmono.readers.installs import PackageInstalls
 from postmono.readers.pnpm import (
@@ -51,6 +51,7 @@ __all__ = [
     "CargoBuild",
     "CargoManifests",
     "CrateGraph",
+    "LocalCrate",
     "LockfileReach",
     "LockfileSide",
     "PackageInstalls",

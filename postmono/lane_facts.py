@@ -243,6 +243,24 @@ class LaneFacts:
     def crates_affected(self, name: str) -> tuple[str, ...] | None:
         return self._get(name, lambda data: tuple(data.strings("crates")))
 
+    def problem(self, name: str) -> str:
+        """Why the fact reads as unknown to the reader of its kind, or "" when it is known. For a fact in the
+        envelope, so not for a `watched` answer, whose halves are known or unknown each on its own."""
+        readers = {
+            "names": self.names,
+            "crates": self.crates,
+            "lane_map": self.lane_map,
+            "linked": self.linked,
+            "globs": self.globs,
+            "languages": self.languages,
+            "files": self.files,
+            "consumers": self.consumers,
+            "reached": self.reached,
+            "crates_affected": self.crates_affected,
+        }
+        readers[self.model.evidence[name].kind](name)
+        return self.problems.get(name, "")
+
     def graph(self, name: str) -> Graph:
         """The graph and the watched sets of Hoglint's answer, each None when unknown. The evidence counts as missing
         only when neither half could be read."""
