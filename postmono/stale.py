@@ -6,7 +6,7 @@ deletion left behind, and a `[lanes]` row that the rows above it cover decides n
 
 import glob
 import bisect
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
@@ -86,21 +86,24 @@ class UnmatchedGlobs:
         self.held: set[str] = set()
         self.excused: set[str] = set()
 
-    def _unmatched(self, patterns: tuple[str, ...], matches: Callable[[str], bool]) -> list[str]:
+    def _unmatched(self, names: Sequence[str], matches: Callable[[str], bool]) -> list[str]:
+        self.held.update(names)
+        unmatched = [name for name in names if not matches(name)]
+        self.excused.update(name for name in unmatched if name in self.unmatched_ok)
+        return [name for name in unmatched if name not in self.unmatched_ok]
+
+    def _unmatched_globs(self, patterns: tuple[str, ...], matches: Callable[[str], bool]) -> list[str]:
         # An exclusion that names one file counts too: after a rename the list takes the file it kept out. One with a
         # wildcard may keep out files that do not exist yet.
         checked = [pattern for pattern in patterns if not pattern.startswith("!") or is_literal(pattern)]
-        self.held.update(checked)
-        unmatched = [pattern for pattern in checked if not matches(pattern.removeprefix("!"))]
-        self.excused.update(pattern for pattern in unmatched if pattern in self.unmatched_ok)
-        return [pattern for pattern in unmatched if pattern not in self.unmatched_ok]
+        return self._unmatched(checked, lambda pattern: matches(pattern.removeprefix("!")))
 
     def planner(self, config: Config) -> list[str]:
         """The findings in the glob lists the planner reads."""
         return [
             f"{where} names {pattern!r}, which matches no tracked file"
             for where, globs in config.named_globs()
-            for pattern in self._unmatched(globs.patterns, self.files.matches)
+            for pattern in self._unmatched_globs(globs.patterns, self.files.matches)
         ]
 
     def lanes(self, model: LaneModel) -> list[str]:
@@ -121,7 +124,7 @@ class UnmatchedGlobs:
         found: list[str] = []
         for where, patterns in model.path_globs:
             if where.startswith(TRIPWIRE_LABEL):
-                for pattern in self._unmatched(patterns, aliased.matches):
+                for pattern in self._unmatched_globs(patterns, aliased.matches):
                     after = " once [lanes.aliases] is applied" if paths.matches(pattern) else ""
                     found.append(f"{where} names {pattern!r}, which matches no tracked file{after}")
                 continue
@@ -131,7 +134,7 @@ class UnmatchedGlobs:
             elif where.endswith(ROOT_SUFFIX):
                 unmatched = self._unmatched(patterns, holds_files)
             elif where.startswith("[lanes"):
-                unmatched = self._unmatched(patterns, paths.matches)
+                unmatched = self._unmatched_globs(patterns, paths.matches)
             else:
                 continue
             found += [f"{where} names {pattern!r}, which matches no tracked file" for pattern in unmatched]

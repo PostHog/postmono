@@ -102,6 +102,8 @@ def test_a_lane_path_that_matches_nothing_tracked_is_found(
             ".aliases] 'web[v2]/'",
             " names 'web[v2]/', which matches no tracked file",
         ),
+        (('"schemas"', '"!web"'), "!web/a.proto", ".trees] root", None),
+        (('"mirror/"', '"!web/"'), "!web/a.yml", ".aliases] '!web/'", None),
     ],
     ids=[
         "tripwire-names-the-aliased-copy",
@@ -110,6 +112,8 @@ def test_a_lane_path_that_matches_nothing_tracked_is_found(
         "root-is-no-glob",
         "alias-prefix-with-a-wildcard-character",
         "alias-prefix-is-no-glob",
+        "root-that-starts-with-an-exclamation-mark",
+        "alias-prefix-that-starts-with-an-exclamation-mark",
     ],
 )
 def test_a_lane_path_is_read_as_the_engine_reads_it(
