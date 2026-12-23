@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**A stage can defer the targets whose tests already passed on the head.** A stage row applied to its whole group,
+so a caller that knew one unit's tests had passed on the commit under test could not leave that unit alone to a later
+stage. The facts take a new key, `passed`, a list of targets. A stage takes a new list of rows, `after_pass`, and each
+of its rows applies only to a target that `passed` names. The policy still says which kinds such a target defers and
+to which stage. `postmono check` treats an `after_pass` row like any other row of a later stage, so an earlier stage
+cannot send a kind to a stage whose `after_pass` row defers it again. `postmono explain` shows what a stage does for a
+target that passed when that differs. Facts without `passed` plan as before, and a name in `passed` that is no target
+defers nothing. See [Stage](REFERENCE.md#4-stage) and [facts.json](REFERENCE.md#factsjson).
+
 ## 0.8.0
 
 **`postmono check --root` finds dead lane paths, and a repo can make its findings fail.** The check warned about globs

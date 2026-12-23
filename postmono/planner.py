@@ -767,7 +767,7 @@ class StageApplier:
             return {**entry, "verdict": "run", "decisions": [self._everything_decision()]}
         if not obligations.kinds(unit):
             return {"verdict": "unaffected"}
-        kept, rows = self._split(UNITS_GROUP, obligations.kinds(unit))
+        kept, rows = self._split(UNITS_GROUP, unit, obligations.kinds(unit))
         decisions = sorted(row.id for row in rows)
         if not kept:
             return {**entry, "verdict": "deferred", "later": self._laters(rows), "decisions": decisions}
@@ -783,7 +783,7 @@ class StageApplier:
             return {**entry, "verdict": "run", "full": True, "variants": full_variants, "decisions": decisions}
         if not obligations.kinds(suite.id):
             return {"verdict": "unaffected"}
-        kept, rows = self._split(suite.id, obligations.kinds(suite.id))
+        kept, rows = self._split(suite.id, suite.id, obligations.kinds(suite.id))
         decisions = sorted(row.id for row in rows)
         laters = self._laters(rows)
         if not kept:
@@ -825,11 +825,12 @@ class StageApplier:
     def _everything_decision(self) -> str:
         return f"{self.stage.name}.everything"
 
-    def _split(self, group: str, kinds: set[str]) -> tuple[set[str], list[DeferRow]]:
+    def _split(self, group: str, target: str, kinds: set[str]) -> tuple[set[str], list[DeferRow]]:
+        context = replace(self.context, target_passed=target in self.facts.passed)
         kept: set[str] = set()
         rows: dict[str, DeferRow] = {}
         for kind in kinds:
-            row = self.stage.row_removing(group, kind, self.context)
+            row = self.stage.row_removing(group, kind, context)
             if row is None:
                 kept.add(kind)
                 continue
@@ -914,6 +915,7 @@ class Planner:
         file_report = FileReport(builder, started)
         context = RowContext(
             full_pass=self.facts.full_pass,
+            target_passed=False,
             shared_changed=builder.shared_changed,
             triggered=frozenset(builder.triggered),
             models_changed=builder.models_changed(),

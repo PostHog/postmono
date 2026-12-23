@@ -212,6 +212,8 @@ class Facts:
     stage_source: str
     digest: str
     head: str | None = None
+    # The targets whose tests already passed on this head, outside this run.
+    passed: frozenset[str] = frozenset()
 
 
 class FactsReader:
@@ -241,6 +243,7 @@ class FactsReader:
         full_pass = data.get("full_pass", False)
         skips = data.get("skips", {})
         head = data.get("head")
+        passed = data.get("passed", [])
         if not isinstance(stage, str):
             raise InputError("facts name no stage")
         if not isinstance(full_pass, bool):
@@ -249,6 +252,8 @@ class FactsReader:
             raise InputError("facts skips must map a target to its reason")
         if head is not None and not isinstance(head, str):
             raise InputError("facts head must be a commit SHA")
+        if not isinstance(passed, list) or not all(isinstance(target, str) for target in passed):
+            raise InputError("facts passed must list targets")
         return Facts(
             stage=stage,
             full_pass=full_pass,
@@ -256,11 +261,13 @@ class FactsReader:
             stage_source=str(data.get("stage_source", "")),
             digest="sha256:" + hashlib.sha256(raw).hexdigest(),
             head=head,
+            passed=frozenset(passed),
         )
 
     def check_head(self, facts: Facts, revisions: Revisions, require_stamps: bool) -> None:
-        """Refuses facts written for another head. The stage and the skips were resolved for one commit, so a plan for
-        another commit must not take them. `full_pass` may still describe earlier heads of the same change.
+        """Refuses facts written for another head. The stage, the skips and the passed targets were resolved for one
+        commit, so a plan for another commit must not take them. `full_pass` may still describe earlier heads of the
+        same change.
 
         A diff file names no revision, so it is not compared. The caller skips `--stage` facts, which carry no head."""
         if revisions.head is None:

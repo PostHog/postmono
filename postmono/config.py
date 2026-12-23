@@ -32,6 +32,9 @@ NARROWABLE_KINDS = ("outside_selector", "test_cascade", "unit_cascade", "model_c
 UNITS_GROUP = "units"
 EVIDENCE_KINDS = ("graph", "selector", "reach", "links")
 FULL_PASS_FACT = "full_pass"
+PASSED_FACT = "passed"
+# Each list of rows a stage can hold, with the fact its rows need.
+ROW_LISTS = (("defer", None), ("after_full_pass", FULL_PASS_FACT), ("after_pass", PASSED_FACT))
 ROW_NAME = re.compile(r"[a-z][a-z0-9_-]*")
 MODEL_KEYS = ("builder",)
 # [lanes] is LaneModelReader's, which checks it as strictly when `postmono lanes` reads it. [gates] is read as
@@ -73,7 +76,7 @@ PATHS_KEYS = ("paths",)
 INPUT_KEYS = ("path", "units", "contract")
 IMPORT_KEYS = ("unit", "imports")
 EVIDENCE_KEYS = ("kind", "file", "triggers", "walk_importers", "covers")
-STAGE_KEYS = ("name", "defer", "after_full_pass", "everything")
+STAGE_KEYS = ("name", *(key for key, _ in ROW_LISTS), "everything")
 ROW_KEYS = (
     "id",
     "groups",
@@ -98,6 +101,8 @@ class RowContext:
     """What a row's conditions read: the facts and the shape of the diff."""
 
     full_pass: bool
+    # Whether the facts say the target the row is asked about passed on this head.
+    target_passed: bool
     shared_changed: bool
     triggered: frozenset[str]
     models_changed: bool
@@ -122,7 +127,9 @@ class DeferRow:
     unless_outside_units: bool | str
 
     def applies(self, group: str, context: RowContext) -> bool:
-        if self.fact is not None and not context.full_pass:
+        if self.fact == FULL_PASS_FACT and not context.full_pass:
+            return False
+        if self.fact == PASSED_FACT and not context.target_passed:
             return False
         if self.unless_shared and context.shared_changed:
             return False
@@ -630,12 +637,10 @@ class ConfigReader(TableReader):
         if not isinstance(name, str) or not name:
             raise ConfigError("a [[stages]] row needs a name")
         self._keys(table, STAGE_KEYS, f"stage {name!r}")
-        defer = self._rows(table, "defer", f"stage {name!r} defer")
-        after_full_pass = self._rows(table, "after_full_pass", f"stage {name!r} after_full_pass")
-        rows = [self._row(name, self._row_id(name, "defer", index, row), row, None) for index, row in enumerate(defer)]
-        rows += [
-            self._row(name, self._row_id(name, "after_full_pass", index, row), row, FULL_PASS_FACT)
-            for index, row in enumerate(after_full_pass)
+        rows = [
+            self._row(name, self._row_id(name, key, index, row), row, fact)
+            for key, fact in ROW_LISTS
+            for index, row in enumerate(self._rows(table, key, f"stage {name!r} {key}"))
         ]
         seen: set[str] = set()
         for row in rows:
@@ -831,17 +836,20 @@ class ConfigChecker:
         flags = (False, True)
         # `unless_models` and `unless_outside_units`, in either mode, can only stop a row, so a diff with neither is
         # where a later row applies most. The other conditions still take both values, since a fact row applies only
-        # after a full pass.
+        # when its fact holds.
         contexts = [
             RowContext(
                 full_pass,
+                target_passed,
                 shared_changed,
                 triggered,
                 models_changed=False,
                 outside_units_changed=False,
                 unselected_outside_groups=frozenset(),
             )
-            for full_pass, shared_changed, triggered in itertools.product(flags, flags, (frozenset(), every_trigger))
+            for full_pass, target_passed, shared_changed, triggered in itertools.product(
+                flags, flags, flags, (frozenset(), every_trigger)
+            )
         ]
         for group in row.groups:
             for kind in self._row_kinds(stage, row, group):

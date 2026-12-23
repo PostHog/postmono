@@ -201,7 +201,7 @@ def test_case_matches_reviewed_plan(name: str, tmp_path: Path) -> None:
 
 
 def defers_nothing(stage: dict[str, Any]) -> bool:
-    return not (stage.get("defer") or stage.get("after_full_pass"))
+    return not (stage.get("defer") or stage.get("after_full_pass") or stage.get("after_pass"))
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
@@ -443,6 +443,11 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
         ),
         (
             'name = "gate"\n',
+            'name = "gate"\n\n[[stages.after_pass]]\ngroups = ["units"]\nkinds = ["transitive_dependent"]\nlater = "review"\n',
+            r"gate\.after_pass\[0\] defers it again",
+        ),
+        (
+            'name = "gate"\n',
             'name = "gate"\n\n[[stages.defer]]\ngroups = ["units"]\nkinds = ["transitive_dependent"]\nlater = "nightly"\nunless_shared = true\n',
             r"gate\.defer\[0\] defers it again",
         ),
@@ -558,6 +563,7 @@ def deferred_parts(target: dict[str, Any]) -> list[tuple[str, str | None]]:
         "subset-needs-undeclared-variant",
         "subset-needs-empty",
         "later-defers-again-after-full-pass",
+        "later-defers-again-after-pass",
         "later-defers-again-unless-shared",
         "later-defers-again-unless-triggered",
         "later-defers-again-unless-models-or-outside-units",
@@ -836,6 +842,7 @@ def test_a_row_id_names_the_row_in_the_plan(tmp_path: Path) -> None:
         (None, "M\tapps/alpha/api.py\n"),
         ({"stage": "weekly"}, "M\tapps/alpha/api.py\n"),
         ({"stage": "review", "skips": {"omega": "operator"}}, "M\tapps/alpha/api.py\n"),
+        ({"stage": "review", "passed": "alpha"}, "M\tapps/alpha/api.py\n"),
         ({"stage": "review"}, "apps/alpha/api.py\n"),
         ({"stage": "review"}, 'M\t"apps/alpha/api.py\n'),
         ({"stage": "review"}, 'M\t"apps/alpha/\\q.py"\n'),
@@ -853,6 +860,7 @@ def test_a_row_id_names_the_row_in_the_plan(tmp_path: Path) -> None:
         "facts-missing",
         "unknown-stage",
         "unknown-skip",
+        "passed-not-a-list",
         "diff-without-status",
         "quoted-path-unclosed",
         "quoted-path-unknown-escape",

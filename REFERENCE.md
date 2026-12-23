@@ -24,11 +24,11 @@ Every command but `compare` reads one [policy file](#the-policy-file); `compare`
 | target         | A unit or a suite. Every target gets a verdict in the plan. In `[lanes]`, `targets` lists the fixed lanes, and the `targets` of `lanes.json` are the lanes a change claims.                                                                            |
 | stage          | A point in a change's life where tests run, such as a draft, a review or a merge queue. The caller says which stage the current run is. Stages have no order of their own.                                                                             |
 | later stage    | The stage that a deferred obligation moves to. Every stage row names one in `later`.                                                                                                                                                                   |
-| stage row      | A `defer` or `after_full_pass` entry of a stage: its `groups` (`units` or a suite id), the obligation `kinds` it defers, its `later` stage, `why` and optional `id`. The first applying row that lists a kind, or whose `*` covers it, defers it.      |
+| stage row      | A `defer`, `after_full_pass` or `after_pass` entry of a stage: its `groups` (`units` or a suite id), the obligation `kinds` it defers, its `later` stage, `why` and optional `id`. The first applying row that lists a kind, or whose `*` covers it, defers it.      |
 | `*`            | In a row's `kinds`: every kind that no other row of the stage lists for that group, whether that row applies or not. So a row that lists a kind keeps it from `*` even while the row's own conditions stop it. `*` cannot mix with named kinds.        |
-| `unless_*`     | The row conditions. A row applies only when all of its conditions hold, so any one `unless_*` key that fires stops the row, and an `after_full_pass` row also needs a full pass. See [Stage](#4-stage) for each key.                                   |
+| `unless_*`     | The row conditions. A row applies only when all of its conditions hold, so any one `unless_*` key that fires stops the row, an `after_full_pass` row also needs a full pass, and an `after_pass` row a target that passed. See [Stage](#4-stage) for each key.                                   |
 | caller         | The CI job that calls PostMono and acts on its plan. When PostMono writes no plan, the caller runs everything.                                                                                                                                         |
-| facts          | `facts.json`: the current stage, whether a full run already passed, and the units an operator skips. The job that resolves the stage writes it.                                                                                                        |
+| facts          | `facts.json`: the current stage, whether a full run already passed, the units an operator skips, and the targets that already passed. The job that resolves the stage writes it.                                                                                                        |
 | evidence       | Files that other tools write about the change or the tree, such as the import graph or a test selector's answer. PostMono checks each file before it uses it.                                                                                          |
 | producer       | The tool that writes one evidence file. Producers belong to the repo, not to the core.                                                                                                                                                                 |
 | admitted file  | A changed file that the policy treats as a code change, so it can give targets obligations. See [Admission](#1-admission).                                                                                                                             |
@@ -123,7 +123,7 @@ So a rename line from a diff without `--no-renames` is refused, with exit 2.
 
 An engine upgrade moves the planner under every run, and a repo's own tests only show that the new engine reads its policy.
 `postmono compare` replays the `--commits` first-parent commits of `--base` in `--root` through both engines: the old one plans in `--old-root`, a checkout of the old side, and the new one in `--root`, each with its own policy, a built model or a policy file.
-Each commit is planned at every stage both policies name, with and without a full pass, from `git diff --name-status --no-renames <commit>^ <commit>` and facts with no skips, and with no evidence, so an evidence-gated unit widens the same way under both.
+Each commit is planned at every stage both policies name, with and without a full pass, from `git diff --name-status --no-renames <commit>^ <commit>` and facts with no skips and no passed targets, and with no evidence, so an evidence-gated unit widens the same way under both.
 The policy digest in `inputs.config` is left out of the comparison, since two checkouts give two digests for the same tables.
 `--plan <id>` compares that plan: both engines get `--plan`, and the stages come from the plan's tables. An old engine that does not know `--plan` fails every pick, so the comparison fails.
 It prints one line with the counts, then up to ten plans that differ, each with the keys and targets that moved, and exits 1 when a plan differs, a pick fails on either side (on both sides too, so a replay where every pick fails does not pass), or a stage is in one policy only.
@@ -134,7 +134,7 @@ It prints one line with the counts, then up to ten plans that differ, each with 
 It changes nothing and writes no file. It runs the same matching and the same planner as `lanes` and `pick`.
 
 - **Lanes**, when the policy has a `[lanes]` table and no `--plan` is named, since the lanes belong to the main policy: the alias that rewrote the path, if any, then each tripwire or path rule the path matches, in the order the engine tries them, until one decides for every set of facts. A tripwire with `consumers` and no lanes may go on, so the tripwires after it show too. Each step names the rule by position (`paths[3]`) and `id`, the pattern that matched, its `kind`, and its lanes with every `domain:` ref spelled out. It reads no lane fact, so for a lane only a fact can name, it says which fact and what happens while that fact is unknown. When no rule decides, it says the file widens the change.
-- **Tests**: how `[admit]` treats the path, the rules it matches (the `matched_rules` of [Files](#files)), the evidence that could not be used, the diagnostics, and the obligations it gives each target. Then, per stage, what the planner does with a change to the path alone: which targets run, run the selector's subset, or defer to which later stage, by which rows, with each row's `why`. The path counts as changed, not deleted. Each stage plans with `full_pass` false; a second answer after a full pass is shown only when it differs.
+- **Tests**: how `[admit]` treats the path, the rules it matches (the `matched_rules` of [Files](#files)), the evidence that could not be used, the diagnostics, and the obligations it gives each target. Then, per stage, what the planner does with a change to the path alone: which targets run, run the selector's subset, or defer to which later stage, by which rows, with each row's `why`. The path counts as changed, not deleted. Each stage plans with `full_pass` false and no passed target. An answer after a full pass, and one for a target that passed, are shown only when they differ from it.
 
 The test answer reads evidence from `--evidence-dir` as `pick` does, so without it every source reads as missing and the answer widens.
 It compares no stamps, because it has no revisions. So for a path outside the units, the answer of an `unless_outside_units = "unselected"` row depends on the selector file in `--evidence-dir`, which can be the answer for another change.
@@ -160,7 +160,7 @@ The policy file has these tables:
 | `[[imports]]`   | One row per importer the import graph cannot see: the `unit` that imports and the units it `imports`.                                                                                         |
 | `[evidence]`    | One entry per evidence source: its `kind` (`graph`, `selector`, `reach` or `links`), its `file` name, `triggers` and `walk_importers` for a reach, and `covers` for a selector.                |
 | `[model]`       | `builder`: the command that builds the full policy from this file and the repo. See [Policies built from the repo](#policies-built-from-the-repo).                                            |
-| `[[stages]]`    | One entry per stage: its `name`, `everything = true` for a stage that runs everything, and its `defer` and `after_full_pass` rows.                                                            |
+| `[[stages]]`    | One entry per stage: its `name`, `everything = true` for a stage that runs everything, and its `defer`, `after_full_pass` and `after_pass` rows.                                                            |
 | `[gates]`       | Which CI files `postmono gates` reads, how they spell their path gates, and which checks run. See [Path gates](#path-gates).                                                                  |
 | `[check]`       | Whether a finding of `postmono check --root` fails it (`blocking`), and which globs match no file on purpose (`unmatched_ok`). See [Checking the policy](#checking-the-policy).                   |
 | `[plans.<id>]`  | A named plan: a policy of its own, read with `--plan <id>`. See [Plans](#plans).                                                                                                             |
@@ -171,7 +171,7 @@ When git lists no tracked file under `--root`, as outside a repository, every ma
 
 A unit's id is the name of its directory, unless `[units] ids` maps the directory, as a repo path, to another id: `ids = { "libs/parser" = "parser-core" }`.
 Use it when two unit directories share a name, or when the tools that write evidence know a unit by another name, such as a package name that differs from its directory.
-The id is the unit's name everywhere: in the plan, in the evidence, in `[[inputs]]`, `[[imports]]`, `testless` and the facts' skips, and in the lanes of a family over the units.
+The id is the unit's name everywhere: in the plan, in the evidence, in `[[inputs]]`, `[[imports]]`, `testless`, the facts' skips and passed targets, and in the lanes of a family over the units.
 A directory that no `[units] glob` matches, or an id that is not one plain name, is refused.
 `postmono check --root` also refuses an entry whose directory is no unit, such as one that a move left behind.
 When one unit directory lies inside another, a file belongs to the deepest unit directory that holds it, whatever the ids.
@@ -302,9 +302,12 @@ The selector's answer counts only as far as it can be trusted:
 The current stage's rows remove kinds per group (`units`, or a suite id) and send them to a `later` stage.
 
 - `defer` rows always apply. `after_full_pass` rows apply only when the facts say a full run passed.
+- `after_pass` rows apply to one target at a time: a unit of the row's `units` group, or the row's suite, only when the facts list it under `passed`. The other targets of the group keep their kinds.
+- The rows are tried in that order: `defer`, then `after_full_pass`, then `after_pass`.
+- A row's `later` stage must run what the row defers, whatever the facts say. So no row may send a kind to a stage whose `after_pass` or `after_full_pass` row defers that kind again. `postmono check` refuses such a policy.
 - `"*"` is every kind that no other row of the stage lists for that group.
 - `why` is free text that the plan and `--explain` show for the row.
-- The plan names a row `<stage>.defer[<n>]` or `<stage>.after_full_pass[<n>]`, counted from 0 in its list. A row can carry an optional `id`, and the plan then names it `<stage>.<id>`, so adding or moving a row does not rename the others. An `id` is lowercase letters, digits, `-` and `_`, starting with a letter, so it cannot spell a generated id. An `id` is unique in its stage, across `defer` and `after_full_pass`.
+- The plan names a row `<stage>.defer[<n>]`, `<stage>.after_full_pass[<n>]` or `<stage>.after_pass[<n>]`, counted from 0 in its list. A row can carry an optional `id`, and the plan then names it `<stage>.<id>`, so adding or moving a row does not rename the others. An `id` is lowercase letters, digits, `-` and `_`, starting with a letter, so it cannot spell a generated id. An `id` is unique in its stage, across the three lists.
 
 A row can carry conditions. It applies only when all of them hold:
 
@@ -498,19 +501,21 @@ The job that resolves the stage writes it:
   "stage": "review",
   "full_pass": false,
   "skips": { "some_unit": "quarantined" },
+  "passed": ["other_unit"],
   "stage_source": "pull_request",
   "head": "<full sha>"
 }
 ```
 
 `skips` maps a unit to the reason an operator skips it.
+`passed` is optional. It lists the targets, units or suites, whose tests already passed on this head outside this run. The caller decides what counts as a pass. A listed target changes nothing by itself: only a stage's `after_pass` rows read the list. A name that is no target defers nothing.
 `stage_source` says what decided the stage, and the plan repeats it.
 `head` is the optional full SHA the job resolved the stage for.
-With `--base` and `--head`, facts with a `head` other than `--head` write no plan, so the stage and the skips never reach another commit.
+With `--base` and `--head`, facts with a `head` other than `--head` write no plan, so the stage, the skips and the passed targets never reach another commit.
 With `--require-stamps`, facts without a `head` write no plan either.
 A diff file names no revision, so with `--diff-file` the `head` is not compared.
 `full_pass` is not bound to the head: it may describe earlier heads of the same change.
-In a local run, `--stage <name>` stands in for the file, with `full_pass` false and no skips.
+In a local run, `--stage <name>` stands in for the file, with `full_pass` false, no skips and no passed targets.
 
 ## plan.json
 
@@ -776,7 +781,7 @@ The planner does not read `[gates]`, so it changes no plan and no `policy_digest
 `postmono check` refuses a policy that the planner could not honor:
 
 - an unknown kind, group, stage or `unless_triggered` reach source;
-- a row whose `later` is its own stage, and a row whose `later` stage would defer one of the row's kinds again, with or without a full pass, a `[shared]` change or a triggered reach source;
+- a row whose `later` is its own stage, and a row whose `later` stage would defer one of the row's kinds again, with or without a full pass, a target that passed, a `[shared]` change or a triggered reach source;
 - a `[run_all]` path, an `[[inputs]]` path or a reach trigger that `[admit]` never admits, since rules only see admitted files. A path without wildcards must be admitted itself; a glob must overlap an `[admit] paths` or `runtime` glob, and excludes and `start_only` are not checked for it;
 - a second graph or links evidence source, since `pick` reads only one of each;
 - a key it does not know in any table or row, since a misspelled rule or row condition would read as absent, and a value of the wrong type;
