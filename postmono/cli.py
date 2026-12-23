@@ -195,6 +195,8 @@ class ExplainMarkdown:
 
     def _stage_name(self, stage: dict[str, Any]) -> str:
         name = self.style.name(stage["stage"])
+        if stage["passed"]:
+            return f"{name} for a target that passed"
         return f"{name} after a full pass" if stage["full_pass"] else name
 
     def _outcome(self, stage: dict[str, Any], outcome: dict[str, Any]) -> str:

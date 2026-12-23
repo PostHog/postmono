@@ -2281,6 +2281,188 @@
         },
         "testless": []
     },
+    "alpha_code_passed_review": {
+        "admission": {
+            "ignored": [],
+            "started": true,
+            "uncertain": []
+        },
+        "decisions": {
+            "review.after_pass[0]": {
+                "fact": "passed",
+                "later": "gate",
+                "why": "the unit's tests passed on this head before the run"
+            },
+            "review.defer[3]": {
+                "later": "gate",
+                "unless_models": true,
+                "unless_outside_units": true,
+                "why": "the gate runs every cascade before a change lands, so a review runs the chooser's subset"
+            }
+        },
+        "diagnostics": [],
+        "evidence": {
+            "chooser": {
+                "full_run": [],
+                "present": true,
+                "reason": "",
+                "sees_cascades": true,
+                "sha256": "3541ca8d9f6ddd0d6fc0a7c0d9fd24b1a90e3f44f66137baba1846fcdf9c2dae",
+                "status": "ok"
+            },
+            "imports": {
+                "complete": true,
+                "present": true,
+                "reason": "",
+                "sha256": "cd9b7b90fb568a2e9029e9dea88eb577ce2883b2627c8ebd4ae43ee91258058f"
+            },
+            "links": {
+                "present": true,
+                "reason": "",
+                "sha256": "584977a5d36ef1685d4c354c536544e0bfa07eb97e7a031e01e515ec5e992c89"
+            },
+            "schema": {
+                "complete": false,
+                "present": false,
+                "reason": "not read: no trigger changed",
+                "triggered": false
+            }
+        },
+        "files": [
+            {
+                "admitted_by": "paths",
+                "matched_rules": [
+                    "unit:alpha"
+                ],
+                "path": "apps/alpha/api.py",
+                "targets": "all"
+            }
+        ],
+        "format": 1,
+        "full_pass": true,
+        "inputs": {
+            "config": "sha256:fdc80446ca232121622fc739cc52a138856d6cee54e29cfb1ee013c25e657f0d",
+            "facts": "sha256:08541591d700275d626e5c0460bc8b8701d7e7f4dac2b0faf69e80b738c59381"
+        },
+        "reached": [
+            "alpha",
+            "beta"
+        ],
+        "stage": "review",
+        "stage_source": "test",
+        "targets": {
+            "alpha": {
+                "decisions": [
+                    "review.after_pass[0]"
+                ],
+                "later": [
+                    "gate"
+                ],
+                "obligations": [
+                    {
+                        "kind": "changed",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "deferred"
+            },
+            "beta": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "obligations": [
+                    {
+                        "kind": "dependent",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    },
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "run"
+            },
+            "core": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "full": false,
+                "obligations": [
+                    {
+                        "kind": "selected",
+                        "witness": [
+                            "shared/test_core.py"
+                        ]
+                    },
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "variants": {
+                    "fast": {
+                        "files": [
+                            "shared/test_core.py"
+                        ],
+                        "rest_later": [
+                            "gate"
+                        ],
+                        "run": "subset"
+                    },
+                    "slow": {
+                        "later": [
+                            "gate"
+                        ],
+                        "run": "deferred"
+                    }
+                },
+                "verdict": "run"
+            },
+            "delta": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "later": [
+                    "gate"
+                ],
+                "obligations": [
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "deferred"
+            },
+            "gamma": {
+                "decisions": [
+                    "review.defer[3]"
+                ],
+                "later": [
+                    "gate"
+                ],
+                "obligations": [
+                    {
+                        "kind": "unit_cascade",
+                        "witness": [
+                            "apps/alpha/api.py"
+                        ]
+                    }
+                ],
+                "verdict": "deferred"
+            }
+        },
+        "testless": []
+    },
     "alpha_code_review": {
         "admission": {
             "ignored": [],

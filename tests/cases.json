@@ -151,6 +151,26 @@
             ]
         ]
     },
+    "alpha_code_passed_review": {
+        "facts": {
+            "stage": "review",
+            "full_pass": true,
+            "skips": {},
+            "stage_source": "test",
+            "passed": ["alpha", "omega"]
+        },
+        "diff": ["M\tapps/alpha/api.py"],
+        "policy_edits": [
+            [
+                "[[stages]]\nname = \"gate\"",
+                "[[stages.after_pass]]\ngroups = [\"units\"]\nkinds = [\"changed\", \"dependent\"]\nlater = \"gate\"\nwhy = \"the unit's tests passed on this head before the run\"\n\n[[stages.after_pass]]\ngroups = [\"core\"]\nkinds = [\"selected\"]\nlater = \"gate\"\n\n[[stages]]\nname = \"gate\""
+            ],
+            [
+                "[[stages.defer]]\ngroups = [\"units\"]\nkinds = [\"*\"]\nlater = \"review\"",
+                "[[stages.defer]]\ngroups = [\"units\"]\nkinds = [\"changed\", \"dependent\"]\nlater = \"gate\"\n\n[[stages.defer]]\ngroups = [\"units\"]\nkinds = [\"*\"]\nlater = \"review\""
+            ]
+        ]
+    },
     "alpha_code_review": {
         "stage": "review",
         "diff": ["M\tapps/alpha/api.py"]

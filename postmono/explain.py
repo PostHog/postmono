@@ -491,9 +491,10 @@ class LaneExplainer:
 class StageExplainer:
     """Says what each stage does with a change to one path alone, by running the planner on that one-file change.
 
-    The path counts as changed, not deleted. Each stage plans with `full_pass` false, and again with it true; the
-    second answer is kept only when it differs. Evidence comes from the evidence directory, as `pick` reads it, so
-    without one every source reads as missing and the answer widens.
+    The path counts as changed, not deleted. Each stage plans with no fact set, again with `full_pass` true, and
+    again with every target in `passed`; an answer with a fact is kept only when it differs from the first. Evidence
+    comes from the evidence directory, as `pick` reads it, so without one every source reads as missing and the
+    answer widens.
     """
 
     def __init__(self, config: Config, inventory: Inventory, reader: EvidenceReader) -> None:
@@ -552,15 +553,27 @@ class StageExplainer:
         for stage in self.config.stages:
             facts = FactsReader().for_stage(stage.name)
             plan = Planner(self.config, self.inventory, changes, evidence, facts).plan()
-            after = Planner(self.config, self.inventory, changes, evidence, replace(facts, full_pass=True)).plan()
-            plans += [plan, after]
+            with_facts = [
+                replace(facts, full_pass=True),
+                replace(facts, passed=frozenset(plan["targets"])),
+            ]
+            others = [Planner(self.config, self.inventory, changes, evidence, other).plan() for other in with_facts]
+            plans += [plan, *others]
             if not stage.everything and plan["admission"]["started"]:
-                started += [plan, after]
+                started += [plan, *others]
             outcomes = self._outcomes(plan)
-            stages.append({"stage": stage.name, "full_pass": False, "outcomes": outcomes})
-            after_outcomes = self._outcomes(after)
-            if after_outcomes != outcomes:
-                stages.append({"stage": stage.name, "full_pass": True, "outcomes": after_outcomes})
+            stages.append({"stage": stage.name, "full_pass": False, "passed": False, "outcomes": outcomes})
+            for other_facts, other in zip(with_facts, others, strict=True):
+                other_outcomes = self._outcomes(other)
+                if other_outcomes != outcomes:
+                    stages.append(
+                        {
+                            "stage": stage.name,
+                            "full_pass": other_facts.full_pass,
+                            "passed": bool(other_facts.passed),
+                            "outcomes": other_outcomes,
+                        }
+                    )
         record = plans[0]["files"][0]
         owner = self.inventory.owner_of(path)
         return {

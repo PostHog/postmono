@@ -257,6 +257,7 @@ The job that knows the stage writes it into `facts.json`, and PostMono never gue
 Stages have no order of their own: each deferral names the `later` stage that takes it.
 
 - Each stage has `defer` rows, which always apply, and `after_full_pass` rows, which apply only once a full run passed for the change.
+- A stage can also have `after_pass` rows. Each applies only to a target whose tests the facts say already passed on this head.
 - A row removes some obligation kinds from the units or from one suite, and sends them to its `later` stage. Its `why` is the text that `--explain` prints.
 - A row can carry conditions, such as "unless a shared file changed". It then applies only when they all hold.
 - A stage with `everything = true` runs every unit and every variant.

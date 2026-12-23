@@ -311,6 +311,7 @@ def test_a_run_all_path_runs_every_target(tmp_path: Path, capsys: pytest.Capture
         {
             "stage": "review",
             "full_pass": False,
+            "passed": False,
             "outcomes": [{"outcome": "run", "later": [], "rows": [], "targets": "all"}],
         }
     ]
@@ -358,6 +359,16 @@ def test_a_model_file_names_what_a_full_pass_changes(tmp_path: Path, capsys: pyt
         "rows": ["review.after_full_pass[0]"],
         "targets": ["delta", "gamma"],
     } in review[1]["outcomes"]
+
+
+def test_a_unit_path_names_what_a_passed_target_changes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # A review row may defer these kinds only when no earlier stage sends them to the review.
+    gate, local = '[[stages]]\nname = "gate"', '[[stages.defer]]\ngroups = ["units"]\nkinds = ["*"]\nlater = "review"'
+    kinds = 'groups = ["units"]\nkinds = ["changed", "dependent"]\nlater = "gate"\n\n'
+    edits = [(gate, f"[[stages.after_pass]]\n{kinds}{gate}"), (local, f"[[stages.defer]]\n{kinds}{local}")]
+    code, out = explain(tmp_path, capsys, ["apps/alpha/api.py"], edits=edits)
+    assert code == 0
+    assert "- `review` for a target that passed: defer to `gate` by `review.after_pass[0]`: `alpha`" in out
 
 
 def test_without_evidence_the_answer_widens(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
